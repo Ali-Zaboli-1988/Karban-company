@@ -226,25 +226,24 @@ export class JobsService {
     const [profile] = await this.db.select({ userId: candidateProfiles.userId })
       .from(candidateProfiles).where(eq(candidateProfiles.userId, userId)).limit(1);
     if (!profile) throw new ForbiddenException('ابتدا پروفایل کارجوی خود را تکمیل کنید.');
-    const [job] = await this.db.select({
-      id: jobs.id,
-      createdByUserId: jobs.createdByUserId,
-      status: jobs.status,
-      expiresAt: jobs.expiresAt,
-    }).from(jobs)
-      .innerJoin(companies, eq(jobs.companyId, companies.id))
-      .where(and(
-        eq(jobs.id, jobId),
-        eq(jobs.status, 'published'),
-        eq(companies.verificationStatus, 'verified'),
-        or(isNull(jobs.expiresAt), gt(jobs.expiresAt, new Date())),
-      ))
-      .limit(1);
-    if (!job) {
-      throw new NotFoundException('این آگهی در دسترس نیست.');
-    }
-
     return this.db.transaction(async (tx) => {
+      const [job] = await tx.select({
+        id: jobs.id,
+        createdByUserId: jobs.createdByUserId,
+      }).from(jobs)
+        .innerJoin(companies, eq(jobs.companyId, companies.id))
+        .where(and(
+          eq(jobs.id, jobId),
+          eq(jobs.status, 'published'),
+          eq(companies.verificationStatus, 'verified'),
+          or(isNull(jobs.expiresAt), gt(jobs.expiresAt, new Date())),
+        ))
+        .for('update')
+        .limit(1);
+      if (!job) {
+        throw new NotFoundException('این آگهی در دسترس نیست.');
+      }
+
       const [application] = await tx.insert(applications).values({
         jobId,
         candidateId: userId,
