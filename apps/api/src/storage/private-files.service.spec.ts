@@ -1,0 +1,373 @@
+import { BadRequestException, ConflictException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import type { KarbanDatabase } from '../database/database.module.js';
+import { auditLogs, privateFiles } from '../database/schema.js';
+import type { FileScanner } from './file-scanner.js';
+import { PrivateFilesService } from './private-files.service.js';
+import { S3StorageService } from './s3-storage.service.js';
+
+type InsertCall = { table: unknown; values: unknown };
+
+function database(selectResults: unknown[][] = [], updateResults: unknown[][] = []) {
+  const insertCalls: InsertCall[] = [];
+  const deleteCalls: unknown[] = [];
+  const updateCalls: Array<{ table: unknown; values: unknown }> = [];
+  const db = {
+    select: vi.fn(() => ({
+      from: vi.fn((_table: unknown) => ({
+        where: vi.fn(() => ({
+          limit: vi.fn(async () => selectResults.shift() ?? []),
+        })),
+      })),
+    })),
+    insert: vi.fn((table: unknown) => ({
+      values: vi.fn(async (values: unknown) => {
+        insertCalls.push({ table, values });
+      }),
+    })),
+    update: vi.fn((table: unknown) => ({
+      set: vi.fn((values: unknown) => ({
+        where: vi.fn(() => {
+          updateCalls.push({ table, values });
+          return Object.assign(Promise.resolve(undefined), {
+            returning: vi.fn(async () => updateResults.shift() ?? []),
+          });
+        }),
+      })),
+    })),
+    delete: vi.fn((table: unknown) => ({
+      where: vi.fn(async () => {
+        deleteCalls.push(table);
+      }),
+    })),
+  };
+  return {
+    db: db as unknown as KarbanDatabase,
+    insertCalls,
+    deleteCalls,
+    updateCalls,
+  };
+}
+
+function dependencies(overrides: {
+  storage?: Partial<S3StorageService>;
+  scanner?: Partial<FileScanner>;
+} = {}) {
+  const storageMock = {
+    isConfigured: vi.fn(() => true),
+    checkConnection: vi.fn(async () => undefined),
+    getUploadUrlTtlSeconds: vi.fn(() => 300),
+    createUploadUrl: vi.fn(async () => 'https://storage.example/signed-put'),
+    headObject: vi.fn(async () => ({
+      contentLength: 1024,
+      contentType: 'application/pdf',
+      metadata: { fileid: 'file-1', ownerid: 'candidate-1', purpose: 'candidate_resume' },
+      etag: '"etag-1"',
+    })),
+    getObject: vi.fn(async () => ({
+      Body: { transformToByteArray: async () => Buffer.from('%PDD-1.7 invalid signature') },
+    })),
+    copyToPrivate: vi.fn(async () => undefined),
+    deleteObject: vi.fn(async () => undefined),
+    getDownloadUrlTtlSeconds: vi.fn(() => 120),
+    createDownloadUrl: vi.fn(async () => 'https://storage.example/signed-get'),
+    ...overrides.storage,
+  };
+  const scannerMock = {
+    isConfigured: vi.fn(() => true),
+    checkConnection: vi.fn(async () => undefined),
+    scan: vi.fn(),
+    ...overrides.scanner,
+  };
+  return {
+    storage: storageMock as unknown as S3StorageService,
+    scanner: scannerMock as unknown as FileScanner,
+    storageMock,
+    scannerMock,
+  };
+}
+
+describe('PrivateFilesService upload intents', () => {
+  it('creates a private resume upload intent only after profile and infrastructure checks', async () => {
+    const db = database([[{ userId: 'candidate-1' }]]);
+    const { storage, scanner, storageMock, scannerMock } = dependencies();
+    const service = new PrivateFilesService(db.db, storage, scanner);
+
+    const result = await service.createCandidateResumeUpload('candidate-1', {
+      filename: 'resume.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: 1024,
+    });
+
+    expect(result).toMatchObject({
+      uploadUrl: 'https://storage.example/signed-put',
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/pdf',
+        'x-amz-meta-ownerid': 'candidate-1',
+        'x-amz-meta-purpose': 'candidate_resume',
+      },
+    });
+    expect(result.id).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(result.expiresAt.getTime()).toBeGreaterThan(Date.now());
+    expect(storageMock.checkConnection).toHaveBeenCalledOnce();
+    expect(scannerMock.checkConnection).toHaveBeenCalledOnce();
+    expect(db.insertCalls).toHaveLength(1);
+    expect(db.insertCalls[0]?.table).toBe(privateFiles);
+    expect(db.insertCalls[0]?.values).toMatchObject({
+      id: result.id,
+      ownerUserId: 'candidate-1',
+      companyId: null,
+      purpose: 'candidate_resume',
+      stagingObjectKey: `staging/candidate_resume/candidate-1/${result.id}`,
+      status: 'upload_pending',
+      scanStatus: 'pending',
+      contentType: 'application/pdf',
+      sizeBytes: 1024,
+    });
+    expect(storageMock.createUploadUrl).toHaveBeenCalledWith(expect.objectContaining({
+      key: `staging/candidate_resume/candidate-1/${result.id}`,
+      contentType: 'application/pdf',
+      contentLength: 1024,
+      metadata: { fileid: result.id, ownerid: 'candidate-1', purpose: 'candidate_resume' },
+    }));
+  });
+
+  it('does not reveal or create an upload for an account without a candidate profile', async () => {
+    const db = database([[]]);
+    const { storage, scanner, storageMock, scannerMock } = dependencies();
+    const service = new PrivateFilesService(db.db, storage, scanner);
+
+    await expect(service.createCandidateResumeUpload('candidate-1', {
+      filename: 'resume.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: 1024,
+    })).rejects.toBeInstanceOf(NotFoundException);
+
+    expect(storageMock.checkConnection).not.toHaveBeenCalled();
+    expect(scannerMock.checkConnection).not.toHaveBeenCalled();
+    expect(db.insertCalls).toHaveLength(0);
+  });
+
+  it('rejects disallowed extensions and sizes before creating a file record', async () => {
+    const db = database([[{ userId: 'candidate-1' }], [{ userId: 'candidate-1' }]]);
+    const { storage, scanner } = dependencies();
+    const service = new PrivateFilesService(db.db, storage, scanner);
+
+    await expect(service.createCandidateResumeUpload('candidate-1', {
+      filename: 'resume.exe',
+      contentType: 'application/pdf',
+      sizeBytes: 1024,
+    })).rejects.toBeInstanceOf(BadRequestException);
+
+    await expect(service.createCandidateResumeUpload('candidate-1', {
+      filename: 'resume.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: 10 * 1024 * 1024 + 1,
+    })).rejects.toBeInstanceOf(BadRequestException);
+
+    expect(db.insertCalls).toHaveLength(0);
+  });
+
+  it('fails closed and creates no intent when storage health checks fail', async () => {
+    const db = database([[{ userId: 'candidate-1' }]]);
+    const { storage, scanner, scannerMock } = dependencies({
+      storage: { checkConnection: vi.fn(async () => { throw new Error('S3 unavailable'); }) },
+    });
+    const service = new PrivateFilesService(db.db, storage, scanner);
+
+    await expect(service.createCandidateResumeUpload('candidate-1', {
+      filename: 'resume.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: 1024,
+    })).rejects.toBeInstanceOf(ServiceUnavailableException);
+
+    expect(scannerMock.checkConnection).not.toHaveBeenCalled();
+    expect(db.insertCalls).toHaveLength(0);
+  });
+
+  it('rejects a PDF whose actual file signature does not match its declared type', async () => {
+    const db = database([[
+      {
+        id: 'file-1',
+        ownerUserId: 'candidate-1',
+        companyId: null,
+        purpose: 'candidate_resume',
+        stagingObjectKey: 'staging/candidate_resume/candidate-1/file-1',
+        objectKey: null,
+        originalFilename: 'resume.pdf',
+        contentType: 'application/pdf',
+        sizeBytes: 1024,
+        status: 'upload_pending',
+        scanStatus: 'pending',
+        uploadExpiresAt: new Date(Date.now() + 60_000),
+      },
+    ], [{ status: 'upload_pending' }]], [[{ id: 'file-1' }]]);
+    const { storage, scanner, storageMock, scannerMock } = dependencies();
+    const service = new PrivateFilesService(db.db, storage, scanner);
+
+    await expect(service.completeCandidateResumeUpload('candidate-1', 'file-1'))
+      .rejects.toBeInstanceOf(BadRequestException);
+
+    expect(storageMock.headObject).toHaveBeenCalledWith('staging/candidate_resume/candidate-1/file-1');
+    expect(storageMock.getObject).toHaveBeenCalledWith(
+      'staging/candidate_resume/candidate-1/file-1',
+      'bytes=0-15',
+    );
+    expect(storageMock.copyToPrivate).not.toHaveBeenCalled();
+    expect(storageMock.deleteObject).toHaveBeenCalledTimes(2);
+    expect(storageMock.deleteObject).toHaveBeenNthCalledWith(
+      1,
+      'staging/candidate_resume/candidate-1/file-1',
+    );
+    expect(storageMock.deleteObject).toHaveBeenNthCalledWith(
+      2,
+      'private/candidate_resume/candidate-1/file-1',
+    );
+    expect(db.updateCalls).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        table: privateFiles,
+        values: expect.objectContaining({ status: 'rejected', scanStatus: 'failed' }),
+      }),
+    ]));
+    expect(scannerMock.scan).not.toHaveBeenCalled();
+  });
+
+  it('rolls back the pending metadata if presigned PUT creation fails', async () => {
+    const db = database([[{ userId: 'candidate-1' }]]);
+    const { storage, scanner } = dependencies({
+      storage: { createUploadUrl: vi.fn(async () => { throw new Error('presigner failed'); }) },
+    });
+    const service = new PrivateFilesService(db.db, storage, scanner);
+
+    await expect(service.createCandidateResumeUpload('candidate-1', {
+      filename: 'resume.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: 1024,
+    })).rejects.toThrow('presigner failed');
+
+    expect(db.insertCalls).toHaveLength(1);
+    expect(db.deleteCalls).toEqual([privateFiles]);
+  });
+});
+
+describe('PrivateFilesService upload completion state', () => {
+  it('returns the existing result for an already-clean approved resume without rescanning', async () => {
+    const db = database([[
+      {
+        id: 'file-1',
+        ownerUserId: 'candidate-1',
+        purpose: 'candidate_resume',
+        status: 'approved',
+        scanStatus: 'clean',
+        objectKey: 'private/candidate_resume/candidate-1/current',
+      },
+    ]]);
+    const { storage, scanner, storageMock, scannerMock } = dependencies();
+    const service = new PrivateFilesService(db.db, storage, scanner);
+
+    await expect(service.completeCandidateResumeUpload('candidate-1', 'file-1'))
+      .resolves.toEqual({ id: 'file-1', status: 'approved', scanStatus: 'clean' });
+
+    expect(storageMock.checkConnection).not.toHaveBeenCalled();
+    expect(scannerMock.checkConnection).not.toHaveBeenCalled();
+    expect(scannerMock.scan).not.toHaveBeenCalled();
+  });
+
+  it('does not allow a rejected or deleted upload to be completed again', async () => {
+    for (const status of ['rejected', 'deleted'] as const) {
+      const db = database([[
+        {
+          id: `file-${status}`,
+          ownerUserId: 'candidate-1',
+          purpose: 'candidate_resume',
+          status,
+          scanStatus: status === 'rejected' ? 'infected' : 'failed',
+          objectKey: null,
+        },
+      ]]);
+      const { storage, scanner, storageMock, scannerMock } = dependencies();
+      const service = new PrivateFilesService(db.db, storage, scanner);
+
+      await expect(service.completeCandidateResumeUpload('candidate-1', `file-${status}`))
+        .rejects.toBeInstanceOf(ConflictException);
+
+      expect(storageMock.checkConnection).not.toHaveBeenCalled();
+      expect(scannerMock.scan).not.toHaveBeenCalled();
+    }
+  });
+
+  it('returns not found for an upload owned by a different account', async () => {
+    const db = database([[]]);
+    const { storage, scanner, storageMock, scannerMock } = dependencies();
+    const service = new PrivateFilesService(db.db, storage, scanner);
+
+    await expect(service.completeCandidateResumeUpload('candidate-2', 'file-1'))
+      .rejects.toBeInstanceOf(NotFoundException);
+
+    expect(storageMock.checkConnection).not.toHaveBeenCalled();
+    expect(scannerMock.scan).not.toHaveBeenCalled();
+  });
+});
+
+describe('PrivateFilesService resume download authorization', () => {
+  it('refuses a file record that does not match the active resume object key', async () => {
+    const db = database([
+      [{ objectKey: 'private/candidate_resume/candidate-1/current' }],
+      [{
+        id: 'file-1',
+        ownerUserId: 'candidate-1',
+        purpose: 'candidate_resume',
+        objectKey: 'private/candidate_resume/candidate-1/old',
+        originalFilename: 'resume.pdf',
+        contentType: 'application/pdf',
+      }],
+    ]);
+    const { storage, scanner, storageMock } = dependencies();
+    const service = new PrivateFilesService(db.db, storage, scanner);
+
+    await expect(service.createCandidateResumeDownload('candidate-1', 'file-1'))
+      .rejects.toBeInstanceOf(NotFoundException);
+
+    expect(storageMock.createDownloadUrl).not.toHaveBeenCalled();
+    expect(db.insertCalls).toHaveLength(0);
+  });
+
+  it('issues a short-lived download URL and audit record only for the active resume', async () => {
+    const db = database([
+      [{ objectKey: 'private/candidate_resume/candidate-1/current' }],
+      [{
+        id: 'file-1',
+        objectKey: 'private/candidate_resume/candidate-1/current',
+        originalFilename: 'resume.pdf',
+        contentType: 'application/pdf',
+      }],
+    ]);
+    const { storage, scanner, storageMock } = dependencies();
+    const service = new PrivateFilesService(db.db, storage, scanner);
+
+    await expect(service.createCandidateResumeDownload('candidate-1', 'file-1'))
+      .resolves.toEqual({
+        url: 'https://storage.example/signed-get',
+        expiresInSeconds: 120,
+      });
+
+    expect(storageMock.createDownloadUrl).toHaveBeenCalledWith(
+      'private/candidate_resume/candidate-1/current',
+      'resume.pdf',
+      'application/pdf',
+    );
+    expect(db.insertCalls).toHaveLength(1);
+    expect(db.insertCalls[0]?.table).toBe(auditLogs);
+    expect(db.insertCalls[0]?.values).toMatchObject({
+      actorUserId: 'candidate-1',
+      action: 'private_file.download_url_issued',
+      entityType: 'private_file',
+      entityId: 'file-1',
+      metadata: {
+        purpose: 'candidate_resume',
+        audience: 'owner',
+        expiresInSeconds: 120,
+      },
+    });
+  });
+});
