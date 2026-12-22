@@ -1,0 +1,128 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+
+const API = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000/api/v1";
+type Skill = { id: string; name: string; categoryId: string | null };
+type Profile = { fullName: string; headline: string | null; bio: string | null; city: string | null; province: string | null; experienceYears: number; isPublic: boolean; skills: { id: string; name: string }[] };
+type Job = { id: string; title: string; slug: string; companyName: string; city: string | null; matchingSkills?: number };
+type Application = { id: string; status: string; jobTitle: string; jobSlug: string; companyName: string; createdAt: string };
+type SavedJob = { id: string; title: string; slug: string; companyName: string; city: string | null };
+
+const statusLabels: Record<string, string> = { submitted: "ارسال‌شده", viewed: "مشاهده‌شده", shortlisted: "در فهرست بررسی", interview: "مصاحبه", offered: "پیشنهاد همکاری", hired: "استخدام‌شده", rejected: "ردشده", withdrawn: "انصراف‌داده" };
+
+export function CandidateDashboard({ token }: { token: string }) {
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [skills, setSkills] = useState<Skill[]>([]);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [recommendations, setRecommendations] = useState<Job[]>([]);
+  const [applications, setApplications] = useState<Application[]>([]);
+  const [savedJobs, setSavedJobs] = useState<SavedJob[]>([]);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const headers = useMemo(() => ({ Authorization: "Bearer " + token, "Content-Type": "application/json" }), [token]);
+  const load = useCallback(async () => {
+    const [profileRes, skillsRes, recRes, appRes, savedRes] = await Promise.all([
+      fetch(API + "/candidates/me", { headers }),
+      fetch(API + "/skills"),
+      fetch(API + "/jobs/recommended", { headers }),
+      fetch(API + "/applications/me", { headers }),
+      fetch(API + "/jobs/saved", { headers }),
+    ]);
+    if (profileRes.ok) {
+      const data = await profileRes.json() as Profile;
+      setProfile(data);
+      setSelected(data.skills.map((skill) => skill.id));
+    }
+    if (skillsRes.ok) setSkills(await skillsRes.json() as Skill[]);
+    if (recRes.ok) setRecommendations((await recRes.json() as { data: Job[] }).data ?? []);
+    if (appRes.ok) setApplications(await appRes.json() as Application[]);
+    if (savedRes.ok) setSavedJobs(await savedRes.json() as SavedJob[]);
+  }, [headers]);
+
+  useEffect(() => { void Promise.resolve().then(load).catch(() => setError("بارگذاری اطلاعات با خطا مواجه شد.")); }, [load]);
+
+  async function saveProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); if (!profile) return;
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const response = await fetch(API + "/candidates/me", { method: "PATCH", headers, body: JSON.stringify({
+        fullName: profile.fullName, headline: profile.headline ?? "", bio: profile.bio ?? "",
+        city: profile.city ?? "", province: profile.province ?? "", experienceYears: Number(profile.experienceYears), isPublic: profile.isPublic,
+      }) });
+      const data = await response.json() as Profile & { message?: string };
+      if (!response.ok) throw new Error(data.message ?? "ذخیره پروفایل ناموفق بود.");
+      setProfile(data); setMessage("پروفایل با موفقیت ذخیره شد.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "خطا در ذخیره پروفایل."); }
+    finally { setBusy(false); }
+  }
+
+  async function saveSkills() {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const response = await fetch(API + "/candidates/me/skills", { method: "PUT", headers, body: JSON.stringify({ skillIds: selected }) });
+      const data = await response.json() as Profile & { message?: string };
+      if (!response.ok) throw new Error(data.message ?? "ذخیره مهارت‌ها ناموفق بود.");
+      setProfile(data); setMessage("مهارت‌ها ذخیره شدند.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "خطا در ذخیره مهارت‌ها."); }
+    finally { setBusy(false); }
+  }
+
+  async function withdraw(applicationId: string) {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const response = await fetch(API + "/applications/" + applicationId + "/withdraw", {
+        method: "PATCH", headers,
+      });
+      const data = await response.json() as { message?: string };
+      if (!response.ok) throw new Error(data.message ?? "انصراف از درخواست ناموفق بود.");
+      setMessage("درخواست استخدام لغو شد.");
+      await load();
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "خطا در لغو درخواست."); }
+    finally { setBusy(false); }
+  }
+
+  return <section className="container py-10">
+    <div className="eyebrow">داشبورد کارجو</div><h1 className="mt-4 text-3xl font-extrabold">پروفایل و مسیر شغلی تو</h1>
+    <p className="mt-3 text-sm text-[#647780]">اطلاعات و مهارت‌هایت را کامل کن تا پیشنهادهای مرتبط‌تری دریافت کنی.</p>
+    {message && <p role="status" className="mt-5 rounded-xl border border-[#b9e3d4] bg-[#effaf5] p-3 text-sm text-[#176c58]">{message}</p>}
+    {error && <p role="alert" className="mt-5 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+    <div className="mt-8 grid gap-6 lg:grid-cols-[1fr_1fr]">
+      <section className="rounded-2xl border border-[#e5edeb] bg-white p-6">
+        <h2 className="text-lg font-extrabold">اطلاعات حرفه‌ای</h2>
+        {profile && <form onSubmit={saveProfile} className="mt-5 space-y-3">
+          <label className="block text-sm font-semibold">نام و نام خانوادگی<input required value={profile.fullName} onChange={(e) => setProfile({ ...profile, fullName: e.target.value })} className="mt-2 w-full rounded-xl border border-[#dfe9e5] px-3 py-3 outline-none focus:border-[#087e78]" /></label>
+          <label className="block text-sm font-semibold">عنوان حرفه‌ای<input value={profile.headline ?? ""} onChange={(e) => setProfile({ ...profile, headline: e.target.value })} className="mt-2 w-full rounded-xl border border-[#dfe9e5] px-3 py-3 outline-none focus:border-[#087e78]" placeholder="مثلاً توسعه‌دهنده بک‌اند" /></label>
+          <div className="grid grid-cols-2 gap-3"><label className="block text-sm font-semibold">استان<input value={profile.province ?? ""} onChange={(e) => setProfile({ ...profile, province: e.target.value })} className="mt-2 w-full rounded-xl border border-[#dfe9e5] px-3 py-3" /></label><label className="block text-sm font-semibold">شهر<input value={profile.city ?? ""} onChange={(e) => setProfile({ ...profile, city: e.target.value })} className="mt-2 w-full rounded-xl border border-[#dfe9e5] px-3 py-3" /></label></div>
+          <label className="block text-sm font-semibold">سابقه کار (سال)<input type="number" min="0" max="60" value={profile.experienceYears} onChange={(e) => setProfile({ ...profile, experienceYears: Number(e.target.value) })} className="mt-2 w-full rounded-xl border border-[#dfe9e5] px-3 py-3" /></label>
+          <label className="block text-sm font-semibold">درباره من<textarea rows={4} value={profile.bio ?? ""} onChange={(e) => setProfile({ ...profile, bio: e.target.value })} className="mt-2 w-full rounded-xl border border-[#dfe9e5] px-3 py-3 outline-none focus:border-[#087e78]" /></label>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={profile.isPublic} onChange={(e) => setProfile({ ...profile, isPublic: e.target.checked })} /> نمایش عمومی پروفایل برای کارفرمایان</label>
+          <button disabled={busy} className="btn btn-primary w-full">{busy ? "در حال ذخیره..." : "ذخیره پروفایل"}</button>
+        </form>}
+      </section>
+      <section className="rounded-2xl border border-[#e5edeb] bg-white p-6">
+        <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-extrabold">مهارت‌های من</h2><span className="text-xs text-[#829297]">{selected.length} انتخاب‌شده</span></div>
+        <p className="mt-2 text-xs leading-6 text-[#819096]">مهارت‌هایی را انتخاب کن که واقعاً در آن‌ها تجربه یا توانایی داری.</p>
+        <div className="mt-4 flex max-h-[360px] flex-wrap gap-2 overflow-y-auto">
+          {skills.map((skill) => <button key={skill.id} type="button" onClick={() => setSelected((old) => old.includes(skill.id) ? old.filter((id) => id !== skill.id) : [...old, skill.id])} className={"rounded-lg border px-3 py-2 text-xs " + (selected.includes(skill.id) ? "border-[#087e78] bg-[#eef8f4] font-bold text-[#087e78]" : "border-[#e5edeb] text-[#647780]")}>{skill.name}</button>)}
+        </div>
+        <button disabled={busy} onClick={saveSkills} className="btn btn-primary mt-5 w-full">{busy ? "در حال ذخیره..." : "ذخیره مهارت‌ها"}</button>
+      </section>
+    </div>
+    <section className="mt-8 rounded-2xl border border-[#e5edeb] bg-white p-6">
+      <div className="flex items-center justify-between"><h2 className="text-lg font-extrabold">پیشنهادهای متناسب با مهارت‌ها</h2><Link href="/jobs" className="text-xs font-bold text-[#087e78]">همه فرصت‌ها ←</Link></div>
+      <div className="mt-4 grid gap-3 md:grid-cols-2">{recommendations.map((job) => <Link key={job.id} href={"/jobs/" + encodeURIComponent(job.slug)} className="rounded-xl border border-[#e5edeb] p-4 hover:border-[#a7d8c9]"><div className="font-bold">{job.title}</div><div className="mt-2 text-xs text-[#647780]">{job.companyName} · {job.city ?? "محدوده نامشخص"}</div><div className="mt-3 text-xs font-bold text-[#087e78]">{job.matchingSkills} مهارت مشترک</div></Link>)}{recommendations.length === 0 && <p className="text-sm text-[#819096]">با تکمیل مهارت‌ها، پیشنهادهای شغلی اینجا نمایش داده می‌شوند.</p>}</div>
+    </section>
+    <section className="mt-8 rounded-2xl border border-[#e5edeb] bg-white p-6">
+      <h2 className="text-lg font-extrabold">آگهی‌های ذخیره‌شده</h2>
+      <div className="mt-4 grid gap-3 md:grid-cols-2">{savedJobs.map((job) => <Link key={job.id} href={"/jobs/" + encodeURIComponent(job.slug)} className="rounded-xl border border-[#e5edeb] p-4 hover:border-[#a7d8c9]"><div className="font-bold">{job.title}</div><div className="mt-2 text-xs text-[#647780]">{job.companyName} · {job.city ?? "شهر نامشخص"}</div></Link>)}{savedJobs.length === 0 && <p className="text-sm text-[#819096]">هنوز آگهی‌ای ذخیره نکرده‌ای.</p>}</div>
+    </section>
+    <section className="mt-8 rounded-2xl border border-[#e5edeb] bg-white p-6">
+      <h2 className="text-lg font-extrabold">درخواست‌های استخدام من</h2>
+      <div className="mt-4 space-y-3">{applications.map((application) => <div key={application.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#f7faf9] p-4"><div><Link href={"/jobs/" + encodeURIComponent(application.jobSlug)} className="font-bold hover:text-[#087e78]">{application.jobTitle}</Link><div className="mt-1 text-xs text-[#647780]">{application.companyName}</div></div><div className="flex items-center gap-2"><span className="rounded-lg bg-white px-3 py-2 text-xs font-bold text-[#54716c]">{statusLabels[application.status] ?? application.status}</span>{!["hired", "rejected", "withdrawn"].includes(application.status) && <button disabled={busy} onClick={() => withdraw(application.id)} className="text-xs font-semibold text-red-600">انصراف</button>}</div></div>)}{applications.length === 0 && <p className="text-sm text-[#819096]">هنوز برای آگهی‌ای درخواست نفرستاده‌ای.</p>}</div>
+    </section>
+  </section>;
+}

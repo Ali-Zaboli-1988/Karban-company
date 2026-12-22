@@ -1,0 +1,173 @@
+# راهنمای استقرار کاربان روی VPS
+
+این راهنما برای VPS موجود نوشته شده است. سرویس‌های کاربان در Docker جدا اجرا می‌شوند. PostgreSQL/Redis پروژه نباید روی IP عمومی bind شوند و نباید دیتابیس یا سرویس‌های پروژه‌های دیگر روی VPS دستکاری شوند.
+
+## ۱. پیش‌نیازها
+
+- Ubuntu 24.04 یا نسخه پشتیبانی‌شده.
+- Docker Engine و Docker Compose Plugin.
+- دامنه با رکورد A به IP سرور.
+- دسترسی SSH محدود و کلیدمحور.
+- پورت‌های عمومی 80 و 443؛ SSH فقط از IPهای مدیریتی.
+- فضای دیسک برای image، دیتابیس، log و backup.
+
+## ۲. دریافت کد و secrets
+
+~~~bash
+sudo install -d -m 0750 -o "$USER" -g "$USER" /opt/karban
+cd /opt/karban
+git clone <PRIVATE_REPOSITORY_URL> .
+cp .env.example .env
+chmod 600 .env
+~~~
+
+مقادیر .env را با مقادیر واقعی جایگزین کنید. برای secretها از مقادیر تصادفی مستقل استفاده کنید:
+
+~~~bash
+openssl rand -hex 48
+~~~
+
+حداقل موارد زیر باید تنظیم شوند:
+- POSTGRES_PASSWORD
+- REDIS_PASSWORD
+- JWT_ACCESS_SECRET
+- WEB_ORIGIN و WEB_PUBLIC_URL
+- SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, MAIL_FROM
+- COOKIE_SECURE=true
+- DATABASE_URL با همان گذرواژه PostgreSQL
+- REDIS_URL با همان گذرواژه Redis
+
+هیچ secret واقعی را در Git، پیام‌رسان، issue یا log قرار ندهید.
+
+## ۳. DNS و Firewall
+
+1. رکورد A دامنه و در صورت استفاده، www را تنظیم کنید.
+2. رکورد AAAA را فقط در صورت پیکربندی صحیح IPv6 بسازید.
+3. ورودی عمومی را به 80/443 محدود کنید.
+4. پورت 3000، 4000، 5432 و 6379 نباید در Firewall یا Docker publish شوند.
+5. SSH را به کلید عمومی و IP مدیریتی محدود کنید.
+
+## ۴. Build و اجرای اولیه
+
+در مسیر پروژه:
+
+~~~bash
+docker compose config
+docker compose build
+docker compose up -d postgres redis
+docker compose up -d --build
+~~~
+
+سرویس migrate قبل از API اجرا می‌شود و migrationهای ثبت‌نشده را اعمال می‌کند. API فقط پس از موفقیت migration بالا می‌آید. از اجرای دستی SQL روی دیتابیس Production خودداری کنید مگر با برنامه rollback و backup.
+
+بررسی وضعیت:
+
+~~~bash
+docker compose ps
+docker compose logs --tail=100 api
+docker compose logs --tail=100 web
+curl -fsS http://127.0.0.1/api/v1/health/ready
+~~~
+
+## ۵. TLS با Let's Encrypt
+
+ابتدا Nginx را با تنظیم HTTP در infra/nginx/default.conf بالا بیاورید. سپس گواهی را صادر کنید:
+
+~~~bash
+docker compose --profile certbot run --rm certbot certonly \
+  --webroot -w /var/www/certbot \
+  -d YOUR_DOMAIN -d www.YOUR_DOMAIN \
+  --email YOUR_EMAIL --agree-tos --no-eff-email
+~~~
+
+فایل infra/nginx/karban-ssl.conf.example را کپی کنید، نام دامنه و مسیر گواهی را بررسی کنید و آن را به infra/nginx/default.conf تبدیل کنید. سپس:
+
+~~~bash
+docker compose exec nginx nginx -t
+docker compose restart nginx
+~~~
+
+تمدید گواهی را با systemd timer یا cron زمان‌بندی کنید و پس از تمدید، Nginx را reload کنید. نمونه فرمان تمدید:
+
+~~~bash
+docker compose --profile certbot run --rm certbot renew --webroot -w /var/www/certbot
+docker compose exec nginx nginx -s reload
+~~~
+
+تا پیش از فعال‌سازی TLS، ثبت‌نام واقعی و ورود عمومی را فعال نکنید.
+
+## ۶. ایجاد مدیر اولیه
+
+ایجاد مدیر فقط یک‌بار انجام شود. یک فایل env موقت با permission محدود خارج از Repository بسازید که شامل KARBAN_ADMIN_EMAIL و KARBAN_ADMIN_PASSWORD باشد؛ گذرواژه حداقل ۱۶ کاراکتر و منحصربه‌فرد باشد.
+
+~~~bash
+docker compose run --rm --no-deps --env-file /root/karban-admin.env api \
+  node apps/api/scripts/create-admin-prod.mjs
+shred -u /root/karban-admin.env
+~~~
+
+فایل env موقت را در shell history یا log چاپ نکنید. بعد از ایجاد مدیر، MFA برای حساب‌های مدیریتی در نسخه بعدی باید اضافه شود.
+
+## ۷. Seed
+
+Seed نمایشی فقط برای Development یا محیط Demo است. روی Production واقعی دستور seed اجرا نکنید؛ داده نمونه نباید با کاربر واقعی مخلوط شود.
+
+~~~bash
+npm run db:seed -w apps/api
+~~~
+
+## ۸. Backup و Restore
+
+حداقل:
+- هر روز pg_dump با فرمت custom.
+- رمزنگاری backup پیش از انتقال به فضای خارج از VPS.
+- نگهداری چند نسخه روزانه/هفتگی.
+- backup فایل‌ها پس از اضافه‌شدن S3 با versioning/lifecycle.
+- تست restore ماهانه در محیط جدا.
+
+نمونه dump:
+
+~~~bash
+umask 077
+docker compose exec -T postgres pg_dump -U karban -Fc karban > /secure-backup/karban-$(date +%F).dump
+~~~
+
+این فایل به‌تنهایی backup کافی نیست؛ باید رمزنگاری و به مقصد خارج از سرور منتقل شود. Restore را فقط در دیتابیس جداگانه تمرین کنید:
+
+~~~bash
+docker compose exec -T postgres createdb -U karban karban_restore_test
+cat /secure-backup/karban-YYYY-MM-DD.dump | docker compose exec -T postgres pg_restore -U karban -d karban_restore_test --no-owner
+~~~
+
+هرگز برای پاک‌سازی از docker compose down -v استفاده نکنید؛ این دستور می‌تواند volume دیتابیس را حذف کند.
+
+## ۹. به‌روزرسانی
+
+- ابتدا CI باید lint، test و build را موفق کند.
+- از tag/commit قابل rollback استفاده کنید.
+- backup تازه بگیرید.
+- docker compose build و docker compose up -d.
+- healthcheck و logها را بررسی کنید.
+- migrationهای destructive فقط با برنامه مهاجرت جداگانه اجرا شوند.
+
+## ۱۰. عیب‌یابی و مانیتورینگ
+
+~~~bash
+docker compose ps
+docker compose logs -f api
+docker compose logs -f web
+docker compose logs -f nginx
+docker stats
+df -h
+free -h
+~~~
+
+شاخص‌های لازم: 5xx، p95 latency، CPU/RAM، disk، PostgreSQL connections، failed login، email delivery، queue depth، backup age و TLS expiry.
+
+## ۱۱. محدودیت‌های فعلی
+
+- Redis container فعال می‌شود، اما cache/queue adapter هنوز در کد فعال نشده است.
+- SMTP adapter آماده است؛ credentials و ارسال واقعی باید تست شوند.
+- اتصال S3-compatible هنوز انجام نشده است.
+- backup زمان‌بندی‌شده و metrics/alerting هنوز باید روی VPS نصب شوند.
+- Docker build در محیط توسعه فعلی اجرا نشده؛ قبل از استقرار واقعی، build و smoke test روی سرور staging الزامی است.

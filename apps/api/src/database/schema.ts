@@ -1,0 +1,275 @@
+import {
+  pgEnum, pgTable, uuid, varchar, text, boolean, timestamp, integer,
+  bigint, jsonb, uniqueIndex, index, primaryKey,
+} from 'drizzle-orm/pg-core';
+
+const timestamps = {
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+};
+
+export const userRole = pgEnum('user_role', ['candidate', 'employer', 'admin', 'support']);
+export const userStatus = pgEnum('user_status', ['pending', 'active', 'suspended', 'deleted']);
+export const employmentType = pgEnum('employment_type', ['full_time', 'part_time', 'contract', 'freelance', 'internship']);
+export const workplaceMode = pgEnum('workplace_mode', ['onsite', 'hybrid', 'remote']);
+export const jobStatus = pgEnum('job_status', ['draft', 'pending_review', 'published', 'paused', 'closed', 'rejected', 'expired']);
+export const applicationStatus = pgEnum('application_status', ['submitted', 'viewed', 'shortlisted', 'interview', 'offered', 'hired', 'rejected', 'withdrawn']);
+export const verificationStatus = pgEnum('verification_status', ['unverified', 'pending', 'verified', 'rejected']);
+
+export const users = pgTable('users', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  email: varchar('email', { length: 254 }).notNull(),
+  phone: varchar('phone', { length: 20 }),
+  passwordHash: text('password_hash').notNull(),
+  role: userRole('role').notNull(),
+  status: userStatus('status').notNull().default('pending'),
+  emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true }),
+  phoneVerifiedAt: timestamp('phone_verified_at', { withTimezone: true }),
+  lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
+  ...timestamps,
+}, (t) => [
+  uniqueIndex('users_email_uq').on(t.email),
+  uniqueIndex('users_phone_uq').on(t.phone),
+  index('users_role_status_idx').on(t.role, t.status),
+]);
+
+export const userRoles = pgTable('user_roles', {
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  role: userRole('role').notNull(),
+  grantedByUserId: uuid('granted_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.userId, t.role] }),
+  index('user_roles_role_user_idx').on(t.role, t.userId),
+]);
+
+export const refreshSessions = pgTable('refresh_sessions', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  activeRole: userRole('active_role').notNull(),
+  tokenHash: text('token_hash').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  replacedBySessionId: uuid('replaced_by_session_id'),
+  userAgent: text('user_agent'),
+  ipAddress: varchar('ip_address', { length: 64 }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('refresh_sessions_token_hash_uq').on(t.tokenHash),
+  index('refresh_sessions_user_expiry_idx').on(t.userId, t.expiresAt),
+]);
+
+export const emailVerificationTokens = pgTable('email_verification_tokens', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  tokenHash: text('token_hash').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  consumedAt: timestamp('consumed_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('email_verification_token_hash_uq').on(t.tokenHash),
+  index('email_verification_user_expiry_idx').on(t.userId, t.expiresAt),
+]);
+
+export const candidateProfiles = pgTable('candidate_profiles', {
+  userId: uuid('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  fullName: varchar('full_name', { length: 120 }).notNull(),
+  headline: varchar('headline', { length: 180 }),
+  bio: text('bio'),
+  city: varchar('city', { length: 80 }),
+  province: varchar('province', { length: 80 }),
+  experienceYears: integer('experience_years').notNull().default(0),
+  expectedSalaryMinRial: bigint('expected_salary_min_rial', { mode: 'number' }),
+  expectedSalaryMaxRial: bigint('expected_salary_max_rial', { mode: 'number' }),
+  resumeObjectKey: text('resume_object_key'),
+  isPublic: boolean('is_public').notNull().default(false),
+  ...timestamps,
+}, (t) => [index('candidate_profiles_city_idx').on(t.city)]);
+
+export const companies = pgTable('companies', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  name: varchar('name', { length: 180 }).notNull(),
+  slug: varchar('slug', { length: 200 }).notNull(),
+  description: text('description'),
+  website: varchar('website', { length: 500 }),
+  industry: varchar('industry', { length: 100 }),
+  sizeRange: varchar('size_range', { length: 30 }),
+  city: varchar('city', { length: 80 }),
+  province: varchar('province', { length: 80 }),
+  logoObjectKey: text('logo_object_key'),
+  verificationStatus: verificationStatus('verification_status').notNull().default('unverified'),
+  verifiedAt: timestamp('verified_at', { withTimezone: true }),
+  isDemo: boolean('is_demo').notNull().default(false),
+  ...timestamps,
+}, (t) => [
+  uniqueIndex('companies_slug_uq').on(t.slug),
+  index('companies_verification_idx').on(t.verificationStatus),
+]);
+
+export const companyMembers = pgTable('company_members', {
+  companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  memberRole: varchar('member_role', { length: 30 }).notNull().default('owner'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.companyId, t.userId] }),
+  index('company_members_user_idx').on(t.userId),
+  uniqueIndex('company_members_single_company_uq').on(t.userId),
+]);
+
+export const categories = pgTable('categories', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  name: varchar('name', { length: 100 }).notNull(),
+  slug: varchar('slug', { length: 120 }).notNull(),
+  parentId: uuid('parent_id'),
+  sortOrder: integer('sort_order').notNull().default(0),
+  isActive: boolean('is_active').notNull().default(true),
+}, (t) => [
+  uniqueIndex('categories_slug_uq').on(t.slug),
+  index('categories_parent_idx').on(t.parentId, t.sortOrder),
+]);
+
+export const skills = pgTable('skills', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  name: varchar('name', { length: 100 }).notNull(),
+  normalizedName: varchar('normalized_name', { length: 120 }).notNull(),
+  categoryId: uuid('category_id').references(() => categories.id, { onDelete: 'set null' }),
+  isActive: boolean('is_active').notNull().default(true),
+}, (t) => [
+  uniqueIndex('skills_normalized_name_uq').on(t.normalizedName),
+  index('skills_category_idx').on(t.categoryId),
+]);
+
+export const candidateSkills = pgTable('candidate_skills', {
+  candidateId: uuid('candidate_id').notNull().references(() => candidateProfiles.userId, { onDelete: 'cascade' }),
+  skillId: uuid('skill_id').notNull().references(() => skills.id, { onDelete: 'restrict' }),
+  proficiency: varchar('proficiency', { length: 20 }).notNull().default('intermediate'),
+  yearsExperience: integer('years_experience'),
+}, (t) => [primaryKey({ columns: [t.candidateId, t.skillId] })]);
+
+export const jobs = pgTable('jobs', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'restrict' }),
+  createdByUserId: uuid('created_by_user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  categoryId: uuid('category_id').references(() => categories.id, { onDelete: 'set null' }),
+  title: varchar('title', { length: 180 }).notNull(),
+  normalizedSearch: text('normalized_search').notNull().default(''),
+  slug: varchar('slug', { length: 220 }).notNull(),
+  description: text('description').notNull(),
+  requirements: text('requirements').notNull(),
+  benefits: text('benefits'),
+  employmentType: employmentType('employment_type').notNull(),
+  workplaceMode: workplaceMode('workplace_mode').notNull(),
+  city: varchar('city', { length: 80 }),
+  province: varchar('province', { length: 80 }),
+  salaryMinRial: bigint('salary_min_rial', { mode: 'number' }),
+  salaryMaxRial: bigint('salary_max_rial', { mode: 'number' }),
+  salaryIsNegotiable: boolean('salary_is_negotiable').notNull().default(false),
+  experienceMinYears: integer('experience_min_years').notNull().default(0),
+  status: jobStatus('status').notNull().default('draft'),
+  publishedAt: timestamp('published_at', { withTimezone: true }),
+  expiresAt: timestamp('expires_at', { withTimezone: true }),
+  viewCount: integer('view_count').notNull().default(0),
+  isDemo: boolean('is_demo').notNull().default(false),
+  ...timestamps,
+}, (t) => [
+  uniqueIndex('jobs_slug_uq').on(t.slug),
+  index('jobs_status_published_idx').on(t.status, t.publishedAt),
+  index('jobs_city_type_idx').on(t.city, t.employmentType),
+  index('jobs_company_status_idx').on(t.companyId, t.status),
+  index('jobs_category_idx').on(t.categoryId),
+]);
+
+export const jobSkills = pgTable('job_skills', {
+  jobId: uuid('job_id').notNull().references(() => jobs.id, { onDelete: 'cascade' }),
+  skillId: uuid('skill_id').notNull().references(() => skills.id, { onDelete: 'restrict' }),
+  isRequired: boolean('is_required').notNull().default(true),
+}, (t) => [primaryKey({ columns: [t.jobId, t.skillId] })]);
+
+export const applications = pgTable('applications', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  jobId: uuid('job_id').notNull().references(() => jobs.id, { onDelete: 'restrict' }),
+  candidateId: uuid('candidate_id').notNull().references(() => candidateProfiles.userId, { onDelete: 'restrict' }),
+  coverLetter: text('cover_letter'),
+  status: applicationStatus('status').notNull().default('submitted'),
+  employerNote: text('employer_note'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('applications_job_candidate_uq').on(t.jobId, t.candidateId),
+  index('applications_job_status_idx').on(t.jobId, t.status, t.createdAt),
+  index('applications_candidate_created_idx').on(t.candidateId, t.createdAt),
+]);
+
+export const savedJobs = pgTable('saved_jobs', {
+  candidateId: uuid('candidate_id').notNull().references(() => candidateProfiles.userId, { onDelete: 'cascade' }),
+  jobId: uuid('job_id').notNull().references(() => jobs.id, { onDelete: 'cascade' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.candidateId, t.jobId] })]);
+
+export const conversations = pgTable('conversations', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  applicationId: uuid('application_id').references(() => applications.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const conversationMembers = pgTable('conversation_members', {
+  conversationId: uuid('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  lastReadAt: timestamp('last_read_at', { withTimezone: true }),
+}, (t) => [primaryKey({ columns: [t.conversationId, t.userId] })]);
+
+export const messages = pgTable('messages', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  conversationId: uuid('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
+  senderId: uuid('sender_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  body: varchar('body', { length: 5000 }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  readAt: timestamp('read_at', { withTimezone: true }),
+}, (t) => [index('messages_conversation_created_idx').on(t.conversationId, t.createdAt)]);
+
+export const notifications = pgTable('notifications', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  type: varchar('type', { length: 60 }).notNull(),
+  title: varchar('title', { length: 180 }).notNull(),
+  body: varchar('body', { length: 500 }),
+  data: jsonb('data').$type<Record<string, unknown>>(),
+  readAt: timestamp('read_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index('notifications_user_unread_idx').on(t.userId, t.readAt, t.createdAt)]);
+
+export const reports = pgTable('reports', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  reporterId: uuid('reporter_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  jobId: uuid('job_id').references(() => jobs.id, { onDelete: 'cascade' }),
+  companyId: uuid('company_id').references(() => companies.id, { onDelete: 'cascade' }),
+  reason: varchar('reason', { length: 80 }).notNull(),
+  details: varchar('details', { length: 2000 }),
+  status: varchar('status', { length: 30 }).notNull().default('open'),
+  reviewedByUserId: uuid('reviewed_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index('reports_status_created_idx').on(t.status, t.createdAt)]);
+
+export const auditLogs = pgTable('audit_logs', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  actorUserId: uuid('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
+  action: varchar('action', { length: 100 }).notNull(),
+  entityType: varchar('entity_type', { length: 80 }).notNull(),
+  entityId: uuid('entity_id'),
+  metadata: jsonb('metadata').$type<Record<string, unknown>>(),
+  ipAddress: varchar('ip_address', { length: 64 }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index('audit_logs_entity_idx').on(t.entityType, t.entityId, t.createdAt)]);
+
+export const supportTickets = pgTable('support_tickets', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  subject: varchar('subject', { length: 180 }).notNull(),
+  body: varchar('body', { length: 5000 }).notNull(),
+  status: varchar('status', { length: 30 }).notNull().default('open'),
+  priority: varchar('priority', { length: 20 }).notNull().default('normal'),
+  assignedToUserId: uuid('assigned_to_user_id').references(() => users.id, { onDelete: 'set null' }),
+  ...timestamps,
+}, (t) => [index('support_tickets_status_created_idx').on(t.status, t.createdAt)]);

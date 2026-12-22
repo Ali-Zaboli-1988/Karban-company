@@ -1,0 +1,72 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { Inject } from '@nestjs/common';
+import { and, eq, inArray } from 'drizzle-orm';
+import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
+import { candidateProfiles, candidateSkills, skills } from '../database/schema.js';
+import type { UpdateProfileDto } from './dto/update-profile.dto.js';
+
+@Injectable()
+export class CandidatesService {
+  constructor(@Inject(DATABASE) private readonly db: KarbanDatabase) {}
+
+  async getProfile(userId: string) {
+    const [profile] = await this.db.select().from(candidateProfiles)
+      .where(eq(candidateProfiles.userId, userId)).limit(1);
+    if (!profile) throw new NotFoundException('پروفایل کارجو پیدا نشد.');
+    const skillRows = await this.db.select({
+      id: skills.id,
+      name: skills.name,
+      proficiency: candidateSkills.proficiency,
+      yearsExperience: candidateSkills.yearsExperience,
+    }).from(candidateSkills)
+      .innerJoin(skills, eq(candidateSkills.skillId, skills.id))
+      .where(eq(candidateSkills.candidateId, userId));
+    return { ...profile, skills: skillRows };
+  }
+
+  async updateProfile(userId: string, input: UpdateProfileDto) {
+    const [current] = await this.db.select({
+      expectedSalaryMinRial: candidateProfiles.expectedSalaryMinRial,
+      expectedSalaryMaxRial: candidateProfiles.expectedSalaryMaxRial,
+    }).from(candidateProfiles).where(eq(candidateProfiles.userId, userId)).limit(1);
+    if (!current) throw new NotFoundException('پروفایل کارجو پیدا نشد.');
+    const nextMin = input.expectedSalaryMinRial !== undefined ? input.expectedSalaryMinRial : current.expectedSalaryMinRial;
+    const nextMax = input.expectedSalaryMaxRial !== undefined ? input.expectedSalaryMaxRial : current.expectedSalaryMaxRial;
+    if (nextMin !== null && nextMax !== null && nextMax < nextMin) {
+      throw new BadRequestException('حداکثر حقوق نمی‌تواند کمتر از حداقل حقوق باشد.');
+    }
+    const [updated] = await this.db.update(candidateProfiles).set({
+      ...(input.fullName !== undefined ? { fullName: input.fullName.trim() } : {}),
+      ...(input.headline !== undefined ? { headline: input.headline.trim() } : {}),
+      ...(input.bio !== undefined ? { bio: input.bio.trim() } : {}),
+      ...(input.city !== undefined ? { city: input.city.trim() } : {}),
+      ...(input.province !== undefined ? { province: input.province.trim() } : {}),
+      ...(input.experienceYears !== undefined ? { experienceYears: input.experienceYears } : {}),
+      ...(input.isPublic !== undefined ? { isPublic: input.isPublic } : {}),
+      ...(input.expectedSalaryMinRial !== undefined ? { expectedSalaryMinRial: input.expectedSalaryMinRial } : {}),
+      ...(input.expectedSalaryMaxRial !== undefined ? { expectedSalaryMaxRial: input.expectedSalaryMaxRial } : {}),
+      updatedAt: new Date(),
+    }).where(eq(candidateProfiles.userId, userId)).returning({ userId: candidateProfiles.userId });
+    if (!updated) throw new NotFoundException('پروفایل کارجو پیدا نشد.');
+    return this.getProfile(userId);
+  }
+
+  async setSkills(userId: string, skillIds: string[]) {
+    if (skillIds.length) {
+      const rows = await this.db.select({ id: skills.id }).from(skills)
+        .where(and(inArray(skills.id, skillIds), eq(skills.isActive, true)));
+      if (rows.length !== skillIds.length) throw new BadRequestException('یک یا چند مهارت معتبر نیستند.');
+    }
+    await this.db.transaction(async (tx) => {
+      await tx.delete(candidateSkills).where(eq(candidateSkills.candidateId, userId));
+      if (skillIds.length) {
+        await tx.insert(candidateSkills).values(skillIds.map((skillId) => ({
+          candidateId: userId,
+          skillId,
+          proficiency: 'intermediate',
+        })));
+      }
+    });
+    return this.getProfile(userId);
+  }
+}

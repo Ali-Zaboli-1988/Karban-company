@@ -1,0 +1,31 @@
+{
+  "name": "karban",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Karban - Persian skill-based hiring marketplace",
+  "workspaces": [
+    "apps/web",
+    "apps/api"
+  ],
+  "scripts": {
+    "dev": "concurrently -n web,api -c cyan,green \"npm run dev -w apps/web\" \"npm run start:dev -w apps/api\"",
+    "build": "npm run build -w apps/api && npm run build -w apps/web",
+    "lint": "npm run lint -w apps/api && npm run lint -w apps/web",
+    "test": "npm run test -w apps/api",
+    "db:migrate": "npm run db:migrate -w apps/api",
+    "db:seed": "npm run db:seed -w apps/api",
+    "db:create-admin": "npm run db:create-admin -w apps/api",
+    "smoke": "npm run smoke -w apps/api"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  },
+  "dependencies": {
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.15.1"
+  },
+  "allowScripts": {
+    "argon2": true,
+    "esbuild": true
+  }
+}

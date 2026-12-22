@@ -1,0 +1,39 @@
+import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { APP_GUARD } from '@nestjs/core';
+import { DatabaseModule } from './database/database.module.js';
+import { HealthController } from './health/health.controller.js';
+import { AuthModule } from './auth/auth.module.js';
+import { CompaniesModule } from './companies/companies.module.js';
+import { CandidatesModule } from './candidates/candidates.module.js';
+import { JobsModule } from './jobs/jobs.module.js';
+import { TaxonomyModule } from './taxonomy/taxonomy.module.js';
+import { ApplicationsModule } from './applications/applications.module.js';
+import { AdminModule } from './admin/admin.module.js';
+import { MessagingModule } from './messaging/messaging.module.js';
+import { NotificationsModule } from './notifications/notifications.module.js';
+import { ReportsModule } from './reports/reports.module.js';
+import { SupportModule } from './support/support.module.js';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({ isGlobal: true, cache: true, envFilePath: ['../../.env', '.env'] }),
+    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 100 }]),
+    DatabaseModule,
+    AuthModule,
+    CompaniesModule,
+    CandidatesModule,
+    JobsModule,
+    TaxonomyModule,
+    ApplicationsModule,
+    AdminModule,
+    MessagingModule,
+    NotificationsModule,
+    ReportsModule,
+    SupportModule,
+  ],
+  controllers: [HealthController],
+  providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
+})
+export class AppModule {}

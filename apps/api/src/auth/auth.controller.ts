@@ -1,0 +1,104 @@
+import { Body, Controller, Get, HttpCode, HttpStatus, Post, Req, Res, UseGuards, UnauthorizedException } from '@nestjs/common';
+import type { Request, Response } from 'express';
+import { AuthService, REFRESH_COOKIE } from './auth.service.js';
+import { RegisterDto } from './dto/register.dto.js';
+import { LoginDto } from './dto/login.dto.js';
+import { VerifyEmailDto } from './dto/verify-email.dto.js';
+import { ResendVerificationDto } from './dto/resend-verification.dto.js';
+import { ActivateRoleDto } from './dto/activate-role.dto.js';
+import { JwtAuthGuard } from './jwt-auth.guard.js';
+import { CurrentUser, type AuthenticatedUser } from './current-user.decorator.js';
+import { Throttle } from '@nestjs/throttler';
+
+@Controller('auth')
+export class AuthController {
+  constructor(private readonly auth: AuthService) {}
+
+  @Post('register')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(HttpStatus.CREATED)
+  register(@Body() dto: RegisterDto) {
+    return this.auth.register(dto);
+  }
+
+  @Post('verify-email')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  verifyEmail(@Body() dto: VerifyEmailDto) {
+    return this.auth.verifyEmail(dto.token);
+  }
+
+  @Post('resend-verification')
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  resendVerification(@Body() dto: ResendVerificationDto) {
+    return this.auth.resendVerification(dto);
+  }
+
+  @Post('login')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  async login(@Body() dto: LoginDto, @Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    const result = await this.auth.login(dto, {
+      userAgent: request.headers['user-agent'],
+      ipAddress: request.ip,
+    });
+    this.setRefreshCookie(response, result.refreshToken);
+    return { accessToken: result.accessToken, user: result.user };
+  }
+
+  @Post('refresh')
+  @HttpCode(HttpStatus.OK)
+  async refresh(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    const token = request.cookies?.[REFRESH_COOKIE] as string | undefined;
+    if (!token) {
+      response.clearCookie(REFRESH_COOKIE, this.cookieOptions());
+      throw new UnauthorizedException('نشست معتبر نیست.');
+    }
+    const result = await this.auth.refresh(token, {
+      userAgent: request.headers['user-agent'],
+      ipAddress: request.ip,
+    });
+    this.setRefreshCookie(response, result.refreshToken);
+    return { accessToken: result.accessToken };
+  }
+
+  @Post('logout')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async logout(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    await this.auth.logout(request.cookies?.[REFRESH_COOKIE] as string | undefined);
+    response.clearCookie(REFRESH_COOKIE, this.cookieOptions());
+  }
+
+  @Get('me')
+  @UseGuards(JwtAuthGuard)
+  me(@CurrentUser() user: AuthenticatedUser) {
+    return this.auth.getUser(user.id, user.role);
+  }
+
+  @Post('activate-role')
+  @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  activateRole(@CurrentUser() user: AuthenticatedUser, @Body() dto: ActivateRoleDto) {
+    if (!user.sessionId) throw new UnauthorizedException('برای تغییر نقش، دوباره وارد حساب شوید.');
+    return this.auth.activateRole(user.id, user.sessionId, dto.role, dto.fullName);
+  }
+
+  private setRefreshCookie(response: Response, token: string): void {
+    response.cookie(REFRESH_COOKIE, token, {
+      ...this.cookieOptions(),
+      maxAge: 30 * 24 * 60 * 60 * 1000,
+    });
+  }
+
+  private cookieOptions() {
+    return {
+      httpOnly: true,
+      secure: process.env.COOKIE_SECURE === 'true' || process.env.NODE_ENV === 'production',
+      sameSite: 'strict' as const,
+      path: '/api/v1/auth',
+      domain: process.env.COOKIE_DOMAIN || undefined,
+    };
+  }
+}

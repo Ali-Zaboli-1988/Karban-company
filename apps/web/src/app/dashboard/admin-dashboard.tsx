@@ -1,0 +1,131 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+
+const API = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000/api/v1";
+type Summary = { users: number; jobs: number; pendingJobs: number; pendingCompanies: number };
+type PendingJob = {
+  id: string; title: string; description: string; requirements: string; benefits: string | null;
+  employmentType: string; workplaceMode: string; city: string | null; province: string | null;
+  salaryMinRial: number | null; salaryMaxRial: number | null; salaryIsNegotiable: boolean;
+  experienceMinYears: number; expiresAt: string | null; createdAt: string;
+  companyId: string; companyName: string; companyDescription: string | null;
+  companyWebsite: string | null; companyIndustry: string | null; companySizeRange: string | null;
+  companyCity: string | null; companyProvince: string | null; companyVerification: string;
+};
+type PendingCompany = {
+  id: string; name: string; description: string | null; website: string | null;
+  industry: string | null; sizeRange: string | null; city: string | null; province: string | null; createdAt: string;
+};
+type AdminReport = { id: string; reason: string; details: string | null; reporterEmail: string; jobTitle: string | null; companyName: string | null; createdAt: string };
+type AdminTicket = { id: string; subject: string; body: string; status: string; priority: string; userEmail: string; createdAt: string };
+
+export function AdminDashboard({ token }: { token: string }) {
+  const headers = useMemo(() => ({ Authorization: "Bearer " + token, "Content-Type": "application/json" }), [token]);
+  const [summary, setSummary] = useState<Summary | null>(null);
+  const [jobs, setJobs] = useState<PendingJob[]>([]);
+  const [companies, setCompanies] = useState<PendingCompany[]>([]);
+  const [reports, setReports] = useState<AdminReport[]>([]);
+  const [tickets, setTickets] = useState<AdminTicket[]>([]);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [busyId, setBusyId] = useState("");
+  const [companyNotes, setCompanyNotes] = useState<Record<string, string>>({});
+  const [jobReasons, setJobReasons] = useState<Record<string, string>>({});
+
+  const load = useCallback(async () => {
+    const [summaryRes, jobsRes, companiesRes, reportsRes, ticketsRes] = await Promise.all([
+      fetch(API + "/admin/overview", { headers }),
+      fetch(API + "/admin/jobs/pending", { headers }),
+      fetch(API + "/admin/companies/pending", { headers }),
+      fetch(API + "/admin/reports", { headers }),
+      fetch(API + "/admin/support/tickets", { headers }),
+    ]);
+    for (const response of [summaryRes, jobsRes, companiesRes, reportsRes, ticketsRes]) {
+      if (!response.ok) throw new Error("دریافت اطلاعات پنل مدیریت ناموفق بود.");
+    }
+    setSummary(await summaryRes.json() as Summary);
+    setJobs(await jobsRes.json() as PendingJob[]);
+    setCompanies(await companiesRes.json() as PendingCompany[]);
+    setReports(await reportsRes.json() as AdminReport[]);
+    setTickets(await ticketsRes.json() as AdminTicket[]);
+  }, [headers]);
+
+  useEffect(() => { void Promise.resolve().then(load).catch((cause) => setError(cause instanceof Error ? cause.message : "خطا در بارگذاری.")); }, [load]);
+
+  async function reviewCompany(id: string, status: "verified" | "rejected") {
+    const note = companyNotes[id]?.trim() ?? "";
+    if (note.length < 5) { setError("برای ثبت نتیجه بررسی شرکت، دلیل حداقل ۵ کاراکتری وارد کنید."); return; }
+    setBusyId(id); setError(""); setMessage("");
+    try {
+      const response = await fetch(API + "/admin/companies/" + id + "/review", { method: "PATCH", headers, body: JSON.stringify({ status, note }) });
+      const data = await response.json() as { message?: string };
+      if (!response.ok) throw new Error(data.message ?? "ثبت نتیجه بررسی شرکت ناموفق بود.");
+      setMessage(status === "verified" ? "شرکت تأیید شد." : "شرکت رد شد.");
+      await load();
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "خطا."); }
+    finally { setBusyId(""); }
+  }
+
+  async function reviewJob(id: string, action: "approve" | "reject") {
+    const reason = jobReasons[id]?.trim() ?? "";
+    if (action === "reject" && reason.length < 5) { setError("برای رد آگهی، دلیل حداقل ۵ کاراکتری وارد کنید."); return; }
+    setBusyId(id); setError(""); setMessage("");
+    try {
+      const response = await fetch(API + "/admin/jobs/" + id + "/review", { method: "PATCH", headers, body: JSON.stringify({ action, reason: reason || undefined }) });
+      const data = await response.json() as { message?: string };
+      if (!response.ok) throw new Error(data.message ?? "ثبت نتیجه بررسی آگهی ناموفق بود.");
+      setMessage(action === "approve" ? "آگهی منتشر شد." : "آگهی رد شد.");
+      await load();
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "خطا."); }
+    finally { setBusyId(""); }
+  }
+
+  async function reviewReport(id: string, status: "reviewed" | "dismissed") {
+    setBusyId(id); setError(""); setMessage("");
+    try {
+      const response = await fetch(API + "/admin/reports/" + id, { method: "PATCH", headers, body: JSON.stringify({ status }) });
+      const data = await response.json() as { message?: string };
+      if (!response.ok) throw new Error(data.message ?? "رسیدگی به گزارش ناموفق بود.");
+      setMessage("گزارش رسیدگی شد."); await load();
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "خطا."); }
+    finally { setBusyId(""); }
+  }
+
+  async function updateTicket(id: string, status: "in_progress" | "resolved") {
+    setBusyId(id); setError(""); setMessage("");
+    try {
+      const response = await fetch(API + "/admin/support/tickets/" + id, { method: "PATCH", headers, body: JSON.stringify({ status }) });
+      const data = await response.json() as { message?: string };
+      if (!response.ok) throw new Error(data.message ?? "به‌روزرسانی تیکت ناموفق بود.");
+      setMessage("وضعیت تیکت به‌روزرسانی شد."); await load();
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "خطا."); }
+    finally { setBusyId(""); }
+  }
+
+  return <section className="container py-10">
+    <div className="eyebrow">مدیریت کاربان</div><h1 className="mt-4 text-3xl font-extrabold">مرکز کنترل و بازبینی</h1>
+    <p className="mt-3 text-sm text-[#647780]">پیش از انتشار، اعتبار شرکت و محتوای آگهی را بررسی کنید.</p>
+    {message && <p role="status" className="mt-5 rounded-xl border border-[#b9e3d4] bg-[#effaf5] p-3 text-sm text-[#176c58]">{message}</p>}
+    {error && <p role="alert" className="mt-5 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+    <div className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      {[["کاربران", summary?.users], ["کل آگهی‌ها", summary?.jobs], ["آگهی در صف", summary?.pendingJobs], ["شرکت در صف", summary?.pendingCompanies]].map(([label, value]) => <article key={String(label)} className="rounded-2xl border border-[#e5edeb] bg-white p-5"><div className="text-xs text-[#819096]">{label}</div><div className="mt-2 text-2xl font-extrabold">{value === undefined ? "—" : new Intl.NumberFormat("fa-IR").format(Number(value))}</div></article>)}
+    </div>
+    <section className="mt-8 rounded-2xl border border-[#e5edeb] bg-white p-6">
+      <div className="flex items-center justify-between"><h2 className="text-lg font-extrabold">تأیید شرکت‌ها</h2><span className="text-xs text-[#819096]">{companies.length} مورد</span></div>
+      <div className="mt-4 space-y-3">{companies.map((company) => <article key={company.id} className="rounded-xl bg-[#f7faf9] p-4"><div className="font-bold">{company.name}</div><div className="mt-1 text-xs text-[#647780]">{company.industry ?? "حوزه نامشخص"} · {company.sizeRange ?? "اندازه نامشخص"} · {[company.city, company.province].filter(Boolean).join("، ") || "مکان نامشخص"}</div>{company.description && <p className="mt-3 whitespace-pre-wrap text-sm leading-7 text-[#526970]">{company.description}</p>}{company.website && <a href={company.website} target="_blank" rel="noreferrer" className="mt-2 inline-block text-xs text-[#087e78]">وب‌سایت شرکت: {company.website}</a>}<input value={companyNotes[company.id] ?? ""} onChange={(event) => setCompanyNotes((current) => ({ ...current, [company.id]: event.target.value }))} maxLength={2000} placeholder="نتیجه بررسی، روش احراز و مستندات (حداقل ۵ نویسه)" className="mt-3 w-full rounded-lg border border-[#dfe9e5] bg-white px-3 py-2 text-xs outline-none focus:border-[#087e78]" /><div className="mt-3 flex gap-2"><button disabled={!!busyId || (companyNotes[company.id] ?? "").trim().length < 5} onClick={() => reviewCompany(company.id, "verified")} className="btn btn-primary !px-3 !py-2 !text-xs disabled:opacity-40">تأیید شرکت</button><button disabled={!!busyId || (companyNotes[company.id] ?? "").trim().length < 5} onClick={() => reviewCompany(company.id, "rejected")} className="btn btn-quiet !px-3 !py-2 !text-xs disabled:opacity-40">رد شرکت</button></div></article>)}{companies.length === 0 && <p className="text-sm text-[#819096]">شرکتی در صف بازبینی نیست.</p>}</div>
+    </section>
+    <section className="mt-8 rounded-2xl border border-[#e5edeb] bg-white p-6">
+      <div className="flex items-center justify-between"><h2 className="text-lg font-extrabold">بازبینی آگهی‌ها</h2><span className="text-xs text-[#819096]">{jobs.length} مورد</span></div>
+      <div className="mt-4 space-y-3">{jobs.map((job) => <article key={job.id} className="rounded-xl bg-[#f7faf9] p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><div className="font-bold">{job.title}</div><div className="mt-1 text-xs text-[#647780]">{job.companyName} · {[job.city, job.province].filter(Boolean).join("، ") || "مکان نامشخص"}</div><div className="mt-1 text-xs text-[#647780]">{job.employmentType} · {job.workplaceMode} · حداقل سابقه: {job.experienceMinYears} سال</div></div><span className="rounded-lg bg-white px-3 py-2 text-xs text-[#647780]">{job.companyVerification === "verified" ? "شرکت تأییدشده" : "شرکت تأییدنشده"}</span></div><div className="mt-4 rounded-lg border border-[#e4ece8] bg-white p-3"><h3 className="text-xs font-bold text-[#344b44]">شرح آگهی</h3><p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-[#526970]">{job.description}</p><h3 className="mt-4 text-xs font-bold text-[#344b44]">شرایط و مهارت‌های موردنیاز</h3><p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-[#526970]">{job.requirements}</p>{job.benefits && <><h3 className="mt-4 text-xs font-bold text-[#344b44]">مزایا</h3><p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-[#526970]">{job.benefits}</p></>}<div className="mt-3 text-xs text-[#647780]">{job.salaryIsNegotiable ? "حقوق توافقی" : "حقوق: " + (job.salaryMinRial ? new Intl.NumberFormat("fa-IR").format(job.salaryMinRial) : "—") + " تا " + (job.salaryMaxRial ? new Intl.NumberFormat("fa-IR").format(job.salaryMaxRial) : "—") + " ریال"}</div></div><div className="mt-3 rounded-lg bg-[#eef4f1] p-3"><h3 className="text-xs font-bold text-[#344b44]">اطلاعات شرکت</h3><p className="mt-2 text-sm font-semibold">{job.companyName}</p>{job.companyDescription && <p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-[#526970]">{job.companyDescription}</p>}{job.companyWebsite && <a href={job.companyWebsite} target="_blank" rel="noreferrer" className="mt-2 inline-block text-xs text-[#087e78]">{job.companyWebsite}</a>}<p className="mt-2 text-xs text-[#647780]">{job.companyIndustry ?? "حوزه نامشخص"} · {job.companySizeRange ?? "اندازه نامشخص"} · {job.companyVerification === "verified" ? "تأییدشده" : "نیازمند تأیید"}</p></div><input value={jobReasons[job.id] ?? ""} onChange={(event) => setJobReasons((current) => ({ ...current, [job.id]: event.target.value }))} maxLength={2000} placeholder="دلیل رد آگهی (برای رد الزامی است)" className="mt-3 w-full rounded-lg border border-[#dfe9e5] bg-white px-3 py-2 text-xs outline-none focus:border-[#087e78]" /><div className="mt-3 flex gap-2"><button disabled={!!busyId || job.companyVerification !== "verified"} onClick={() => reviewJob(job.id, "approve")} className="btn btn-primary !px-3 !py-2 !text-xs disabled:opacity-40">انتشار آگهی</button><button disabled={!!busyId || (jobReasons[job.id] ?? "").trim().length < 5} onClick={() => reviewJob(job.id, "reject")} className="btn btn-quiet !px-3 !py-2 !text-xs disabled:opacity-40">رد آگهی</button></div>{job.companyVerification !== "verified" && <p className="mt-2 text-xs text-amber-700">ابتدا شرکت را تأیید کنید؛ سپس امکان انتشار آگهی فعال می‌شود.</p>}</article>)}{jobs.length === 0 && <p className="text-sm text-[#819096]">آگهی‌ای در صف بازبینی نیست.</p>}</div>
+    </section>
+    <section className="mt-8 rounded-2xl border border-[#e5edeb] bg-white p-6">
+      <div className="flex items-center justify-between"><h2 className="text-lg font-extrabold">گزارش‌های تخلف</h2><span className="text-xs text-[#819096]">{reports.length} مورد</span></div>
+      <div className="mt-4 space-y-3">{reports.map((report) => <article key={report.id} className="rounded-xl bg-[#f7faf9] p-4"><div className="font-bold">{report.jobTitle ?? report.companyName ?? "گزارش محتوا"}</div><div className="mt-1 text-xs text-[#647780]">گزارش‌دهنده: {report.reporterEmail} · نوع: {report.reason}</div>{report.details && <p className="mt-2 text-sm leading-7 text-[#526970]">{report.details}</p>}<div className="mt-3 flex gap-2"><button disabled={!!busyId} onClick={() => reviewReport(report.id, "reviewed")} className="btn btn-primary !px-3 !py-2 !text-xs">رسیدگی شد</button><button disabled={!!busyId} onClick={() => reviewReport(report.id, "dismissed")} className="btn btn-quiet !px-3 !py-2 !text-xs">رد گزارش</button></div></article>)}{reports.length === 0 && <p className="text-sm text-[#819096]">گزارش بازی برای بررسی وجود ندارد.</p>}</div>
+    </section>
+    <section className="mt-8 rounded-2xl border border-[#e5edeb] bg-white p-6">
+      <div className="flex items-center justify-between"><h2 className="text-lg font-extrabold">تیکت‌های پشتیبانی</h2><span className="text-xs text-[#819096]">{tickets.length} مورد</span></div>
+      <div className="mt-4 space-y-3">{tickets.map((ticket) => <article key={ticket.id} className="rounded-xl bg-[#f7faf9] p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><div className="font-bold">{ticket.subject}</div><div className="mt-1 text-xs text-[#647780]">{ticket.userEmail} · اولویت: {ticket.priority} · وضعیت: {ticket.status}</div></div><div className="flex gap-2"><button disabled={!!busyId} onClick={() => updateTicket(ticket.id, "in_progress")} className="btn btn-quiet !px-3 !py-2 !text-xs">در حال پیگیری</button><button disabled={!!busyId} onClick={() => updateTicket(ticket.id, "resolved")} className="btn btn-primary !px-3 !py-2 !text-xs">حل شد</button></div></div><p className="mt-3 whitespace-pre-wrap text-sm leading-7 text-[#526970]">{ticket.body}</p></article>)}{tickets.length === 0 && <p className="text-sm text-[#819096]">تیکت بازی وجود ندارد.</p>}</div>
+    </section>
+  </section>;
+}

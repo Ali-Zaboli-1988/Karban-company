@@ -1,0 +1,45 @@
+node_modules
+.next
+dist
+coverage
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.log
+.DS_Store
+.vscode
+.idea
+uploads/
+backups/
+
+.backups/
+
+# Build and tool caches
+**/node_modules/
+**/.next/
+**/dist/
+**/coverage/
+**/.turbo/
+**/.cache/
+*.tsbuildinfo
+.vercel/
+
+# Local secrets, credentials, and private backups
+.env
+.env.*
+!.env.example
+!.env.*.example
+.backups/
+**/.backups/
+*.dump
+*.pem
+*.key
+*.p12
+*.pfx
+*.sqlite
+*.db
+
+# Local editor and OS files
+.DS_Store
+Thumbs.db
