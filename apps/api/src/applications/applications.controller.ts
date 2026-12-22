@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Query, UseGuards } from '@nestjs/common';
 import { IsUUID } from 'class-validator';
+import { Throttle } from '@nestjs/throttler';
 import { CurrentUser, type AuthenticatedUser } from '../auth/current-user.decorator.js';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
 import { Roles } from '../auth/roles.decorator.js';
@@ -34,6 +35,7 @@ export class ApplicationsController {
   }
 
   @Get('employer/applications/:id/resume')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @Roles('employer')
   resumeForApplication(
     @CurrentUser() user: AuthenticatedUser,

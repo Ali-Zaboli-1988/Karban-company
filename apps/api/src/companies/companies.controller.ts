@@ -76,6 +76,7 @@ export class CompaniesController {
   }
 
   @Get('me/documents/:id/download')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
   downloadVerificationDocument(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,

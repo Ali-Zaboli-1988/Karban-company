@@ -50,6 +50,7 @@ export class CandidatesController {
   }
 
   @Get('resume/:id/download')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
   downloadResume(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
