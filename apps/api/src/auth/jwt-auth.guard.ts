@@ -8,7 +8,7 @@ import type { AppRole } from './roles.decorator.js';
 interface AccessPayload {
   sub: string;
   role: AppRole;
-  sid?: string;
+  sid: string;
 }
 
 @Injectable()
@@ -28,12 +28,16 @@ export class JwtAuthGuard implements CanActivate {
         issuer: 'karban-api',
         audience: 'karban-web',
       });
-      if (!payload.sub || !payload.role) throw new Error('Invalid access claims');
+      if (
+        typeof payload.sub !== 'string' || payload.sub.length === 0 ||
+        typeof payload.role !== 'string' || payload.role.length === 0 ||
+        typeof payload.sid !== 'string' || payload.sid.length === 0
+      ) {
+        throw new Error('Invalid access claims');
+      }
 
       const currentUser = await this.auth.getUser(payload.sub, payload.role);
-      if (payload.sid) {
-        await this.auth.assertAccessSession(payload.sub, payload.sid, payload.role);
-      }
+      await this.auth.assertAccessSession(payload.sub, payload.sid, payload.role);
 
       request.user = {
         id: currentUser.id,
