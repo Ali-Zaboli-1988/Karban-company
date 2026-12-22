@@ -24,8 +24,9 @@
 - صفحات Terms/Privacy، لوگو SVG، PWA manifest و service worker پایه.
 - Dockerfile، Docker Compose، Nginx config و CI workflow نوشته شده‌اند؛ API و migration با UID غیر-root، root filesystem read-only و `/tmp` محدود اجرا می‌شوند، Web نیز non-root است.
 - Production environment validation در startup فعال است؛ secretهای ضعیف/placeholder، DB password ناسازگار، loopback و origin/SMTP نامعتبر رد می‌شوند. SMTP در حالت STARTTLS، TLS 1.2+ را اجباری می‌کند.
-- MFA اجباری برای admin/support در Production: TOTP، کلید رمزنگاری AES-256-GCM، challenge کوتاه‌عمر، replay prevention، recovery code یک‌بارمصرف، session binding و script بازیابی اضطراری با revoke تمام نشست‌ها.
-- migration runner توسعه و Production با PostgreSQL advisory lock سریال شده‌اند؛ CI روی PostgreSQL واقعی دو runner هم‌زمان را آزمایش می‌کند و یازده migration را دقیقاً یک‌بار ثبت می‌کند.
+- MFA اجباری برای admin/support در Production: TOTP، کلید رمزنگاری AES-256-GCM، challenge کوتاه‌عمر، replay prevention، recovery code یک‌بارمصرف، session binding و script بازیابی اضطراری با revoke تمام نشست‌ها. بازیابی گذرواژه challengeهای MFA استفاده‌نشده را نیز در همان تراکنش باطل می‌کند.
+- Refresh token rotation با تشخیص replay: استفادهٔ مجدد از توکن چرخش‌یافته باعث revoke نشست‌های فعال می‌شود؛ توکن‌های باطل‌شده بدون successor (مانند logout یا password reset) به‌تنهایی باعث revoke نشست‌های جدید نمی‌شوند.
+- migration runner توسعه و Production با PostgreSQL advisory lock سریال شده‌اند؛ CI روی PostgreSQL واقعی دو runner هم‌زمان را آزمایش می‌کند و دوازده migration را دقیقاً یک‌بار ثبت می‌کند.
 - بازیابی گذرواژه: توکن تصادفی یک‌بارمصرف با hash در DB، اعتبار ۳۰ دقیقه، cooldown درخواست، پاسخ ضد user-enumeration، ایمیل بازیابی و ابطال تمام نشست‌ها پس از تغییر گذرواژه؛ مسیرهای UI بازیابی و تنظیم گذرواژه اضافه شده‌اند.
 - ذخیره‌سازی فایل خصوصی: APIهای upload intent/complete برای رزومه PDF و مدارک PDF/JPEG/PNG شرکت، URLهای امضاشده کوتاه‌عمر، کلیدهای تصادفی staging/private، بررسی اندازه/MIME/magic bytes/ETag، اسکن stream با ClamAV، hash SHA-256 و صف بازبینی مدارک شرکت.
 - قرارداد مستقل `FileScanner` با توکن `FILE_SCANNER` اضافه شد؛ سرویس فایل و readiness دیگر به کلاس ClamAV وابسته نیستند. ClamAV تنها adapter فعال است؛ coordinator با صف محدود و PostgreSQL advisory session lock فقط یک اسکن فعال در کل deployment اجازه می‌دهد و S3 stream را تا گرفتن نوبت باز نمی‌کند.
@@ -39,7 +40,7 @@
 |---|---|
 | API lint | موفق؛ صفر خطا و هشدار |
 | Web lint | موفق |
-| Unit tests | موفق؛ ۱۱۴ تست در ۲۱ فایل (شامل upload/اسکن/رد malware، IDOR پیام‌ها، session-bound JWT، RBAC محدود support، race درخواست استخدام، production config validation، SMTP TLS و readiness dependencyها) |
+| Unit tests | موفق؛ ۱۳۹ تست در ۲۴ فایل؛ آخرین اجرای محلی در ۱۴۰۵/۱۰/۰۱، همه تست‌ها موفق |
 | Password reset smoke | موفق؛ token یک‌بارمصرف، جایگزینی hash، ابطال همه نشست‌ها و رد token تکراری |
 | API build | موفق |
 | Web production build | موفق |
@@ -53,7 +54,8 @@
 | Migration 0008 | موفق؛ رضایت جداگانه برای اشتراک رزومه با کارفرما، پیش‌فرض خاموش |
 | Migration 0009 | موفق؛ قفل حالت scanning برای جلوگیری از اسکن هم‌زمان و بازیابی پردازش stale |
 | Migration 0010 | موفق؛ RESTRICT برای حذف کاربر/شرکت دارای فایل، جلوگیری از orphan object بدون metadata |
-| Migration 0011 | اضافه شد؛ جدول cursor پایدار برای ادامه S3 reconciliation پس از restart (هنوز باید در محیط مقصد migrate شود) |
+| Migration 0011 | جدول cursor پایدار برای ادامه S3 reconciliation پس از restart؛ اجرای آن در CI تأیید می‌شود، اما روی VPS/Production اجرا نشده است |
+| Migration 0012 | جدول و فیلدهای MFA privileged accounts؛ اجرای آن در CI تأیید می‌شود، اما روی VPS/Production اجرا نشده است |
 | DB backup | تهیه شد؛ فهرست محتویات با pg_restore --list بررسی شد؛ آزمون restore واقعی هنوز اجرا نشده |
 | Docker build/Compose config | موفق در GitHub Actions برای commit `65c8e8c`؛ Compose config و هر دو image ساخته شدند. CI commit `4678f24` برای اجرای non-root و read-only در حال بررسی است؛ اجرای واقعی Compose روی VPS/staging و smoke test هنوز انجام نشده |
 
@@ -79,7 +81,7 @@
 
 ### P0 — قبل از هر عرضه عمومی
 1. انتخاب SMTP provider، تنظیم DNS و تست ارسال/تحویل واقعی؛ مسیر reset password آماده است اما تحویل ایمیل واقعی هنوز آزمایش نشده است.
-2. MFA برای مدیران و بازبینی سیاست بازیابی امن حساب‌های privileged.
+2. ~~MFA اجباری برای admin/support و مسیر بازیابی اضطراری~~ پیاده‌سازی شد؛ بازبینی سیاست عملیاتی و نگهداری امن کلیدها/backup آن پیش از Production باقی است.
 3. ~~پیاده‌سازی مسیرهای private upload/download~~ انجام شد؛ انتخاب و پیکربندی provider واقعی S3، CORS، bucket policy خصوصی، ClamAV واقعی و آزمون end-to-end در staging همچنان P0 است.
 4. فعال‌سازی OTP موبایل با provider داخلی و محدودیت نرخ.
 5. ~~اعتبارسنجی startup secretهای Production و SMTP TLS در کد~~ انجام شد؛ TLS واقعی Nginx، تنظیم `.env` دامنهٔ واقعی، اجرای Compose و استقرار staging باقی است.
