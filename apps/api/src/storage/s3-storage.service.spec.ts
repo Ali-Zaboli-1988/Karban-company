@@ -115,7 +115,17 @@ describe('S3StorageService configuration', () => {
       nextContinuationToken: 'next-page-token',
     });
     expect(send).toHaveBeenCalledOnce();
-    expect(send.mock.calls[0]?.[0]).toBeInstanceOf(ListObjectsV2Command);
+    const listedCommand = send.mock.calls[0]?.[0];
+    expect(listedCommand).toBeInstanceOf(ListObjectsV2Command);
+    if (!(listedCommand instanceof ListObjectsV2Command)) {
+      throw new Error('Expected S3 ListObjectsV2 command.');
+    }
+    expect(listedCommand.input).toMatchObject({
+      Bucket: 'karban-private',
+      Prefix: 'private/',
+      ContinuationToken: 'previous-page-token',
+      MaxKeys: 25,
+    });
     await storage.onModuleDestroy();
   });
 
