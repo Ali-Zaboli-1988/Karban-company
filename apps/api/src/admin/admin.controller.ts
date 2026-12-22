@@ -49,9 +49,11 @@ export class AdminController {
   }
 
   @Get('support/tickets')
+  @Roles('admin', 'support')
   supportTickets() { return this.admin.listSupportTickets(); }
 
   @Patch('support/tickets/:id')
+  @Roles('admin', 'support')
   updateSupportTicket(@CurrentUser() user: AuthenticatedUser, @Param('id', new ParseUUIDPipe({ version: '4' })) id: string, @Body() dto: UpdateTicketDto) {
     return this.admin.updateSupportTicket(user.id, id, dto.status);
   }

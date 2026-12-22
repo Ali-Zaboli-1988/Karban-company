@@ -2,7 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ExecutionContext } from '@nestjs/common';
 import { RolesGuard } from './roles.guard.js';
 
-function createContext(user: { id: string; role: 'candidate' | 'employer'; roles: Array<'candidate' | 'employer'> }) {
+function createContext(user: {
+  id: string;
+  role: 'candidate' | 'employer' | 'admin' | 'support';
+  roles: Array<'candidate' | 'employer' | 'admin' | 'support'>;
+}) {
   return {
     getHandler: vi.fn(),
     getClass: vi.fn(),
@@ -30,6 +34,28 @@ describe('RolesGuard with multi-role accounts', () => {
       id: 'user-1',
       role: 'candidate',
       roles: ['candidate', 'employer'],
+    }))).toBe(false);
+  });
+
+  it('allows support staff only when the endpoint explicitly permits the support role', () => {
+    const reflector = { getAllAndOverride: vi.fn().mockReturnValue(['admin', 'support']) };
+    const guard = new RolesGuard(reflector as never);
+
+    expect(guard.canActivate(createContext({
+      id: 'support-1',
+      role: 'support',
+      roles: ['support'],
+    }))).toBe(true);
+  });
+
+  it('does not allow support staff to use admin-only endpoints', () => {
+    const reflector = { getAllAndOverride: vi.fn().mockReturnValue(['admin']) };
+    const guard = new RolesGuard(reflector as never);
+
+    expect(guard.canActivate(createContext({
+      id: 'support-1',
+      role: 'support',
+      roles: ['support'],
     }))).toBe(false);
   });
 

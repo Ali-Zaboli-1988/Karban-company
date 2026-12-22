@@ -59,26 +59,48 @@ export class AdminService {
   }
 
   async reviewJob(adminId: string, jobId: string, input: ReviewJobDto, ipAddress?: string) {
-    const [job] = await this.db.select({
-      id: jobs.id,
-      companyId: jobs.companyId,
-      status: jobs.status,
-      companyVerification: companies.verificationStatus,
-    }).from(jobs).innerJoin(companies, eq(jobs.companyId, companies.id))
-      .where(eq(jobs.id, jobId)).limit(1);
-    if (!job) throw new NotFoundException('آگهی پیدا نشد.');
-    if (job.status !== 'pending_review') throw new ConflictException('این آگهی در صف بازبینی نیست.');
-    if (input.action === 'reject' && !input.reason?.trim()) throw new BadRequestException('برای رد آگهی ثبت دلیل الزامی است.');
-    if (input.action === 'approve' && job.companyVerification !== 'verified') {
-      throw new ConflictException('پیش از انتشار آگهی، شرکت باید تأیید شود.');
+    if (input.action === 'reject' && !input.reason?.trim()) {
+      throw new BadRequestException('برای رد آگهی ثبت دلیل الزامی است.');
     }
+
     const nextStatus = input.action === 'approve' ? 'published' : 'rejected';
-    await this.db.transaction(async (tx) => {
-      await tx.update(jobs).set({
+    return this.db.transaction(async (tx) => {
+      const [job] = await tx.select({
+        id: jobs.id,
+        companyId: jobs.companyId,
+        status: jobs.status,
+      }).from(jobs)
+        .where(eq(jobs.id, jobId))
+        .for('update')
+        .limit(1);
+      if (!job) throw new NotFoundException('آگهی پیدا نشد.');
+      if (job.status !== 'pending_review') {
+        throw new ConflictException('این آگهی در صف بازبینی نیست.');
+      }
+
+      const [company] = await tx.select({
+        verificationStatus: companies.verificationStatus,
+      }).from(companies)
+        .where(eq(companies.id, job.companyId))
+        .for('update')
+        .limit(1);
+      if (!company) throw new NotFoundException('شرکت آگهی پیدا نشد.');
+      if (input.action === 'approve' && company.verificationStatus !== 'verified') {
+        throw new ConflictException('پیش از انتشار آگهی، شرکت باید تأیید شود.');
+      }
+
+      const [updated] = await tx.update(jobs).set({
         status: nextStatus,
         publishedAt: input.action === 'approve' ? new Date() : null,
         updatedAt: new Date(),
-      }).where(and(eq(jobs.id, jobId), eq(jobs.status, 'pending_review')));
+      }).where(and(
+        eq(jobs.id, jobId),
+        eq(jobs.status, 'pending_review'),
+      )).returning({ id: jobs.id });
+      if (!updated) {
+        throw new ConflictException('وضعیت آگهی در حین بازبینی تغییر کرده است.');
+      }
+
       await tx.insert(auditLogs).values({
         actorUserId: adminId,
         action: input.action === 'approve' ? 'job.approved' : 'job.rejected',
@@ -87,8 +109,9 @@ export class AdminService {
         metadata: { reason: input.reason ?? null, previousStatus: job.status, nextStatus },
         ipAddress,
       });
+
+      return { id: jobId, status: nextStatus };
     });
-    return { id: jobId, status: nextStatus };
   }
 
   async pendingCompanies() {
@@ -206,20 +229,22 @@ export class AdminService {
     if (!['open', 'in_progress', 'resolved', 'closed'].includes(status)) {
       throw new ConflictException('وضعیت تیکت معتبر نیست.');
     }
-    const [updated] = await this.db.update(supportTickets).set({
-      status,
-      assignedToUserId: adminId,
-      updatedAt: new Date(),
-    }).where(eq(supportTickets.id, ticketId)).returning({ id: supportTickets.id });
-    if (!updated) throw new NotFoundException('تیکت پیدا نشد.');
-    await this.db.insert(auditLogs).values({
-      actorUserId: adminId,
-      action: 'support_ticket.status_changed',
-      entityType: 'support_ticket',
-      entityId: ticketId,
-      metadata: { status },
+    return this.db.transaction(async (tx) => {
+      const [updated] = await tx.update(supportTickets).set({
+        status,
+        assignedToUserId: adminId,
+        updatedAt: new Date(),
+      }).where(eq(supportTickets.id, ticketId)).returning({ id: supportTickets.id });
+      if (!updated) throw new NotFoundException('تیکت پیدا نشد.');
+      await tx.insert(auditLogs).values({
+        actorUserId: adminId,
+        action: 'support_ticket.status_changed',
+        entityType: 'support_ticket',
+        entityId: ticketId,
+        metadata: { status },
+      });
+      return { id: ticketId, status };
     });
-    return { id: ticketId, status };
   }
 
   async listReports() {
@@ -241,20 +266,22 @@ export class AdminService {
   }
 
   async updateReport(adminId: string, reportId: string, status: 'reviewed' | 'dismissed') {
-    const [updated] = await this.db.update(reports).set({
-      status,
-      reviewedByUserId: adminId,
-      reviewedAt: new Date(),
-    }).where(and(eq(reports.id, reportId), eq(reports.status, 'open')))
-      .returning({ id: reports.id });
-    if (!updated) throw new NotFoundException('گزارش باز پیدا نشد.');
-    await this.db.insert(auditLogs).values({
-      actorUserId: adminId,
-      action: 'report.' + status,
-      entityType: 'report',
-      entityId: reportId,
-      metadata: { status },
+    return this.db.transaction(async (tx) => {
+      const [updated] = await tx.update(reports).set({
+        status,
+        reviewedByUserId: adminId,
+        reviewedAt: new Date(),
+      }).where(and(eq(reports.id, reportId), eq(reports.status, 'open')))
+        .returning({ id: reports.id });
+      if (!updated) throw new NotFoundException('گزارش باز پیدا نشد.');
+      await tx.insert(auditLogs).values({
+        actorUserId: adminId,
+        action: 'report.' + status,
+        entityType: 'report',
+        entityId: reportId,
+        metadata: { status },
+      });
+      return { id: reportId, status };
     });
-    return { id: reportId, status };
   }
 }
