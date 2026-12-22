@@ -17,6 +17,7 @@ RUN apk add --no-cache libstdc++
 
 COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/apps/api/node_modules ./apps/api/node_modules
 COPY --from=build /app/apps/api/package.json ./apps/api/package.json
 COPY --from=build /app/apps/api/dist ./apps/api/dist
 COPY --from=build /app/apps/api/scripts/migrate-prod.mjs ./apps/api/scripts/migrate-prod.mjs
