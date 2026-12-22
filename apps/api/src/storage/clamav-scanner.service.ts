@@ -3,17 +3,10 @@ import { createConnection, type Socket } from 'node:net';
 import { once } from 'node:events';
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-
-export type ScanResult = {
-  clean: boolean;
-  infected: boolean;
-  bytesScanned: number;
-  sha256: string;
-  signature: string | null;
-};
+import type { FileScanner, ScanResult } from './file-scanner.js';
 
 @Injectable()
-export class ClamAvScannerService {
+export class ClamAvScannerService implements FileScanner {
   private readonly host?: string;
   private readonly port: number;
   private readonly timeoutMs: number;

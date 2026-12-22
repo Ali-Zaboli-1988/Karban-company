@@ -1,7 +1,7 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import type { KarbanDatabase } from '../database/database.module.js';
-import { ClamAvScannerService } from '../storage/clamav-scanner.service.js';
+import type { FileScanner } from '../storage/file-scanner.js';
 import { S3StorageService } from '../storage/s3-storage.service.js';
 import { HealthController } from './health.controller.js';
 
@@ -21,7 +21,7 @@ describe('HealthController readiness', () => {
   const scanner = {
     isConfigured: scannerConfigured,
     checkConnection: scannerCheck,
-  } as unknown as ClamAvScannerService;
+  } as unknown as FileScanner;
   const config = { get: getEnvironment } as unknown as ConfigService;
 
   beforeEach(() => {

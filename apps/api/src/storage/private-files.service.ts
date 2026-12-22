@@ -12,7 +12,7 @@ import { Inject } from '@nestjs/common';
 import { and, desc, eq, lt, ne, or } from 'drizzle-orm';
 import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
 import { applications, auditLogs, candidateProfiles, companies, companyMembers, jobs, privateFiles } from '../database/schema.js';
-import { ClamAvScannerService } from './clamav-scanner.service.js';
+import { FILE_SCANNER, type FileScanner } from './file-scanner.js';
 import { S3StorageService } from './s3-storage.service.js';
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -41,7 +41,7 @@ export class PrivateFilesService {
   constructor(
     @Inject(DATABASE) private readonly db: KarbanDatabase,
     private readonly storage: S3StorageService,
-    private readonly scanner: ClamAvScannerService,
+    @Inject(FILE_SCANNER) private readonly scanner: FileScanner,
   ) {}
 
   async createCandidateResumeUpload(userId: string, input: UploadInput) {

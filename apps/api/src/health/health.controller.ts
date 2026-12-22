@@ -2,8 +2,8 @@ import { Controller, Get, Inject, ServiceUnavailableException } from '@nestjs/co
 import { sql } from 'drizzle-orm';
 import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
 import { ConfigService } from '@nestjs/config';
+import { FILE_SCANNER, type FileScanner } from '../storage/file-scanner.js';
 import { S3StorageService } from '../storage/s3-storage.service.js';
-import { ClamAvScannerService } from '../storage/clamav-scanner.service.js';
 
 @Controller('health')
 export class HealthController {
@@ -11,7 +11,7 @@ export class HealthController {
     @Inject(DATABASE) private readonly db: KarbanDatabase,
     private readonly config: ConfigService,
     private readonly storage: S3StorageService,
-    private readonly scanner: ClamAvScannerService,
+    @Inject(FILE_SCANNER) private readonly scanner: FileScanner,
   ) {}
 
   @Get()
