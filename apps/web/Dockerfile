@@ -21,12 +21,13 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
-COPY --from=build /app/package.json ./package.json
-COPY --from=build /app/node_modules ./node_modules
-COPY --from=build /app/apps/web/node_modules ./apps/web/node_modules
-COPY --from=build /app/apps/web/package.json ./apps/web/package.json
-COPY --from=build /app/apps/web/.next ./apps/web/.next
-COPY --from=build /app/apps/web/public ./apps/web/public
+COPY --chown=node:node --from=build /app/package.json ./package.json
+COPY --chown=node:node --from=build /app/node_modules ./node_modules
+COPY --chown=node:node --from=build /app/apps/web/node_modules ./apps/web/node_modules
+COPY --chown=node:node --from=build /app/apps/web/package.json ./apps/web/package.json
+COPY --chown=node:node --from=build /app/apps/web/.next ./apps/web/.next
+COPY --chown=node:node --from=build /app/apps/web/public ./apps/web/public
 
+USER node
 EXPOSE 3000
 CMD ["npm", "run", "start", "-w", "apps/web"]

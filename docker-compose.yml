@@ -60,6 +60,13 @@ services:
       postgres: { condition: service_healthy }
     command: ["node", "apps/api/scripts/migrate-prod.mjs"]
     restart: "no"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m,uid=1000,gid=1000
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     networks: [internal]
 
   api:
@@ -79,6 +86,13 @@ services:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
       clamav: { condition: service_healthy }
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m,uid=1000,gid=1000
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/v1/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
@@ -103,6 +117,10 @@ services:
       NEXT_PUBLIC_API_BASE_URL: /api/v1
     depends_on:
       api: { condition: service_healthy }
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 20s
