@@ -60,7 +60,7 @@ docker compose up -d postgres redis
 docker compose up -d --build
 ~~~
 
-سرویس migrate قبل از API اجرا می‌شود و migrationهای ثبت‌نشده را اعمال می‌کند. API فقط پس از موفقیت migration بالا می‌آید. از اجرای دستی SQL روی دیتابیس Production خودداری کنید مگر با برنامه rollback و backup.
+سرویس migrate قبل از API اجرا می‌شود و migrationهای ثبت‌نشده را اعمال می‌کند. برای جلوگیری از race در deployهای هم‌زمان، runner یک PostgreSQL session-level advisory lock می‌گیرد؛ اگر lock ظرف ۶۰ ثانیه آزاد نشود، migration با خطا متوقف می‌شود. هر migration در transaction مستقل ثبت می‌شود و پس از موفقیت release lock انجام می‌شود. API فقط پس از موفقیت migration بالا می‌آید. از اجرای دستی SQL روی دیتابیس Production خودداری کنید مگر با برنامه rollback و backup.
 
 بررسی وضعیت:
 
