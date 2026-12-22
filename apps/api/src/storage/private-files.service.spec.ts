@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import type { KarbanDatabase } from '../database/database.module.js';
-import { auditLogs, privateFiles } from '../database/schema.js';
+import { auditLogs, candidateProfiles, privateFiles } from '../database/schema.js';
 import type { FileScanner } from './file-scanner.js';
 import { PrivateFilesService } from './private-files.service.js';
 import { S3StorageService } from './s3-storage.service.js';
@@ -247,6 +247,172 @@ describe('PrivateFilesService upload intents', () => {
 
     expect(db.insertCalls).toHaveLength(1);
     expect(db.deleteCalls).toEqual([privateFiles]);
+  });
+});
+
+describe('PrivateFilesService clean resume promotion', () => {
+  it('promotes, scans, and activates a resume only after a clean scan result', async () => {
+    const payload = Buffer.alloc(1024, 0x20);
+    Buffer.from('%PDF-1.7').copy(payload, 0);
+    const selectResults: unknown[][] = [
+      [{
+        id: 'file-1',
+        ownerUserId: 'candidate-1',
+        companyId: null,
+        purpose: 'candidate_resume',
+        stagingObjectKey: 'staging/candidate_resume/candidate-1/file-1',
+        objectKey: null,
+        originalFilename: 'resume.pdf',
+        contentType: 'application/pdf',
+        sizeBytes: payload.length,
+        status: 'upload_pending',
+        scanStatus: 'pending',
+        uploadExpiresAt: new Date(Date.now() + 60_000),
+      }],
+      [{ resumeObjectKey: null }],
+    ];
+    const outerUpdateResults: unknown[][] = [[{ id: 'file-1' }], [{ id: 'file-1' }]];
+    const transactionUpdateResults: unknown[][] = [[{ id: 'file-1' }]];
+    const updateCalls: Array<{ table: unknown; values: unknown; scope: string }> = [];
+    const makeUpdate = (table: unknown, results: unknown[][], scope: string) => ({
+      set: vi.fn((values: unknown) => ({
+        where: vi.fn(() => {
+          updateCalls.push({ table, values, scope });
+          return Object.assign(Promise.resolve(undefined), {
+            returning: vi.fn(async () => results.shift() ?? []),
+          });
+        }),
+      })),
+    });
+    const tx = {
+      select: vi.fn(() => ({
+        from: vi.fn((_table: unknown) => ({
+          where: vi.fn(() => ({
+            for: vi.fn(() => ({
+              limit: vi.fn(async () => selectResults.shift() ?? []),
+            })),
+          })),
+        })),
+      })),
+      update: vi.fn((table: unknown) => makeUpdate(table, transactionUpdateResults, 'transaction')),
+    };
+    const transaction = vi.fn(async (callback: (value: unknown) => Promise<unknown>) => callback(tx));
+    const db = {
+      select: vi.fn(() => ({
+        from: vi.fn((_table: unknown) => ({
+          where: vi.fn(() => ({
+            limit: vi.fn(async () => selectResults.shift() ?? []),
+          })),
+        })),
+      })),
+      update: vi.fn((table: unknown) => makeUpdate(table, outerUpdateResults, 'outer')),
+      transaction,
+    } as unknown as KarbanDatabase;
+
+    const getObject = vi.fn(async (_key: string, range?: string) => {
+      if (range) {
+        return { Body: { transformToByteArray: async () => payload.subarray(0, 16) } };
+      }
+      return {
+        Body: (async function* () {
+          yield payload.subarray(0, 256);
+          yield payload.subarray(256, 768);
+          yield payload.subarray(768);
+        })(),
+      };
+    });
+    const deleteObject = vi.fn(async () => undefined);
+    const storage = {
+      isConfigured: vi.fn(() => true),
+      checkConnection: vi.fn(async () => undefined),
+      headObject: vi.fn(async () => ({
+        contentLength: payload.length,
+        contentType: 'application/pdf',
+        metadata: { fileid: 'file-1', ownerid: 'candidate-1', purpose: 'candidate_resume' },
+        etag: '"etag-1"',
+      })),
+      getObject,
+      copyToPrivate: vi.fn(async () => undefined),
+      deleteObject,
+    } as unknown as S3StorageService & {
+      getObject: ReturnType<typeof vi.fn>;
+      copyToPrivate: ReturnType<typeof vi.fn>;
+      deleteObject: ReturnType<typeof vi.fn>;
+    };
+    const scan = vi.fn(async (source: (signal: AbortSignal) => Promise<AsyncIterable<Uint8Array>>) => {
+      const stream = await source(new AbortController().signal);
+      let bytesScanned = 0;
+      for await (const chunk of stream) bytesScanned += chunk.byteLength;
+      return {
+        clean: true,
+        infected: false,
+        bytesScanned,
+        sha256: 'a'.repeat(64),
+        signature: null,
+      };
+    });
+    const scanner = {
+      isConfigured: vi.fn(() => true),
+      checkConnection: vi.fn(async () => undefined),
+      scan,
+    } as unknown as FileScanner;
+    const service = new PrivateFilesService(db, storage, scanner);
+
+    const result = await service.completeCandidateResumeUpload('candidate-1', 'file-1');
+
+    expect(result).toMatchObject({
+      id: 'file-1',
+      status: 'approved',
+      scanStatus: 'clean',
+    });
+    expect(storage.copyToPrivate).toHaveBeenCalledWith(expect.objectContaining({
+      sourceKey: 'staging/candidate_resume/candidate-1/file-1',
+      destinationKey: 'private/candidate_resume/candidate-1/file-1',
+      sourceEtag: '"etag-1"',
+      contentType: 'application/pdf',
+    }));
+    expect(getObject).toHaveBeenNthCalledWith(
+      1,
+      'staging/candidate_resume/candidate-1/file-1',
+      'bytes=0-15',
+    );
+    expect(getObject).toHaveBeenNthCalledWith(
+      2,
+      'private/candidate_resume/candidate-1/file-1',
+      undefined,
+      expect.any(AbortSignal),
+    );
+    expect(scan).toHaveBeenCalledOnce();
+    expect(updateCalls).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        table: privateFiles,
+        scope: 'outer',
+        values: expect.objectContaining({
+          objectKey: 'private/candidate_resume/candidate-1/file-1',
+          status: 'quarantined',
+          scanStatus: 'scanning',
+        }),
+      }),
+      expect.objectContaining({
+        table: privateFiles,
+        scope: 'transaction',
+        values: expect.objectContaining({
+          status: 'approved',
+          scanStatus: 'clean',
+          sha256: 'a'.repeat(64),
+        }),
+      }),
+      expect.objectContaining({
+        table: candidateProfiles,
+        scope: 'transaction',
+        values: expect.objectContaining({
+          resumeObjectKey: 'private/candidate_resume/candidate-1/file-1',
+        }),
+      }),
+    ]));
+    expect(transaction).toHaveBeenCalledOnce();
+    expect(deleteObject).toHaveBeenCalledOnce();
+    expect(deleteObject).toHaveBeenCalledWith('staging/candidate_resume/candidate-1/file-1');
   });
 });
 
