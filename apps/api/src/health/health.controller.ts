@@ -21,7 +21,11 @@ export class HealthController {
 
   @Get('ready')
   async getReadiness(): Promise<{ status: string; database: string; privateStorage?: string; malwareScanner?: string }> {
-    await this.db.execute(sql`SELECT 1`);
+    try {
+      await this.db.execute(sql`SELECT 1`);
+    } catch {
+      throw new ServiceUnavailableException('Database is unavailable.');
+    }
     if (this.config.get<string>('NODE_ENV') !== 'production') {
       return { status: 'ready', database: 'ok' };
     }
@@ -29,8 +33,10 @@ export class HealthController {
       throw new ServiceUnavailableException('Private storage or malware scanner is not configured.');
     }
     try {
-      await this.storage.checkConnection();
-      await this.scanner.checkConnection();
+      await Promise.all([
+        this.storage.checkConnection(),
+        this.scanner.checkConnection(),
+      ]);
     } catch {
       throw new ServiceUnavailableException('Private storage or malware scanner is unavailable.');
     }

@@ -69,5 +69,29 @@ describe('HealthController readiness', () => {
     const controller = new HealthController(database, config, storage, scanner);
 
     await expect(controller.getReadiness()).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(storageCheck).toHaveBeenCalledOnce();
+    expect(scannerCheck).toHaveBeenCalledOnce();
+  });
+
+  it('reports database failures as service unavailable without probing downstream dependencies', async () => {
+    getEnvironment.mockReturnValue('production');
+    databaseExecute.mockRejectedValueOnce(new Error('database offline'));
+    const controller = new HealthController(database, config, storage, scanner);
+
+    await expect(controller.getReadiness()).rejects.toBeInstanceOf(ServiceUnavailableException);
+
+    expect(storageCheck).not.toHaveBeenCalled();
+    expect(scannerCheck).not.toHaveBeenCalled();
+  });
+
+  it('starts the storage and scanner probes concurrently', async () => {
+    getEnvironment.mockReturnValue('production');
+    storageCheck.mockRejectedValueOnce(new Error('S3 offline'));
+    const controller = new HealthController(database, config, storage, scanner);
+
+    await expect(controller.getReadiness()).rejects.toBeInstanceOf(ServiceUnavailableException);
+
+    expect(storageCheck).toHaveBeenCalledOnce();
+    expect(scannerCheck).toHaveBeenCalledOnce();
   });
 });
