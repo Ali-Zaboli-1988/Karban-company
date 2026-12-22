@@ -1,5 +1,5 @@
 import {
-  pgEnum, pgTable, uuid, varchar, text, boolean, timestamp, integer,
+  AnyPgColumn, pgEnum, pgTable, uuid, varchar, text, boolean, timestamp, integer,
   bigint, jsonb, uniqueIndex, index, primaryKey,
 } from 'drizzle-orm/pg-core';
 
@@ -174,7 +174,7 @@ export const categories = pgTable('categories', {
   id: uuid('id').defaultRandom().primaryKey(),
   name: varchar('name', { length: 100 }).notNull(),
   slug: varchar('slug', { length: 120 }).notNull(),
-  parentId: uuid('parent_id'),
+  parentId: uuid('parent_id').references((): AnyPgColumn => categories.id, { onDelete: 'set null' }),
   sortOrder: integer('sort_order').notNull().default(0),
   isActive: boolean('is_active').notNull().default(true),
 }, (t) => [

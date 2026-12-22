@@ -115,6 +115,12 @@ submitted → viewed → shortlisted → interview → offered → hired
 ## Admin
 
 - GET /admin/overview
+- GET /admin/taxonomy/categories — همه دسته‌ها، شامل موارد غیرفعال
+- POST /admin/taxonomy/categories — { name, slug, parentId?, sortOrder? }
+- PATCH /admin/taxonomy/categories/:id — { name?, slug?, sortOrder?, isActive? }
+- GET /admin/taxonomy/skills — مهارت‌ها و وضعیت دسته مرتبط
+- POST /admin/taxonomy/skills — { name, categoryId? }
+- PATCH /admin/taxonomy/skills/:id — { name?, categoryId?: UUID | null, isActive? }
 - GET /admin/jobs/pending
 - PATCH /admin/jobs/:id/review — { action: approve | reject, reason? }
 - GET /admin/companies/pending
@@ -124,4 +130,4 @@ submitted → viewed → shortlisted → interview → offered → hired
 - GET /admin/support/tickets
 - PATCH /admin/support/tickets/:id — { status: open | in_progress | resolved | closed }
 
-تمام مسیرهای Admin به نقش admin نیاز دارند و عملیات حساس در audit_logs ثبت می‌شوند.
+تمام مسیرهای Admin به نقش admin نیاز دارند و عملیات حساس در audit_logs ثبت می‌شوند. دسته و مهارت حذف فیزیکی نمی‌شوند؛ غیرفعال‌سازی، ارتباط‌های تاریخی آگهی و پروفایل را حفظ می‌کند.

@@ -11,22 +11,12 @@ import {
 } from '../database/schema.js';
 import type { CreateJobDto } from './dto/create-job.dto.js';
 import type { ListJobsDto } from './dto/list-jobs.dto.js';
+import { findSelectableSkills } from '../taxonomy/selectable-skills.js';
+import { normalizePersian } from '../common/normalize-persian.js';
+export { normalizePersian } from '../common/normalize-persian.js';
 
 function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, '\\$&');
-}
-
-export function normalizePersian(value: string): string {
-  return value.normalize('NFKC')
-    .replace(/[يى]/g, 'ی')
-    .replace(/ك/g, 'ک')
-    .replace(/[\u064B-\u065F\u0670]/g, '')
-    .replace(/\u200c/g, ' ')
-    .replace(/[۰-۹]/g, (digit) => String(digit.charCodeAt(0) - 0x06f0))
-    .replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 0x0660))
-    .toLocaleLowerCase('fa')
-    .replace(/\s+/g, ' ')
-    .trim();
 }
 
 @Injectable()
@@ -46,18 +36,6 @@ export class JobsService {
       .where(eq(companyMembers.userId, userId)).limit(1);
     if (!membership) throw new ForbiddenException('ابتدا پروفایل شرکت خود را ثبت کنید.');
 
-    if (input.categoryId) {
-      const [category] = await this.db.select({ id: categories.id }).from(categories)
-        .where(and(eq(categories.id, input.categoryId), eq(categories.isActive, true))).limit(1);
-      if (!category) throw new BadRequestException('دسته‌بندی انتخاب‌شده معتبر نیست.');
-    }
-
-    if (input.skillIds?.length) {
-      const validSkills = await this.db.select({ id: skills.id }).from(skills)
-        .where(and(inArray(skills.id, input.skillIds), eq(skills.isActive, true)));
-      if (validSkills.length !== input.skillIds.length) throw new BadRequestException('یک یا چند مهارت معتبر نیستند.');
-    }
-
     const slug = normalizePersian(input.title).replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 150)
       + '-' + randomBytes(4).toString('hex');
     const normalizedSearch = normalizePersian([
@@ -66,6 +44,16 @@ export class JobsService {
     ].join(' '));
 
     return this.db.transaction(async (tx) => {
+      if (input.skillIds?.length) {
+        const validSkills = await findSelectableSkills(tx, input.skillIds);
+        if (validSkills.length !== input.skillIds.length) throw new BadRequestException('یک یا چند مهارت معتبر نیستند.');
+      }
+      if (input.categoryId) {
+        const [category] = await tx.select({ id: categories.id }).from(categories)
+          .where(and(eq(categories.id, input.categoryId), eq(categories.isActive, true)))
+          .for('update').limit(1);
+        if (!category) throw new BadRequestException('دسته‌بندی انتخاب‌شده معتبر نیست.');
+      }
       const [job] = await tx.insert(jobs).values({
         companyId: membership.companyId,
         createdByUserId: userId,

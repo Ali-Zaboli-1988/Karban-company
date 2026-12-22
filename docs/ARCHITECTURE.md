@@ -27,7 +27,7 @@
 | Email | ارسال ایمیل تأیید از طریق SMTP؛ نیازمند تنظیم Production |
 | Candidates | پروفایل و مهارت |
 | Companies | پروفایل شرکت و عضویت |
-| Taxonomy | دسته‌ها و مهارت‌ها |
+| Taxonomy | فهرست عمومی دسته‌ها/مهارت‌های فعال، مدیریت admin، soft deactivation و اعتبارسنجی انتخاب مهارت |
 | Jobs | ایجاد، جستجو، جزئیات، ذخیره و پیشنهاد |
 | Applications | درخواست استخدام و state machine |
 | Messaging | گفت‌وگو و پیام |

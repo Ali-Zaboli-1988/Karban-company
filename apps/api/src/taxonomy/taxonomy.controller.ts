@@ -1,10 +1,10 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import { Inject } from '@nestjs/common';
-import { and, asc, eq, ilike } from 'drizzle-orm';
+import { and, asc, eq, ilike, isNull, or } from 'drizzle-orm';
 import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
 import { categories, skills } from '../database/schema.js';
-import { normalizePersian } from '../jobs/jobs.service.js';
+import { normalizePersian } from '../common/normalize-persian.js';
 
 class SkillsQueryDto {
   @IsOptional() @IsString() @MaxLength(100)
@@ -30,13 +30,20 @@ export class TaxonomyController {
 
   @Get('skills')
   async listSkills(@Query() query: SkillsQueryDto) {
-    const filters = [eq(skills.isActive, true)];
+    const filters = [eq(skills.isActive, true), or(isNull(skills.categoryId), eq(categories.isActive, true))];
     if (query.categoryId) filters.push(eq(skills.categoryId, query.categoryId));
-    if (query.q?.trim()) filters.push(ilike(skills.normalizedName, '%' + normalizePersian(query.q) + '%'));
+    if (query.q?.trim()) {
+      const normalizedQuery = normalizePersian(query.q).replace(/[\\%_]/g, '\\$&');
+      if (normalizedQuery) filters.push(ilike(skills.normalizedName, '%' + normalizedQuery + '%'));
+    }
     return this.db.select({
       id: skills.id,
       name: skills.name,
       categoryId: skills.categoryId,
-    }).from(skills).where(and(...filters)).orderBy(asc(skills.name)).limit(100);
+    }).from(skills)
+      .leftJoin(categories, eq(skills.categoryId, categories.id))
+      .where(and(...filters))
+      .orderBy(asc(skills.name))
+      .limit(100);
   }
 }

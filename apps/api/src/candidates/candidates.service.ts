@@ -1,9 +1,10 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
-import { and, eq, inArray } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
 import { candidateProfiles, candidateSkills, skills } from '../database/schema.js';
 import type { UpdateProfileDto } from './dto/update-profile.dto.js';
+import { findSelectableSkills } from '../taxonomy/selectable-skills.js';
 
 @Injectable()
 export class CandidatesService {
@@ -66,12 +67,11 @@ export class CandidatesService {
   }
 
   async setSkills(userId: string, skillIds: string[]) {
-    if (skillIds.length) {
-      const rows = await this.db.select({ id: skills.id }).from(skills)
-        .where(and(inArray(skills.id, skillIds), eq(skills.isActive, true)));
-      if (rows.length !== skillIds.length) throw new BadRequestException('یک یا چند مهارت معتبر نیستند.');
-    }
     await this.db.transaction(async (tx) => {
+      if (skillIds.length) {
+        const rows = await findSelectableSkills(tx, skillIds);
+        if (rows.length !== skillIds.length) throw new BadRequestException('یک یا چند مهارت معتبر نیستند.');
+      }
       await tx.delete(candidateSkills).where(eq(candidateSkills.candidateId, userId));
       if (skillIds.length) {
         await tx.insert(candidateSkills).values(skillIds.map((skillId) => ({
