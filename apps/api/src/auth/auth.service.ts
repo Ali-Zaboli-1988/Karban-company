@@ -780,9 +780,11 @@ export class AuthService {
     if (!session) throw new UnauthorizedException('نشست معتبر نیست.');
 
     if (session.revokedAt) {
-      await this.db.update(refreshSessions)
-        .set({ revokedAt: new Date() })
-        .where(and(eq(refreshSessions.userId, session.userId), isNull(refreshSessions.revokedAt)));
+      if (session.replacedBySessionId) {
+        await this.db.update(refreshSessions)
+          .set({ revokedAt: new Date() })
+          .where(and(eq(refreshSessions.userId, session.userId), isNull(refreshSessions.revokedAt)));
+      }
       throw new UnauthorizedException('نشست قبلی دوباره استفاده شده است؛ دوباره وارد شوید.');
     }
     if (session.expiresAt <= new Date()) {

@@ -481,6 +481,66 @@ describe('AuthService privileged MFA flow', () => {
     expect(harness.state.sessions).toHaveLength(1);
   });
 
+  it('does not revoke new sessions when an administratively revoked refresh token is reused', async () => {
+    const rawToken = 'revoked-by-password-reset';
+    const harness = createHarness({
+      user: adminUser(),
+      roles: [{ role: 'admin' }],
+      sessions: [
+        {
+          id: 'revoked-session',
+          userId: 'admin-1',
+          activeRole: 'admin',
+          tokenHash: createHash('sha256').update(rawToken).digest('hex'),
+          expiresAt: new Date(Date.now() + 60_000),
+          revokedAt: new Date(),
+          replacedBySessionId: null,
+        },
+        {
+          id: 'new-login-session',
+          userId: 'admin-1',
+          activeRole: 'admin',
+          expiresAt: new Date(Date.now() + 60_000),
+          revokedAt: null,
+        },
+      ],
+    });
+
+    await expect(service(harness.db).refresh(rawToken, {})).rejects.toBeInstanceOf(UnauthorizedException);
+
+    expect(harness.state.sessions[1]?.revokedAt).toBeNull();
+  });
+
+  it('revokes active sessions when a rotated refresh token is reused', async () => {
+    const rawToken = 'replayed-rotated-token';
+    const harness = createHarness({
+      user: adminUser(),
+      roles: [{ role: 'admin' }],
+      sessions: [
+        {
+          id: 'rotated-session',
+          userId: 'admin-1',
+          activeRole: 'admin',
+          tokenHash: createHash('sha256').update(rawToken).digest('hex'),
+          expiresAt: new Date(Date.now() + 60_000),
+          revokedAt: new Date(),
+          replacedBySessionId: 'successor-session',
+        },
+        {
+          id: 'successor-session',
+          userId: 'admin-1',
+          activeRole: 'admin',
+          expiresAt: new Date(Date.now() + 60_000),
+          revokedAt: null,
+        },
+      ],
+    });
+
+    await expect(service(harness.db).refresh(rawToken, {})).rejects.toBeInstanceOf(UnauthorizedException);
+
+    expect(harness.state.sessions[1]?.revokedAt).toBeInstanceOf(Date);
+  });
+
   it('invalidates outstanding MFA challenges when a password is reset', async () => {
     const resetToken = 'password-reset-token';
     const harness = createHarness({
