@@ -23,6 +23,15 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 12
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -208,7 +217,10 @@ jobs:
           }
           NODE
       - run: npm run lint
-      - run: npm test
+      - name: Run unit and Redis integration tests
+        env:
+          REDIS_URL: redis://127.0.0.1:6379
+        run: npm test
       - run: npm run build
       - run: cp .env.example .env
       - run: docker compose config

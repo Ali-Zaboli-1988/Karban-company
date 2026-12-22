@@ -103,6 +103,39 @@ function validateDatabaseUrl(env: Environment): void {
   }
 }
 
+function validateRedisUrl(env: Environment): void {
+  const raw = requiredString(env, 'REDIS_URL');
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error('REDIS_URL must be a valid Redis connection URL.');
+  }
+  if (!['redis:', 'rediss:'].includes(parsed.protocol)) {
+    throw new Error('REDIS_URL must use the redis or rediss protocol.');
+  }
+  if (!parsed.hostname || parsed.search || parsed.hash || (parsed.pathname !== '' && parsed.pathname !== '/')) {
+    throw new Error('REDIS_URL must contain a host and must not include a database path, query, or fragment.');
+  }
+  rejectPlaceholder(parsed.hostname, 'REDIS_URL host');
+  if (isLoopbackHost(parsed.hostname)) {
+    throw new Error('REDIS_URL must not point to a loopback host in production.');
+  }
+  let password: string;
+  try {
+    password = decodeURIComponent(parsed.password);
+  } catch {
+    throw new Error('REDIS_URL contains an invalid encoded password.');
+  }
+  rejectPlaceholder(password, 'REDIS_URL password');
+  if (!password || password !== requiredString(env, 'REDIS_PASSWORD')) {
+    throw new Error('REDIS_URL password must match REDIS_PASSWORD.');
+  }
+  if (parsed.port && (!/^\d+$/.test(parsed.port) || Number(parsed.port) < 1 || Number(parsed.port) > 65535)) {
+    throw new Error('REDIS_URL port must be between 1 and 65535.');
+  }
+}
+
 function validateSmtp(env: Environment): void {
   const host = requiredString(env, 'SMTP_HOST');
   const from = requiredString(env, 'MAIL_FROM');
@@ -166,6 +199,7 @@ export function validateEnvironment<T extends Environment>(input: T): T {
   validateStrongSecret(input, 'JWT_ACCESS_SECRET');
   validateStrongSecret(input, 'POSTGRES_PASSWORD');
   validateStrongSecret(input, 'REDIS_PASSWORD');
+  validateRedisUrl(input);
   const mfaEncryptionKey = requiredString(input, 'MFA_ENCRYPTION_KEY');
   if (!/^[a-fA-F0-9]{64}$/.test(mfaEncryptionKey)) {
     throw new Error('MFA_ENCRYPTION_KEY must be exactly 64 hexadecimal characters.');

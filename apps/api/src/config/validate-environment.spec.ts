@@ -8,6 +8,7 @@ function validProductionEnvironment(): Record<string, unknown> {
     MFA_ENCRYPTION_KEY: 'a1'.repeat(32),
     POSTGRES_PASSWORD: databasePassword,
     REDIS_PASSWORD: 'RedisPassword'.repeat(4),
+    REDIS_URL: `redis://:${'RedisPassword'.repeat(4)}@redis:6379`,
     DATABASE_URL: `postgresql://karban:${databasePassword}@postgres:5432/karban`,
     WEB_ORIGIN: 'https://karban-production.com,https://www.karban-production.com',
     WEB_PUBLIC_URL: 'https://karban-production.com',
@@ -57,6 +58,24 @@ describe('production environment validation', () => {
     environment.POSTGRES_PASSWORD = 'REPLACE_WITH_LONG_RANDOM_POSTGRES_PASSWORD';
 
     expect(() => validateEnvironment(environment)).toThrow('POSTGRES_PASSWORD still contains a placeholder');
+  });
+
+  it('requires a private Redis URL with the configured password in production', () => {
+    const missing = validProductionEnvironment();
+    delete missing.REDIS_URL;
+    expect(() => validateEnvironment(missing)).toThrow('REDIS_URL is required in production.');
+
+    const wrongProtocol = validProductionEnvironment();
+    wrongProtocol.REDIS_URL = 'http://redis:6379';
+    expect(() => validateEnvironment(wrongProtocol)).toThrow('REDIS_URL must use the redis or rediss protocol.');
+
+    const loopback = validProductionEnvironment();
+    loopback.REDIS_URL = `redis://:${'RedisPassword'.repeat(4)}@127.0.0.1:6379`;
+    expect(() => validateEnvironment(loopback)).toThrow('REDIS_URL must not point to a loopback host');
+
+    const mismatch = validProductionEnvironment();
+    mismatch.REDIS_URL = `redis://:OtherRedisPassword12345678901234567890@redis:6379`;
+    expect(() => validateEnvironment(mismatch)).toThrow('REDIS_URL password must match REDIS_PASSWORD.');
   });
 
   it('rejects database loopback addresses in production', () => {

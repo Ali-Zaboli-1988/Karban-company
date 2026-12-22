@@ -26,6 +26,7 @@
 - Production environment validation در startup فعال است؛ secretهای ضعیف/placeholder، DB password ناسازگار، loopback و origin/SMTP نامعتبر رد می‌شوند. SMTP در حالت STARTTLS، TLS 1.2+ را اجباری می‌کند.
 - MFA اجباری برای admin/support در Production: TOTP، کلید رمزنگاری AES-256-GCM، challenge کوتاه‌عمر، replay prevention، recovery code یک‌بارمصرف، session binding و script بازیابی اضطراری با revoke تمام نشست‌ها. بازیابی گذرواژه challengeهای MFA استفاده‌نشده را نیز در همان تراکنش باطل می‌کند.
 - Refresh token rotation با تشخیص replay: استفادهٔ مجدد از توکن چرخش‌یافته باعث revoke نشست‌های فعال می‌شود؛ توکن‌های باطل‌شده بدون successor (مانند logout یا password reset) به‌تنهایی باعث revoke نشست‌های جدید نمی‌شوند.
+- Rate limiting توزیع‌شده با Redis و Lua اتمیک اضافه شد؛ شمارنده و block state بین replicaها مشترک است و در صورت اختلال Redis، درخواست fail-closed می‌شود. CI با Redis واقعی آزمون هم‌زمانی و انقضای block را اجرا می‌کند.
 - migration runner توسعه و Production با PostgreSQL advisory lock سریال شده‌اند؛ CI روی PostgreSQL واقعی دو runner هم‌زمان را آزمایش می‌کند و دوازده migration را دقیقاً یک‌بار ثبت می‌کند.
 - بازیابی گذرواژه: توکن تصادفی یک‌بارمصرف با hash در DB، اعتبار ۳۰ دقیقه، cooldown درخواست، پاسخ ضد user-enumeration، ایمیل بازیابی و ابطال تمام نشست‌ها پس از تغییر گذرواژه؛ مسیرهای UI بازیابی و تنظیم گذرواژه اضافه شده‌اند.
 - ذخیره‌سازی فایل خصوصی: APIهای upload intent/complete برای رزومه PDF و مدارک PDF/JPEG/PNG شرکت، URLهای امضاشده کوتاه‌عمر، کلیدهای تصادفی staging/private، بررسی اندازه/MIME/magic bytes/ETag، اسکن stream با ClamAV، hash SHA-256 و صف بازبینی مدارک شرکت.
@@ -40,7 +41,7 @@
 |---|---|
 | API lint | موفق؛ صفر خطا و هشدار |
 | Web lint | موفق |
-| Unit tests | موفق؛ ۱۳۹ تست در ۲۴ فایل؛ آخرین اجرای محلی در ۱۴۰۵/۱۰/۰۱، همه تست‌ها موفق |
+| Unit tests | ۱۴۵ تست در ۲۵ فایل با Redis integration؛ اجرای کامل با Redis محلی موفق شد |
 | Password reset smoke | موفق؛ token یک‌بارمصرف، جایگزینی hash، ابطال همه نشست‌ها و رد token تکراری |
 | API build | موفق |
 | Web production build | موفق |
@@ -113,7 +114,7 @@
 
 ## محدودیت‌ها و هشدارها
 
-- Redis در Docker Compose تعریف شده، اما در مسیر برنامه cache/queue فعال نیست.
+- Redis در مسیر برنامه برای distributed rate limiting فعال است؛ cache و queue عمومی هنوز طراحی/پیاده‌سازی نشده‌اند.
 - کد اتصال S3-compatible و ClamAV به API اضافه شده است؛ ولی bucket/credentials/CORS واقعی و daemon واقعی در محیط فعلی پیکربندی/آزمون نشده‌اند، بنابراین آپلود تا زمان تنظیم آن‌ها عمداً 503 می‌دهد. `.env.example` برای توسعه، تنظیمات S3 را خالی می‌گذارد؛ Production بدون S3 معتبر و HTTPS بالا نمی‌آید. SMS و پرداخت هنوز متصل نیستند.
 - پنل ادمین اطلاعات آگهی و شرکت را نمایش می‌دهد و صف مدارک اسکن‌شده شرکت را نیز دارد؛ اما صف پروفایل عمومی، گزارش پیام/کاربر، مدیریت تعلیق و CRUD کامل taxonomy هنوز باقی است.
 - بکاپ‌های محیط توسعه در `.backups/` نگهداری می‌شوند و از Git/Docker build context مستثنا شده‌اند.

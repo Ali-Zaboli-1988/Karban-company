@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { APP_GUARD } from '@nestjs/core';
 import { DatabaseModule } from './database/database.module.js';
@@ -16,6 +16,8 @@ import { NotificationsModule } from './notifications/notifications.module.js';
 import { ReportsModule } from './reports/reports.module.js';
 import { SupportModule } from './support/support.module.js';
 import { StorageModule } from './storage/storage.module.js';
+import { RedisRateLimitModule } from './rate-limit/redis.module.js';
+import { RedisThrottlerStorage } from './rate-limit/redis-throttler.storage.js';
 import { validateEnvironment } from './config/validate-environment.js';
 
 @Module({
@@ -26,7 +28,15 @@ import { validateEnvironment } from './config/validate-environment.js';
       envFilePath: ['../../.env', '.env'],
       validate: validateEnvironment,
     }),
-    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 100 }]),
+    RedisRateLimitModule,
+    ThrottlerModule.forRootAsync({
+      imports: [RedisRateLimitModule],
+      inject: [ConfigService, RedisThrottlerStorage],
+      useFactory: (config: ConfigService, storage: RedisThrottlerStorage) => ({
+        throttlers: [{ ttl: 60_000, limit: 100 }],
+        ...(storage.isConfigured() ? { storage } : {}),
+      }),
+    }),
     DatabaseModule,
     AuthModule,
     CompaniesModule,
