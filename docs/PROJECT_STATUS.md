@@ -25,7 +25,7 @@
 - Dockerfile، Docker Compose، Nginx config و CI workflow نوشته شده‌اند.
 - بازیابی گذرواژه: توکن تصادفی یک‌بارمصرف با hash در DB، اعتبار ۳۰ دقیقه، cooldown درخواست، پاسخ ضد user-enumeration، ایمیل بازیابی و ابطال تمام نشست‌ها پس از تغییر گذرواژه؛ مسیرهای UI بازیابی و تنظیم گذرواژه اضافه شده‌اند.
 - ذخیره‌سازی فایل خصوصی: APIهای upload intent/complete برای رزومه PDF و مدارک PDF/JPEG/PNG شرکت، URLهای امضاشده کوتاه‌عمر، کلیدهای تصادفی staging/private، بررسی اندازه/MIME/magic bytes/ETag، اسکن stream با ClamAV، hash SHA-256 و صف بازبینی مدارک شرکت.
-- قرارداد مستقل `FileScanner` با توکن `FILE_SCANNER` اضافه شد؛ سرویس فایل و readiness دیگر به کلاس ClamAV وابسته نیستند. ClamAV فعلاً تنها adapter فعال است و concurrency، fallback یا engine دوم اضافه نشده است.
+- قرارداد مستقل `FileScanner` با توکن `FILE_SCANNER` اضافه شد؛ سرویس فایل و readiness دیگر به کلاس ClamAV وابسته نیستند. ClamAV تنها adapter فعال است؛ coordinator با صف محدود و PostgreSQL advisory session lock فقط یک اسکن فعال در کل deployment اجازه می‌دهد و S3 stream را تا گرفتن نوبت باز نمی‌کند.
 - حریم رزومه: اشتراک رزومه با کارفرما به‌طور پیش‌فرض خاموش است؛ فقط با رضایت جداگانه کارجو و فقط برای کارفرمای همان درخواست، لینک دانلود کوتاه‌عمر صادر می‌شود (پیش‌فرض ۱۲۰ ثانیه و قابل تنظیم). عمومی‌بودن پروفایل به‌تنهایی مجوز دریافت رزومه نیست.
 - Docker Compose سرویس ClamAV را روی شبکه داخلی اسکن و شبکه خروجی اختصاصی FreshClam بالا می‌آورد؛ پورت اسکنر public نیست و API قبل از آماده‌شدن اسکنر شروع نمی‌شود.
 - حذف مستقیم حساب/شرکت دارای private file در DB به `RESTRICT` تبدیل شد تا حذف cascade باعث باقی‌ماندن object بدون metadata نشود.
@@ -36,7 +36,7 @@
 |---|---|
 | API lint | موفق؛ صفر خطا و هشدار |
 | Web lint | موفق |
-| Unit tests | موفق؛ ۴۱ تست در ۱۱ فایل (شامل presigned URL، ListObjectsV2، ClamAV protocol/config، readiness، DI اسکنر، cursor پایدار، بازیابی token نامعتبر و قفل چند replica) |
+| Unit tests | موفق؛ ۴۹ تست در ۱۲ فایل (شامل presigned URL و abort سیگنال S3، ClamAV protocol/config و timeout، اسکن تک‌هم‌زمان سراسری، صف محدود، قطع قفل PostgreSQL و reconciliation پایدار) |
 | Password reset smoke | موفق؛ token یک‌بارمصرف، جایگزینی hash، ابطال همه نشست‌ها و رد token تکراری |
 | API build | موفق |
 | Web production build | موفق |

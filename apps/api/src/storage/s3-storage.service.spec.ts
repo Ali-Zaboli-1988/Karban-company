@@ -1,4 +1,4 @@
-import { ListObjectsV2Command } from '@aws-sdk/client-s3';
+import { GetObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { describe, expect, it, vi } from 'vitest';
 import type { ConfigService } from '@nestjs/config';
 import { ServiceUnavailableException } from '@nestjs/common';
@@ -82,6 +82,22 @@ describe('S3StorageService configuration', () => {
     expect(signedHeaders.split(';')).toEqual(expect.arrayContaining([
       'content-length', 'content-type', 'x-amz-meta-fileid', 'x-amz-meta-ownerid', 'x-amz-meta-purpose',
     ]));
+    await storage.onModuleDestroy();
+  });
+
+  it('passes scan cancellation signals to S3 object reads', async () => {
+    const storage = new S3StorageService(fakeConfig(validStorageConfig));
+    const client = (storage as unknown as {
+      client: { send: (command: unknown, options?: unknown) => Promise<unknown> };
+    }).client;
+    const send = vi.spyOn(client, 'send').mockResolvedValue({ Body: undefined });
+    const controller = new AbortController();
+
+    await storage.getObject('private/candidate_resume/file-a', undefined, controller.signal);
+
+    const request = send.mock.calls[0];
+    expect(request?.[0]).toBeInstanceOf(GetObjectCommand);
+    expect(request?.[1]).toMatchObject({ abortSignal: controller.signal });
     await storage.onModuleDestroy();
   });
 

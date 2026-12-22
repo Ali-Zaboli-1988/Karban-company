@@ -3,7 +3,7 @@ import { createConnection, type Socket } from 'node:net';
 import { once } from 'node:events';
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { FileScanner, ScanResult } from './file-scanner.js';
+import type { FileScanner, ScanResult, ScanSource, ScanStream } from './file-scanner.js';
 
 @Injectable()
 export class ClamAvScannerService implements FileScanner {
@@ -50,14 +50,36 @@ export class ClamAvScannerService implements FileScanner {
     }
   }
 
-  async scan(stream: AsyncIterable<Uint8Array>, maxBytes: number): Promise<ScanResult> {
+  async scan(source: ScanSource, maxBytes: number): Promise<ScanResult> {
     if (!this.host) {
       throw new ServiceUnavailableException('بررسی امنیتی فایل هنوز پیکربندی نشده است.');
     }
 
     const socket = createConnection({ host: this.host, port: this.port });
     socket.setTimeout(this.timeoutMs);
-    socket.once('timeout', () => socket.destroy(new Error('ClamAV scanner timed out.')));
+
+    let sourceStream: ScanStream | undefined;
+    const abortController = new AbortController();
+    let rejectAbort!: (error: Error) => void;
+    let abortRaised = false;
+    const abortPromise = new Promise<never>((_resolve, reject) => {
+      rejectAbort = reject;
+    });
+    void abortPromise.catch(() => undefined);
+    const abort = (error: Error): void => {
+      if (!abortRaised) {
+        abortRaised = true;
+        rejectAbort(error);
+      }
+      abortController.abort(error);
+      sourceStream?.destroy?.(error);
+      if (!socket.destroyed) socket.destroy(error);
+    };
+    socket.once('timeout', () => abort(new Error('ClamAV scanner timed out.')));
+    const scanTimer = setTimeout(
+      () => abort(new Error('ClamAV scan exceeded its maximum duration.')),
+      this.timeoutMs,
+    );
 
     let responseBuffer = Buffer.alloc(0);
     let resolveResponse!: (value: string) => void;
@@ -66,6 +88,7 @@ export class ClamAvScannerService implements FileScanner {
       resolveResponse = resolve;
       rejectResponse = reject;
     });
+    void responsePromise.catch(() => undefined);
 
     socket.on('data', (chunk: Buffer) => {
       responseBuffer = Buffer.concat([responseBuffer, chunk]);
@@ -73,7 +96,10 @@ export class ClamAvScannerService implements FileScanner {
       if (terminator >= 0) resolveResponse(responseBuffer.subarray(0, terminator).toString('utf8').trim());
       if (responseBuffer.length > 4096) rejectResponse(new Error('ClamAV response exceeded the allowed size.'));
     });
-    socket.on('error', (error) => rejectResponse(error));
+    socket.on('error', (error) => {
+      rejectResponse(error);
+      abort(error);
+    });
     socket.on('timeout', () => rejectResponse(new Error('ClamAV scanner timed out.')));
     socket.on('end', () => {
       if (responseBuffer.indexOf(0) < 0) rejectResponse(new Error('ClamAV closed the connection without a complete response.'));
@@ -85,8 +111,9 @@ export class ClamAvScannerService implements FileScanner {
     try {
       await once(socket, 'connect');
       await this.writeSocket(socket, Buffer.from('zINSTREAM\0', 'binary'));
+      sourceStream = await Promise.race([source(abortController.signal), abortPromise]);
 
-      for await (const value of stream) {
+      for await (const value of this.iterateWithAbort(sourceStream, abortPromise)) {
         const chunk = Buffer.from(value);
         if (chunk.length === 0) continue;
         bytesScanned += chunk.length;
@@ -112,11 +139,32 @@ export class ClamAvScannerService implements FileScanner {
         signature: infected ? response.replace(/^stream:\s*/, '').replace(/\s+FOUND$/, '') : null,
       };
     } catch (error) {
-      socket.destroy();
+      abort(error instanceof Error ? error : new Error('Unexpected ClamAV scan failure.'));
       if (error instanceof ServiceUnavailableException) throw error;
       throw new ServiceUnavailableException('بررسی امنیتی فایل انجام نشد؛ فایل تا زمان بررسی قابل استفاده نخواهد بود.');
     } finally {
+      clearTimeout(scanTimer);
       if (!socket.destroyed) socket.end();
+    }
+  }
+
+  private async *iterateWithAbort(
+    stream: ScanStream,
+    abortPromise: Promise<never>,
+  ): AsyncGenerator<Uint8Array> {
+    const iterator = stream[Symbol.asyncIterator]();
+    try {
+      while (true) {
+        const next = await Promise.race([iterator.next(), abortPromise]);
+        if (next.done) return;
+        yield next.value;
+      }
+    } finally {
+      try {
+        await iterator.return?.();
+      } catch {
+        // The stream may already have been destroyed by the scan timeout.
+      }
     }
   }
 

@@ -12,7 +12,7 @@ import { Inject } from '@nestjs/common';
 import { and, desc, eq, lt, ne, or } from 'drizzle-orm';
 import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
 import { applications, auditLogs, candidateProfiles, companies, companyMembers, jobs, privateFiles } from '../database/schema.js';
-import { FILE_SCANNER, type FileScanner } from './file-scanner.js';
+import { FILE_SCANNER, type FileScanner, type ScanStream } from './file-scanner.js';
 import { S3StorageService } from './s3-storage.service.js';
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -393,11 +393,24 @@ export class PrivateFilesService {
     }
 
     try {
-      const object = await this.storage.getObject(objectKey);
-      if (!object.Body || typeof (object.Body as AsyncIterable<Uint8Array>)[Symbol.asyncIterator] !== 'function') {
-        throw new Error('S3 object body is not a readable stream.');
-      }
-      const scan = await this.scanner.scan(object.Body as AsyncIterable<Uint8Array>, file.sizeBytes);
+      const scan = await this.scanner.scan(async (signal) => {
+        const object = await this.storage.getObject(objectKey, undefined, signal);
+        if (!object.Body || typeof (object.Body as AsyncIterable<Uint8Array>)[Symbol.asyncIterator] !== 'function') {
+          throw new Error('S3 object body is not a readable stream.');
+        }
+        const body = object.Body as ScanStream;
+        const abortBody = (): void => {
+          body.destroy?.(
+            signal.reason instanceof Error ? signal.reason : new Error('Private-file scan source was aborted.'),
+          );
+        };
+        if (signal.aborted) {
+          abortBody();
+          throw signal.reason instanceof Error ? signal.reason : new Error('Private-file scan source was aborted.');
+        }
+        signal.addEventListener('abort', abortBody, { once: true });
+        return body;
+      }, file.sizeBytes);
       if (scan.bytesScanned !== file.sizeBytes) throw new Error('Scanned object size does not match the upload intent.');
       if (scan.infected) {
         await this.db.update(privateFiles).set({

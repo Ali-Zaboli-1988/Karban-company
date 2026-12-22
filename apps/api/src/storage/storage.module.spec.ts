@@ -1,9 +1,10 @@
 import { Global, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
-import { DATABASE } from '../database/database.module.js';
+import { DATABASE, DATABASE_POOL } from '../database/database.module.js';
 import { ClamAvScannerService } from './clamav-scanner.service.js';
-import { FILE_SCANNER } from './file-scanner.js';
+import { FILE_SCANNER, FILE_SCANNER_ENGINE } from './file-scanner.js';
+import { FileScanCoordinator } from './file-scan-coordinator.service.js';
 import { StorageModule } from './storage.module.js';
 
 const config = {
@@ -19,8 +20,11 @@ class TestConfigModule {}
 
 @Global()
 @Module({
-  providers: [{ provide: DATABASE, useValue: {} }],
-  exports: [DATABASE],
+  providers: [
+    { provide: DATABASE, useValue: {} },
+    { provide: DATABASE_POOL, useValue: { connect: vi.fn() } },
+  ],
+  exports: [DATABASE, DATABASE_POOL],
 })
 class TestDatabaseModule {}
 
@@ -34,8 +38,9 @@ describe('StorageModule scanner binding', () => {
       const scanner = moduleRef.get(FILE_SCANNER);
       const clamAv = moduleRef.get(ClamAvScannerService);
 
-      expect(scanner).toBe(clamAv);
-      expect(scanner).toBeInstanceOf(ClamAvScannerService);
+      expect(scanner).toBeInstanceOf(FileScanCoordinator);
+      expect(moduleRef.get(FILE_SCANNER_ENGINE)).toBe(clamAv);
+      expect(scanner).not.toBe(clamAv);
       expect(scanner.isConfigured()).toBe(false);
     } finally {
       await moduleRef.close();

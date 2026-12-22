@@ -14,7 +14,7 @@
 
 فایل‌ها هرگز با نام اصلی کاربر در کلید S3 ذخیره نمی‌شوند. کلیدهای staging و private شامل شناسه‌های تصادفی هستند؛ نام اصلی فقط در دیتابیس برای نمایش و نام دانلود نگهداری می‌شود.
 
-لایه مصرف‌کننده اسکنر به قرارداد مستقل `FileScanner` و توکن تزریق `FILE_SCANNER` وابسته است؛ `ClamAvScannerService` فعلاً تنها adapter فعال است. افزودن موتور دیگری باید با پیاده‌سازی همین قرارداد، تست مستقل و تغییر binding در `StorageModule` انجام شود. در وضعیت فعلی هیچ fallback خودکاری میان موتورهای اسکن، اسکن موازی یا صف پردازش اضافی وجود ندارد؛ خطای هر اسکن باعث fail-closed می‌شود.
+لایه مصرف‌کننده اسکنر به قرارداد مستقل `FileScanner` و توکن تزریق `FILE_SCANNER` وابسته است؛ `ClamAvScannerService` فعلاً تنها adapter فعال است. `FileScanCoordinator` روی آن قرار دارد و با advisory lock نشست PostgreSQL، در کل deployment فقط یک اسکن فعال نگه می‌دارد؛ هر process نیز حداکثر یک درخواست منتظر در صف نگه می‌دارد. جریان S3 فقط پس از گرفتن نوبت و قفل سراسری باز می‌شود. سیگنال abort از deadline اسکن به درخواست S3 منتقل می‌شود؛ timeout یا خطای پروتکل، stream و درخواست فعال را cancel می‌کند. ظرفیت پر یا timeout قفل به پاسخ موقت عدم دسترسی منجر می‌شود و فایل در وضعیت غیرقابل‌دریافت/قرنطینه می‌ماند. افزودن موتور دیگری باید با پیاده‌سازی قرارداد، تست مستقل و تغییر binding در `StorageModule` انجام شود؛ fallback خودکار وجود ندارد.
 
 ## انواع مجاز
 
@@ -37,6 +37,9 @@ MIME ارسالی مرورگر به‌تنهایی قابل اعتماد نیس�
 - `S3_UPLOAD_URL_TTL_SECONDS`: پیش‌فرض ۳۰۰ ثانیه.
 - `S3_DOWNLOAD_URL_TTL_SECONDS`: پیش‌فرض ۱۲۰ ثانیه.
 - `CLAMAV_HOST`, `CLAMAV_PORT`, `CLAMAV_TIMEOUT_MS`: دسترسی خصوصی API به daemon اسکن.
+- `FILE_SCAN_QUEUE_LIMIT`: تعداد درخواست‌های منتظر برای هر process؛ پیش‌فرض ۱ و محدوده ۰ تا ۱۰. سقف اسکن فعال در کل deployment مستقل از تعداد replica برابر ۱ است.
+- `FILE_SCAN_QUEUE_TIMEOUT_MS`: حداکثر انتظار در صف محلی؛ پیش‌فرض ۶۰ ثانیه.
+- `FILE_SCAN_LOCK_TIMEOUT_MS` و `FILE_SCAN_LOCK_POLL_MS`: مهلت و فاصله تلاش برای گرفتن advisory lock سراسری PostgreSQL؛ پیش‌فرض‌ها ۶۰ ثانیه و ۲۵۰ میلی‌ثانیه.
 - `PRIVATE_FILE_MAINTENANCE_ENABLED`: پیش‌فرض در Production برابر true و در محیط‌های دیگر false است؛ برای توقف اضطراری در Production می‌توان آن را صریحاً false کرد.
 - `PRIVATE_FILE_MAINTENANCE_INTERVAL_MS`: فاصله اجرای job؛ پیش‌فرض ۹۰۰۰۰۰ میلی‌ثانیه (۱۵ دقیقه)، محدوده معتبر ۱ دقیقه تا ۲۴ ساعت.
 

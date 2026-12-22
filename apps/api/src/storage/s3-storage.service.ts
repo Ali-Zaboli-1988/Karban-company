@@ -150,9 +150,12 @@ export class S3StorageService implements OnModuleDestroy {
     };
   }
 
-  async getObject(key: string, range?: string): Promise<GetObjectCommandOutput> {
+  async getObject(key: string, range?: string, abortSignal?: AbortSignal): Promise<GetObjectCommandOutput> {
     const { client, bucket } = this.requireConfiguration();
-    return client.send(new GetObjectCommand({ Bucket: bucket, Key: key, ...(range ? { Range: range } : {}) }));
+    return client.send(
+      new GetObjectCommand({ Bucket: bucket, Key: key, ...(range ? { Range: range } : {}) }),
+      abortSignal ? { abortSignal } : undefined,
+    );
   }
 
   async copyToPrivate(input: {

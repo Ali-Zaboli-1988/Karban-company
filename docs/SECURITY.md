@@ -36,7 +36,7 @@
 - رزومه private جدا از پروفایل عمومی است؛ رضایت اشتراک با کارفرمایان پیش‌فرض false و مستقل از `isPublic` است؛ فقط برای درخواست همان شرکت لینک امضاشده کوتاه‌عمر صادر می‌شود.
 - فایل‌ها با کلید staging/private تصادفی، محدودیت ۱۰ MiB، allowlist، بررسی Content-Length/Content-Type/metadata/ETag و magic bytes پردازش می‌شوند.
 - URLهای PUT/GET امضاشده کوتاه‌عمر هستند؛ Content-Length، Content-Type و metadataهای مالک/هدف در PUT signature امضا می‌شوند.
-- ClamAV با `zPING` و `zINSTREAM` روی شبکه داخلی استفاده می‌شود؛ نبود scanner یا خطای اسکن fail-closed است.
+- ClamAV با `zPING` و `zINSTREAM` روی شبکه داخلی استفاده می‌شود؛ `FileScanCoordinator` با PostgreSQL advisory session lock اسکن را در کل deployment به یک stream هم‌زمان محدود می‌کند؛ صف محلی محدود است و در اشباع یا timeout، fail-closed انجام می‌شود. S3 body قبل از گرفتن نوبت باز نمی‌شود و abort اسکن، درخواست S3 و stream را نیز لغو می‌کند.
 - نگهداری دوره‌ای فایل خصوصی با batch محدود و update شرطی انجام می‌شود: scanهای stuck پس از grace period به `failed` برمی‌گردند و uploadهای منقضی پیش از حذف staging از حالت قابل‌تکمیل خارج می‌شوند. این job فایل سالم فعال یا مدرک در صف بازبینی را حذف نمی‌کند.
 - S3 reconciliation فقط‌خواندنی است؛ کلیدهای staging/private را صفحه‌به‌صفحه فهرست و با private file metadata، رزومه فعال و لوگوی شرکت تطبیق می‌دهد. cursor در PostgreSQL پایدار است، advisory transaction lock از پیشروی هم‌زمان چند replica روی یک prefix جلوگیری می‌کند و token نامعتبر به‌صورت کنترل‌شده از ابتدا بازیابی می‌شود. فقط candidateهای قدیمی‌تر از ۲۴ ساعت شمرده می‌شوند؛ حذف خودکار object خصوصی در این مرحله وجود ندارد.
 - وضعیت scanning اتمیک است؛ درخواست تکمیل هم‌زمان رد و scanهای قفل‌مانده پس از ۵ دقیقه قابل بازیابی می‌شوند.
