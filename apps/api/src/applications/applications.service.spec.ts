@@ -1,5 +1,61 @@
-import { describe, expect, it } from 'vitest';
-import { canTransitionApplicationStatus } from './applications.service.js';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
+import { describe, expect, it, vi } from 'vitest';
+import type { KarbanDatabase } from '../database/database.module.js';
+import { applications, notifications } from '../database/schema.js';
+import type { UpdateApplicationStatusDto } from './dto/update-application-status.dto.js';
+import { ApplicationsService, canTransitionApplicationStatus } from './applications.service.js';
+
+function transactionHarness(input: {
+  selectRows: unknown[][];
+  updateRows?: Array<Array<{ id: string }>>;
+}) {
+  const selectRows = [...input.selectRows];
+  const updateRows = [...(input.updateRows ?? [[{ id: 'application-1' }]])];
+  const updates: Array<{ table: unknown; values: unknown }> = [];
+  const inserts: Array<{ table: unknown; values: unknown }> = [];
+  const lockModes: string[] = [];
+
+  const createQuery = () => {
+    const query = {
+      from: vi.fn(),
+      innerJoin: vi.fn(),
+      where: vi.fn(),
+      for: vi.fn(),
+      limit: vi.fn(),
+    };
+    query.from.mockReturnValue(query);
+    query.innerJoin.mockReturnValue(query);
+    query.where.mockReturnValue(query);
+    query.for.mockImplementation((mode: string) => {
+      lockModes.push(mode);
+      return query;
+    });
+    query.limit.mockImplementation(async () => selectRows.shift() ?? []);
+    return query;
+  };
+
+  const select = vi.fn(() => createQuery());
+  const update = vi.fn((table: unknown) => ({
+    set: vi.fn((values: unknown) => {
+      updates.push({ table, values });
+      return {
+        where: vi.fn(() => ({
+          returning: vi.fn(async () => updateRows.shift() ?? []),
+        })),
+      };
+    }),
+  }));
+  const insert = vi.fn((table: unknown) => ({
+    values: vi.fn(async (values: unknown) => {
+      inserts.push({ table, values });
+    }),
+  }));
+  const tx = { select, update, insert };
+  const transaction = vi.fn(async (callback: (value: unknown) => Promise<unknown>) => callback(tx));
+  const db = { transaction } as unknown as KarbanDatabase;
+
+  return { db, transaction, select, update, insert, updates, inserts, lockModes };
+}
 
 describe('application status workflow', () => {
   it('allows forward progress from submitted to review', () => {
@@ -21,5 +77,138 @@ describe('application status workflow', () => {
     expect(canTransitionApplicationStatus('submitted', 'withdrawn')).toBe(true);
     expect(canTransitionApplicationStatus('interview', 'withdrawn')).toBe(true);
     expect(canTransitionApplicationStatus('hired', 'withdrawn')).toBe(false);
+  });
+});
+
+describe('ApplicationsService concurrent status changes', () => {
+  it('locks the application and atomically updates status with a candidate notification', async () => {
+    const harness = transactionHarness({
+      selectRows: [
+        [{ id: 'application-1', candidateId: 'candidate-1', currentStatus: 'submitted', companyId: 'company-1' }],
+        [{ companyId: 'company-1' }],
+      ],
+      updateRows: [[{ id: 'application-1' }]],
+    });
+    const service = new ApplicationsService(harness.db);
+    const input: UpdateApplicationStatusDto = { status: 'viewed', employerNote: 'در حال بررسی' };
+
+    await expect(service.updateStatus('employer-1', 'application-1', input))
+      .resolves.toEqual({ id: 'application-1', status: 'viewed' });
+
+    expect(harness.select).toHaveBeenCalledTimes(2);
+    expect(harness.lockModes).toEqual(['update']);
+    expect(harness.update).toHaveBeenCalledOnce();
+    expect(harness.updates[0]).toMatchObject({
+      table: applications,
+      values: { status: 'viewed', employerNote: 'در حال بررسی' },
+    });
+    expect(harness.inserts).toEqual([expect.objectContaining({
+      table: notifications,
+      values: expect.objectContaining({
+        userId: 'candidate-1',
+        type: 'application_status_changed',
+        data: { applicationId: 'application-1', status: 'viewed' },
+      }),
+    })]);
+    expect(harness.transaction).toHaveBeenCalledOnce();
+  });
+
+  it('does not let an employer update an application belonging to another company', async () => {
+    const harness = transactionHarness({
+      selectRows: [
+        [{ id: 'application-1', candidateId: 'candidate-1', currentStatus: 'submitted', companyId: 'company-1' }],
+        [{ companyId: 'company-2' }],
+      ],
+    });
+    const service = new ApplicationsService(harness.db);
+
+    await expect(service.updateStatus('employer-2', 'application-1', { status: 'viewed' }))
+      .rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(harness.update).not.toHaveBeenCalled();
+    expect(harness.insert).not.toHaveBeenCalled();
+  });
+
+  it('does not write an update or notification for an invalid transition', async () => {
+    const harness = transactionHarness({
+      selectRows: [
+        [{ id: 'application-1', candidateId: 'candidate-1', currentStatus: 'hired', companyId: 'company-1' }],
+        [{ companyId: 'company-1' }],
+      ],
+    });
+    const service = new ApplicationsService(harness.db);
+
+    await expect(service.updateStatus('employer-1', 'application-1', { status: 'viewed' }))
+      .rejects.toBeInstanceOf(ConflictException);
+
+    expect(harness.update).not.toHaveBeenCalled();
+    expect(harness.insert).not.toHaveBeenCalled();
+  });
+
+  it('does not notify when a conditional application update loses a race', async () => {
+    const harness = transactionHarness({
+      selectRows: [
+        [{ id: 'application-1', candidateId: 'candidate-1', currentStatus: 'submitted', companyId: 'company-1' }],
+        [{ companyId: 'company-1' }],
+      ],
+      updateRows: [[]],
+    });
+    const service = new ApplicationsService(harness.db);
+
+    await expect(service.updateStatus('employer-1', 'application-1', { status: 'viewed' }))
+      .rejects.toBeInstanceOf(ConflictException);
+
+    expect(harness.insert).not.toHaveBeenCalled();
+  });
+});
+
+describe('ApplicationsService candidate withdrawal authorization', () => {
+  it('prevents a different candidate from withdrawing the application', async () => {
+    const harness = transactionHarness({
+      selectRows: [[{
+        id: 'application-1',
+        candidateId: 'candidate-owner',
+        status: 'submitted',
+        employerId: 'employer-1',
+      }]],
+    });
+    const service = new ApplicationsService(harness.db);
+
+    await expect(service.withdraw('candidate-outsider', 'application-1'))
+      .rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(harness.update).not.toHaveBeenCalled();
+    expect(harness.insert).not.toHaveBeenCalled();
+  });
+
+  it('locks and conditionally withdraws an application before notifying the employer', async () => {
+    const harness = transactionHarness({
+      selectRows: [[{
+        id: 'application-1',
+        candidateId: 'candidate-1',
+        status: 'submitted',
+        employerId: 'employer-1',
+      }]],
+      updateRows: [[{ id: 'application-1' }]],
+    });
+    const service = new ApplicationsService(harness.db);
+
+    await expect(service.withdraw('candidate-1', 'application-1'))
+      .resolves.toEqual({ id: 'application-1', status: 'withdrawn' });
+
+    expect(harness.lockModes).toEqual(['update']);
+    expect(harness.updates[0]).toMatchObject({
+      table: applications,
+      values: { status: 'withdrawn' },
+    });
+    expect(harness.inserts).toEqual([expect.objectContaining({
+      table: notifications,
+      values: expect.objectContaining({
+        userId: 'employer-1',
+        type: 'application_withdrawn',
+        data: { applicationId: 'application-1' },
+      }),
+    })]);
+    expect(harness.transaction).toHaveBeenCalledOnce();
   });
 });

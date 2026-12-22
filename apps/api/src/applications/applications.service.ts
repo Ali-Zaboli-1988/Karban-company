@@ -1,6 +1,6 @@
 import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
-import { desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
 import {
   applications, candidateProfiles, companies, companyMembers, conversations, jobs, notifications,
@@ -70,33 +70,41 @@ export class ApplicationsService {
   }
 
   async updateStatus(employerId: string, applicationId: string, input: UpdateApplicationStatusDto) {
-    const [record] = await this.db.select({
-      id: applications.id,
-      candidateId: applications.candidateId,
-      currentStatus: applications.status,
-      jobId: jobs.id,
-      companyId: jobs.companyId,
-    }).from(applications)
-      .innerJoin(jobs, eq(applications.jobId, jobs.id))
-      .where(eq(applications.id, applicationId)).limit(1);
-    if (!record) throw new NotFoundException('درخواست استخدام پیدا نشد.');
+    return this.db.transaction(async (tx) => {
+      const [record] = await tx.select({
+        id: applications.id,
+        candidateId: applications.candidateId,
+        currentStatus: applications.status,
+        companyId: jobs.companyId,
+      }).from(applications)
+        .innerJoin(jobs, eq(applications.jobId, jobs.id))
+        .where(eq(applications.id, applicationId))
+        .for('update')
+        .limit(1);
+      if (!record) throw new NotFoundException('درخواست استخدام پیدا نشد.');
 
-    const [membership] = await this.db.select({ companyId: companyMembers.companyId })
-      .from(companyMembers).where(eq(companyMembers.userId, employerId)).limit(1);
-    if (!membership || membership.companyId !== record.companyId) {
-      throw new ForbiddenException('اجازه تغییر وضعیت این درخواست را ندارید.');
-    }
+      const [membership] = await tx.select({ companyId: companyMembers.companyId })
+        .from(companyMembers).where(eq(companyMembers.userId, employerId)).limit(1);
+      if (!membership || membership.companyId !== record.companyId) {
+        throw new ForbiddenException('اجازه تغییر وضعیت این درخواست را ندارید.');
+      }
 
-    if (!canTransitionApplicationStatus(record.currentStatus, input.status)) {
-      throw new ConflictException('تغییر وضعیت درخواست با گردش‌کار مجاز سازگار نیست.');
-    }
+      if (!canTransitionApplicationStatus(record.currentStatus, input.status)) {
+        throw new ConflictException('تغییر وضعیت درخواست با گردش‌کار مجاز سازگار نیست.');
+      }
 
-    await this.db.transaction(async (tx) => {
-      await tx.update(applications).set({
+      const [updated] = await tx.update(applications).set({
         status: input.status,
         employerNote: input.employerNote?.trim(),
         updatedAt: new Date(),
-      }).where(eq(applications.id, applicationId));
+      }).where(and(
+        eq(applications.id, applicationId),
+        eq(applications.status, record.currentStatus),
+      )).returning({ id: applications.id });
+      if (!updated) {
+        throw new ConflictException('وضعیت درخواست در حین به‌روزرسانی تغییر کرده است.');
+      }
+
       await tx.insert(notifications).values({
         userId: record.candidateId,
         type: 'application_status_changed',
@@ -104,26 +112,39 @@ export class ApplicationsService {
         body: 'وضعیت یکی از درخواست‌های استخدام شما به‌روزرسانی شد.',
         data: { applicationId, status: input.status },
       });
+      return { id: applicationId, status: input.status };
     });
-    return { id: applicationId, status: input.status };
   }
 
   async withdraw(candidateId: string, applicationId: string) {
-    const [record] = await this.db.select({
-      id: applications.id,
-      candidateId: applications.candidateId,
-      status: applications.status,
-      employerId: jobs.createdByUserId,
-    }).from(applications).innerJoin(jobs, eq(applications.jobId, jobs.id))
-      .where(eq(applications.id, applicationId)).limit(1);
-    if (!record) throw new NotFoundException('درخواست استخدام پیدا نشد.');
-    if (record.candidateId !== candidateId) throw new ForbiddenException();
-    if (!canTransitionApplicationStatus(record.status, 'withdrawn')) {
-      throw new ConflictException('این درخواست در وضعیت فعلی قابل انصراف نیست.');
-    }
-    await this.db.transaction(async (tx) => {
-      await tx.update(applications).set({ status: 'withdrawn', updatedAt: new Date() })
-        .where(eq(applications.id, applicationId));
+    return this.db.transaction(async (tx) => {
+      const [record] = await tx.select({
+        id: applications.id,
+        candidateId: applications.candidateId,
+        status: applications.status,
+        employerId: jobs.createdByUserId,
+      }).from(applications)
+        .innerJoin(jobs, eq(applications.jobId, jobs.id))
+        .where(eq(applications.id, applicationId))
+        .for('update')
+        .limit(1);
+      if (!record) throw new NotFoundException('درخواست استخدام پیدا نشد.');
+      if (record.candidateId !== candidateId) throw new ForbiddenException();
+      if (!canTransitionApplicationStatus(record.status, 'withdrawn')) {
+        throw new ConflictException('این درخواست در وضعیت فعلی قابل انصراف نیست.');
+      }
+
+      const [updated] = await tx.update(applications).set({
+        status: 'withdrawn',
+        updatedAt: new Date(),
+      }).where(and(
+        eq(applications.id, applicationId),
+        eq(applications.status, record.status),
+      )).returning({ id: applications.id });
+      if (!updated) {
+        throw new ConflictException('وضعیت درخواست در حین انصراف تغییر کرده است.');
+      }
+
       await tx.insert(notifications).values({
         userId: record.employerId,
         type: 'application_withdrawn',
@@ -131,7 +152,7 @@ export class ApplicationsService {
         body: 'یکی از متقاضیان از درخواست استخدام انصراف داده است.',
         data: { applicationId },
       });
+      return { id: applicationId, status: 'withdrawn' };
     });
-    return { id: applicationId, status: 'withdrawn' };
   }
 }
