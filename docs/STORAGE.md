@@ -37,6 +37,8 @@ MIME ارسالی مرورگر به‌تنهایی قابل اعتماد نیس�
 - `S3_UPLOAD_URL_TTL_SECONDS`: پیش‌فرض ۳۰۰ ثانیه.
 - `S3_DOWNLOAD_URL_TTL_SECONDS`: پیش‌فرض ۱۲۰ ثانیه.
 - `CLAMAV_HOST`, `CLAMAV_PORT`, `CLAMAV_TIMEOUT_MS`: دسترسی خصوصی API به daemon اسکن.
+- `PRIVATE_FILE_MAINTENANCE_ENABLED`: پیش‌فرض در Production برابر true و در محیط‌های دیگر false است؛ برای توقف اضطراری در Production می‌توان آن را صریحاً false کرد.
+- `PRIVATE_FILE_MAINTENANCE_INTERVAL_MS`: فاصله اجرای job؛ پیش‌فرض ۹۰۰۰۰۰ میلی‌ثانیه (۱۵ دقیقه)، محدوده معتبر ۱ دقیقه تا ۲۴ ساعت.
 
 در Production، تنظیم S3 اجباری است و endpoint باید HTTPS باشد. `S3_REQUIRED=false` این الزام را در Production غیرفعال نمی‌کند. مقادیر `REPLACE_WITH_...` credential معتبر محسوب نمی‌شوند.
 
@@ -85,10 +87,11 @@ Docker Compose از image رسمی `clamav/clamav:1.5_base` با volume پاید
 
 ## پاک‌سازی و نگهداری
 
-- فایل staging پس از تکمیل یا رد حذف می‌شود؛ lifecycle provider برای فایل‌های یتیم staging نیز لازم است.
-- رزومه قبلی پس از جایگزینی از DB به `deleted` تغییر می‌کند و حذف object به‌صورت best-effort انجام می‌شود. خطای حذف در log هشدار بدون نمایش کلید فایل ثبت می‌شود.
-- فایل‌های ردشده/آلوده و اسناد احراز شرکت باید بر اساس سیاست retention مصوب نگهداری یا حذف شوند. در حال حاضر scheduler عمومی برای purge/ reconciliation پیاده‌سازی نشده است.
-- پیش از Production باید فرآیند زمان‌بندی‌شده‌ای برای پیدا کردن objectهای یتیم، رکوردهای `upload_pending` منقضی، scanهای `failed`/`scanning` قدیمی و حذف‌های ناموفق افزوده و آزمون شود.
+- `PrivateFilesMaintenanceService` در Production به‌صورت پیش‌فرض فعال است؛ در محیط‌های غیر Production غیرفعال می‌ماند مگر با `PRIVATE_FILE_MAINTENANCE_ENABLED=true` صریحاً فعال شود. فاصله پیش‌فرض اجرا ۱۵ دقیقه و از طریق `PRIVATE_FILE_MAINTENANCE_INTERVAL_MS` قابل تنظیم است (۱ دقیقه تا ۲۴ ساعت).
+- هر نوبت حداکثر ۵۰ رکورد را به‌صورت ترتیبی پردازش می‌کند تا فشار حافظه/شبکه کنترل شود. قفل اجرای درون‌پردازه‌ای و update شرطی در DB از اجرای هم‌زمان و حذف فایل در صورت ازدست‌رفتن race جلوگیری می‌کنند.
+- رکوردهای `scanning` که بیش از ۱۰ دقیقه بدون تغییر مانده‌اند به `failed` برمی‌گردند؛ object قرنطینه‌شده حذف یا فعال نمی‌شود و درخواست می‌تواند دوباره تکمیل/اسکن شود. این حاشیه از timeout حداکثر ۱۲۰ ثانیه‌ای scanner بیشتر است.
+- `upload_pending` منقضی پس از بررسی شرطی به `rejected`/`failed` تغییر می‌کند و حذف staging آن best-effort انجام می‌شود. شکست حذف فقط هشدار بدون افشای object key ثبت می‌کند؛ lifecycle rule در bucket باید `staging/` را حداکثر پس از یک روز پاک کند.
+- این نسخه هنوز inventory کامل S3 را با DB تطبیق نمی‌دهد؛ objectهای private یتیم، حذف‌های ناموفق private و فایل‌های ردشده طبق retention هنوز نیازمند reconciliation و سیاست نگهداری مستقل‌اند. اسناد سالم در انتظار بازبینی و رزومه‌های فعال خودکار حذف نمی‌شوند.
 - حذف حساب یا شرکت تا زمانی که purge امن object storage پیاده‌سازی و اثبات نشده، نباید به‌صورت cascade دیتابیس باعث رهاشدن فایل بدون metadata شود؛ سیاست حذف حساب و چرخه نگهداری باید همراه با سرویس پاک‌سازی تکمیل شود.
 
 ## وضعیت آزمون فعلی

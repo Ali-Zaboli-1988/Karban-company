@@ -36,7 +36,7 @@
 |---|---|
 | API lint | موفق؛ صفر خطا و هشدار |
 | Web lint | موفق |
-| Unit tests | موفق؛ ۲۹ تست در ۷ فایل (شامل presigned URL، ClamAV protocol/config و production readiness) |
+| Unit tests | موفق؛ ۳۵ تست در ۹ فایل (شامل presigned URL، ClamAV protocol/config، production readiness، DI اسکنر و نگهداری فایل خصوصی) |
 | Password reset smoke | موفق؛ token یک‌بارمصرف، جایگزینی hash، ابطال همه نشست‌ها و رد token تکراری |
 | API build | موفق |
 | Web production build | موفق |
@@ -80,7 +80,7 @@
 4. فعال‌سازی OTP موبایل با provider داخلی و محدودیت نرخ.
 5. TLS، secretهای Production، اجرای Compose و استقرار staging.
 6. backup رمزنگاری‌شده خارج از VPS و تست restore واقعی.
-7. پیاده‌سازی job دوره‌ای برای پاک‌سازی uploadهای منقضی، scanهای `failed`/`scanning` stale، staging orphan و objectهای بدون reference؛ به‌همراه سیاست retention و حذف حساب/شرکت.
+7. ~~job دوره‌ای پایه~~ انجام شد: درخواست‌های `upload_pending` منقضی رد و staging آن‌ها حذف می‌شود؛ scanهای `scanning` قدیمی‌تر از ۱۰ دقیقه به `failed` برمی‌گردند تا امکان تلاش مجدد امن داشته باشند. باقی‌مانده: S3 inventory/reconciliation برای objectهای یتیم و حذف‌های ناموفق، سیاست retention و حذف امن حساب/شرکت.
 8. بررسی امنیتی IDOR، RBAC، refresh rotation و upload.
 9. بازبینی حقوقی اسناد Terms/Privacy و انتقال داده برون‌مرزی.
 10. ~~اصلاح invariant انتشار~~ انجام شد؛ ۱۳ رکورد ناسازگار بدون حذف یا تغییر وضعیت از دسترس عمومی خارج شدند. بررسی و تأیید واقعی ۸ شرکت توسط ادمین همچنان لازم است.
@@ -90,7 +90,7 @@
 ### P1 — تکمیل MVP
 1. CRUD مدیریت دسته‌بندی و مهارت در پنل ادمین.
 2. داشبورد پشتیبانی با صف، تخصیص و پاسخ.
-3. ~~مدیریت فایل رزومه و نمایش کنترل‌شده~~ مسیرهای پایه اضافه شد؛ purge/reconciliation زمان‌بندی‌شده و فرایند حذف حساب/شرکت هنوز لازم است.
+3. ~~مدیریت فایل رزومه و نمایش کنترل‌شده~~ مسیرهای پایه و پاک‌سازی دوره‌ای درخواست‌های منقضی/اسکن‌های stale اضافه شد؛ reconciliation کامل objectهای خصوصی و فرایند حذف حساب/شرکت هنوز لازم است.
 4. داشبورد آمار کارفرما.
 5. جستجوی ذخیره‌شده و اعلان ایمیل.
 6. Job expiry scheduler و پاکسازی دوره‌ای توکن/نشست منقضی.

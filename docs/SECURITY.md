@@ -37,6 +37,7 @@
 - فایل‌ها با کلید staging/private تصادفی، محدودیت ۱۰ MiB، allowlist، بررسی Content-Length/Content-Type/metadata/ETag و magic bytes پردازش می‌شوند.
 - URLهای PUT/GET امضاشده کوتاه‌عمر هستند؛ Content-Length، Content-Type و metadataهای مالک/هدف در PUT signature امضا می‌شوند.
 - ClamAV با `zPING` و `zINSTREAM` روی شبکه داخلی استفاده می‌شود؛ نبود scanner یا خطای اسکن fail-closed است.
+- نگهداری دوره‌ای فایل خصوصی با batch محدود و update شرطی انجام می‌شود: scanهای stuck پس از grace period به `failed` برمی‌گردند و uploadهای منقضی پیش از حذف staging از حالت قابل‌تکمیل خارج می‌شوند. این job فایل سالم فعال یا مدرک در صف بازبینی را حذف نمی‌کند.
 - وضعیت scanning اتمیک است؛ درخواست تکمیل هم‌زمان رد و scanهای قفل‌مانده پس از ۵ دقیقه قابل بازیابی می‌شوند.
 - file object key در DB به‌صورت یکتا و جدا از نام فایل نگهداری می‌شود؛ FKهای مالک و شرکت RESTRICT هستند تا حذف cascade رکورد را بدون پاک‌سازی object رها نکند.
 - نقش‌های قابل‌جمع در جدول مستقل `user_roles`؛ `users.role` برای سازگاری و نقش پیش‌فرض حفظ شده است.
