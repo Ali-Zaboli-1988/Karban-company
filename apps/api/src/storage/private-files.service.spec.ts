@@ -232,6 +232,73 @@ describe('PrivateFilesService upload intents', () => {
     expect(scannerMock.scan).not.toHaveBeenCalled();
   });
 
+  it('rejects and deletes a file when ClamAV reports malware', async () => {
+    const file = {
+      id: 'file-1',
+      ownerUserId: 'candidate-1',
+      companyId: null,
+      purpose: 'candidate_resume',
+      stagingObjectKey: 'staging/candidate_resume/candidate-1/file-1',
+      objectKey: null,
+      originalFilename: 'resume.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: 1024,
+      status: 'upload_pending',
+      scanStatus: 'pending',
+      uploadExpiresAt: new Date(Date.now() + 60_000),
+    };
+    const db = database([[file]], [[{ id: 'file-1' }], [{ id: 'file-1' }]]);
+    const storageMockBody = {
+      transformToByteArray: async () => Buffer.from('%PDF-1.7'),
+    };
+    const objectBody = (async function* () {
+      yield Buffer.alloc(1024, 0x20);
+    })();
+    const { storage, scanner, storageMock, scannerMock } = dependencies({
+      storage: {
+        getObject: vi.fn(async (_key: string, range?: string) => ({
+          Body: range ? storageMockBody : objectBody,
+        })),
+      },
+      scanner: {
+        scan: vi.fn(async (source: (signal: AbortSignal) => Promise<AsyncIterable<Uint8Array>>) => {
+          await source(new AbortController().signal);
+          return {
+            clean: false,
+            infected: true,
+            bytesScanned: 1024,
+            sha256: 'b'.repeat(64),
+            signature: 'Known-Test-Malware',
+          };
+        }),
+      },
+    });
+    const service = new PrivateFilesService(db.db, storage, scanner);
+
+    await expect(service.completeCandidateResumeUpload('candidate-1', 'file-1'))
+      .rejects.toBeInstanceOf(BadRequestException);
+
+    expect(scannerMock.scan).toHaveBeenCalledOnce();
+    expect(db.updateCalls).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        table: privateFiles,
+        values: expect.objectContaining({
+          status: 'rejected',
+          scanStatus: 'infected',
+        }),
+      }),
+    ]));
+    expect(db.updateCalls).not.toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        table: candidateProfiles,
+        values: expect.objectContaining({ resumeObjectKey: expect.any(String) }),
+      }),
+    ]));
+    expect(storageMock.copyToPrivate).toHaveBeenCalledOnce();
+    expect(storageMock.deleteObject).toHaveBeenCalledTimes(2);
+    expect(storageMock.deleteObject).toHaveBeenCalledWith('private/candidate_resume/candidate-1/file-1');
+  });
+
   it('rolls back the pending metadata if presigned PUT creation fails', async () => {
     const db = database([[{ userId: 'candidate-1' }]]);
     const { storage, scanner } = dependencies({

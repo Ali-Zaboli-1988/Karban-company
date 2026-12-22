@@ -36,7 +36,7 @@
 |---|---|
 | API lint | موفق؛ صفر خطا و هشدار |
 | Web lint | موفق |
-| Unit tests | موفق؛ ۶۳ تست در ۱۴ فایل (شامل upload intent، promotion/اسکن و فعال‌سازی رزومه، magic bytes، مجوز دانلود، rate limit مسیرها، S3 abort، ClamAV timeout، اسکن تک‌هم‌زمان و reconciliation پایدار) |
+| Unit tests | موفق؛ ۶۴ تست در ۱۴ فایل (شامل upload intent، promotion/فعال‌سازی رزومه، رد magic bytes و فایل آلوده، مجوز دانلود، rate limit مسیرها، S3 abort، ClamAV timeout و reconciliation پایدار) |
 | Password reset smoke | موفق؛ token یک‌بارمصرف، جایگزینی hash، ابطال همه نشست‌ها و رد token تکراری |
 | API build | موفق |
 | Web production build | موفق |
