@@ -99,7 +99,11 @@ export class JobsService {
   }
 
   async list(query: ListJobsDto) {
-    const filters = [eq(jobs.status, 'published'), or(isNull(jobs.expiresAt), gt(jobs.expiresAt, new Date()))];
+    const filters = [
+      eq(jobs.status, 'published'),
+      eq(companies.verificationStatus, 'verified'),
+      or(isNull(jobs.expiresAt), gt(jobs.expiresAt, new Date())),
+    ];
     if (query.q?.trim()) filters.push(ilike(jobs.normalizedSearch, '%' + escapeLike(normalizePersian(query.q)) + '%'));
     if (query.city?.trim()) filters.push(ilike(jobs.city, '%' + escapeLike(normalizePersian(query.city)) + '%'));
     if (query.employmentType) filters.push(eq(jobs.employmentType, query.employmentType));
@@ -110,7 +114,8 @@ export class JobsService {
         .where(eq(jobSkills.skillId, query.skillId))));
     }
     const where = and(...filters);
-    const [total] = await this.db.select({ value: count() }).from(jobs).where(where);
+    const [total] = await this.db.select({ value: count() }).from(jobs)
+      .innerJoin(companies, eq(jobs.companyId, companies.id)).where(where);
     const rows = await this.db.select({
       id: jobs.id,
       title: jobs.title,
@@ -149,7 +154,12 @@ export class JobsService {
     }).from(savedJobs)
       .innerJoin(jobs, eq(savedJobs.jobId, jobs.id))
       .innerJoin(companies, eq(jobs.companyId, companies.id))
-      .where(eq(savedJobs.candidateId, userId))
+      .where(and(
+        eq(savedJobs.candidateId, userId),
+        eq(jobs.status, 'published'),
+        eq(companies.verificationStatus, 'verified'),
+        or(isNull(jobs.expiresAt), gt(jobs.expiresAt, new Date())),
+      ))
       .orderBy(desc(savedJobs.createdAt));
   }
 
@@ -197,7 +207,12 @@ export class JobsService {
       isDemo: jobs.isDemo,
     }).from(jobs)
       .innerJoin(companies, eq(jobs.companyId, companies.id))
-      .where(and(eq(jobs.slug, slug), eq(jobs.status, 'published'), or(isNull(jobs.expiresAt), gt(jobs.expiresAt, new Date()))))
+      .where(and(
+        eq(jobs.slug, slug),
+        eq(jobs.status, 'published'),
+        eq(companies.verificationStatus, 'verified'),
+        or(isNull(jobs.expiresAt), gt(jobs.expiresAt, new Date())),
+      ))
       .limit(1);
     if (!row) throw new NotFoundException('آگهی پیدا نشد.');
     await this.db.update(jobs).set({ viewCount: sql`${jobs.viewCount} + 1` }).where(eq(jobs.id, row.id));
@@ -216,8 +231,16 @@ export class JobsService {
       createdByUserId: jobs.createdByUserId,
       status: jobs.status,
       expiresAt: jobs.expiresAt,
-    }).from(jobs).where(eq(jobs.id, jobId)).limit(1);
-    if (!job || job.status !== 'published' || (job.expiresAt && job.expiresAt <= new Date())) {
+    }).from(jobs)
+      .innerJoin(companies, eq(jobs.companyId, companies.id))
+      .where(and(
+        eq(jobs.id, jobId),
+        eq(jobs.status, 'published'),
+        eq(companies.verificationStatus, 'verified'),
+        or(isNull(jobs.expiresAt), gt(jobs.expiresAt, new Date())),
+      ))
+      .limit(1);
+    if (!job) {
       throw new NotFoundException('این آگهی در دسترس نیست.');
     }
 
@@ -242,7 +265,13 @@ export class JobsService {
 
   async save(userId: string, jobId: string): Promise<{ saved: boolean }> {
     const [job] = await this.db.select({ id: jobs.id }).from(jobs)
-      .where(and(eq(jobs.id, jobId), eq(jobs.status, 'published'), or(isNull(jobs.expiresAt), gt(jobs.expiresAt, new Date())))).limit(1);
+      .innerJoin(companies, eq(jobs.companyId, companies.id))
+      .where(and(
+        eq(jobs.id, jobId),
+        eq(jobs.status, 'published'),
+        eq(companies.verificationStatus, 'verified'),
+        or(isNull(jobs.expiresAt), gt(jobs.expiresAt, new Date())),
+      )).limit(1);
     if (!job) throw new NotFoundException('آگهی پیدا نشد.');
     await this.db.insert(savedJobs).values({ candidateId: userId, jobId }).onConflictDoNothing();
     return { saved: true };
@@ -274,7 +303,12 @@ export class JobsService {
       workplaceMode: jobs.workplaceMode,
       companyName: companies.name,
     }).from(jobs).innerJoin(companies, eq(jobs.companyId, companies.id))
-      .where(and(inArray(jobs.id, ids), eq(jobs.status, 'published'), or(isNull(jobs.expiresAt), gt(jobs.expiresAt, new Date()))));
+      .where(and(
+        inArray(jobs.id, ids),
+        eq(jobs.status, 'published'),
+        eq(companies.verificationStatus, 'verified'),
+        or(isNull(jobs.expiresAt), gt(jobs.expiresAt, new Date())),
+      ));
     return { data: rows.map((row) => ({ ...row, matchingSkills: scores.get(row.id) ?? 0 }))
       .sort((a, b) => b.matchingSkills - a.matchingSkills) };
   }
