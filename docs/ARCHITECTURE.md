@@ -9,7 +9,7 @@
 - `database/migrations`: SQL migrations نسخه‌بندی‌شده.
 - `docs`: PRD، عملیات، حقوقی و راهنمای محصول.
 - `infra/nginx`: reverse proxy و نمونه TLS.
-- `docker-compose.yml`: سرویس‌های Web/API/PostgreSQL/Redis/Nginx.
+- `docker-compose.yml`: سرویس‌های Web/API/PostgreSQL/Redis/ClamAV/Nginx.
 
 ## جریان درخواست
 
@@ -34,7 +34,7 @@
 | Notifications | اعلان داخل برنامه |
 | Reports | گزارش تخلف |
 | Support | تیکت |
-| Admin | بازبینی شرکت/آگهی، گزارش، تیکت و audit |
+| Admin | بازبینی شرکت/آگهی/مدارک، گزارش، تیکت و audit |
 
 ## مدل احراز هویت
 
@@ -50,10 +50,10 @@
 | جزء | وضعیت |
 |---|---|
 | PostgreSQL | متصل و عملیاتی |
-| Redis | در Compose تعریف شده؛ cache/queue هنوز در منطق برنامه استفاده نشده |
+| Redis | storage توزیع‌شده rate limiting با Lua اتمیک؛ cache و queue عمومی هنوز پیاده‌سازی نشده‌اند |
 | SMTP | Adapter آماده؛ credentials و provider باید تنظیم شوند |
 | SMS | هنوز Adapter و provider متصل نشده |
-| S3-compatible | در معماری هدف؛ upload/download هنوز پیاده‌سازی نشده |
+| S3-compatible | جریان private upload/download، presigned URL، staging/private و reconciliation پیاده‌سازی شده؛ provider واقعی و CORS/IAM هنوز provision و آزمون نشده‌اند |
 | Zarinpal | پرداخت واقعی خارج از MVP؛ sandbox بعداً |
 | Observability | log پایه؛ metrics/tracing/alerting نیازمند تکمیل |
 | Backup | runbook لازم است؛ job زمان‌بندی‌شده هنوز نصب نشده |
@@ -64,6 +64,6 @@
 - تمام ورودی‌ها با DTO اعتبارسنجی می‌شوند.
 - شناسه‌های UUID در مسیرهای حساس Parse می‌شوند.
 - متن کاربر هنگام نمایش باید escape شود؛ HTML خام از کاربر پذیرفته نشود.
-- رزومه و مدارک شرکت در صورت اضافه‌شدن باید در bucket خصوصی ذخیره شوند.
+- رزومه و مدارک شرکت در bucket خصوصی ذخیره می‌شوند؛ فایل تا عبور از بررسی magic bytes و ClamAV فعال یا قابل دانلود نمی‌شود.
 - secrets در Git، image layer یا log قرار نگیرند.
 - API نباید به اعتماد UI تکیه کند؛ تمام مجوزها سمت سرور کنترل شوند.

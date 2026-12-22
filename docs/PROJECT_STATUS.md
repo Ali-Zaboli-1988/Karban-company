@@ -58,7 +58,7 @@
 | Migration 0011 | جدول cursor پایدار برای ادامه S3 reconciliation پس از restart؛ اجرای آن در CI تأیید می‌شود، اما روی VPS/Production اجرا نشده است |
 | Migration 0012 | جدول و فیلدهای MFA privileged accounts؛ اجرای آن در CI تأیید می‌شود، اما روی VPS/Production اجرا نشده است |
 | DB backup | تهیه شد؛ فهرست محتویات با pg_restore --list بررسی شد؛ آزمون restore واقعی هنوز اجرا نشده |
-| Docker build/Compose config | موفق در GitHub Actions برای commit `65c8e8c`؛ Compose config و هر دو image ساخته شدند. CI commit `4678f24` برای اجرای non-root و read-only در حال بررسی است؛ اجرای واقعی Compose روی VPS/staging و smoke test هنوز انجام نشده |
+| Docker build/Compose config | CI run `51134840149` برای commit `230696f` موفق شد؛ lint، ۱۴۵ تست با Redis integration، build، Compose config، ساخت هر دو image و بررسی non-root/read-only موفق‌اند. اجرای واقعی Compose روی VPS/staging و smoke test هنوز انجام نشده |
 
 ## در حال اجرا در محیط توسعه
 

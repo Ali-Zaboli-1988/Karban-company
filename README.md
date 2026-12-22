@@ -18,14 +18,14 @@
 - PWA manifest و service worker پایه.
 - PostgreSQL migrations و seed نمایشی.
 
-**Production-ready نیست.** پیش از عرضه عمومی باید SMTP واقعی، TLS، S3 خصوصی، backup/restore، مانیتورینگ، تست امنیت مستقل و بررسی حقوقی تکمیل شوند. Redis در Compose حاضر است اما هنوز در مسیر cache/queue برنامه استفاده نمی‌شود.
+**Production-ready نیست.** پیش از عرضه عمومی باید SMTP واقعی، TLS، provision و آزمون S3 خصوصی، backup/restore، مانیتورینگ، تست امنیت مستقل و بررسی حقوقی تکمیل شوند. Redis برای rate limiting توزیع‌شده در API فعال است؛ cache و queue عمومی هنوز پیاده‌سازی نشده‌اند.
 
 ## Stack
 
 - Web: Next.js App Router, React, TypeScript, Tailwind CSS.
 - API: NestJS, TypeScript, Drizzle ORM.
 - DB: PostgreSQL.
-- Optional infra: Redis, Nginx, Docker Compose.
+- Infrastructure: Redis برای rate limiting توزیع‌شده، S3-compatible و ClamAV برای فایل‌های خصوصی در Production، Nginx و Docker Compose.
 - Auth: Argon2id + short-lived JWT + HttpOnly refresh cookie.
 
 ## توسعه محلی

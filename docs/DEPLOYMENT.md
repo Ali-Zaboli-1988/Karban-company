@@ -9,7 +9,8 @@
 - دامنه با رکورد A به IP سرور.
 - دسترسی SSH محدود و کلیدمحور.
 - پورت‌های عمومی 80 و 443؛ SSH فقط از IPهای مدیریتی.
-- فضای دیسک برای image، دیتابیس، log و backup.
+- RAM کافی برای کل stack؛ daemon مربوط به ClamAV به‌تنهایی حدود ۴GB RAM می‌خواهد و PostgreSQL/API/Web/Redis نیز به headroom جداگانه نیاز دارند.
+- فضای دیسک برای image، دیتابیس، log، signatureهای ClamAV و backup.
 
 ## ۲. دریافت کد و secrets
 
@@ -36,7 +37,9 @@ openssl rand -hex 48
 - COOKIE_SECURE=true
 - MFA_ENCRYPTION_KEY: دقیقاً ۳۲ بایت کلید AES-256-GCM با قالب hex؛ با `openssl rand -hex 32` تولید و مستقل از دیتابیس backup شود.
 - DATABASE_URL با همان گذرواژه PostgreSQL؛ گذرواژه باید حداقل ۳۲ بایت و با `POSTGRES_PASSWORD` دقیقاً یکسان باشد.
-- REDIS_URL با همان گذرواژه Redis
+- REDIS_URL با همان گذرواژه Redis؛ host باید خصوصی باشد و URL نباید به loopback اشاره کند.
+- S3_ENDPOINT، S3_REGION، S3_BUCKET، S3_ACCESS_KEY_ID، S3_SECRET_ACCESS_KEY و S3_FORCE_PATH_STYLE؛ bucket خصوصی و endpoint در Production حتماً HTTPS باشد.
+- CLAMAV_HOST و CLAMAV_PORT؛ در Compose مقدار پیش‌فرض `clamav:3310` است.
 
 API در Production هنگام startup placeholderها، secretهای ضعیف، hostهای loopback، originهای غیر HTTPS و تنظیمات ناقص SMTP را رد می‌کند. `WEB_PUBLIC_URL` باید یکی از originهای `WEB_ORIGIN` باشد. برای SMTP روی پورت‌هایی مانند 587، `SMTP_SECURE=false` به معنی STARTTLS اجباری با حداقل TLS 1.2 است؛ برای implicit TLS (معمولاً پورت 465)، `SMTP_SECURE=true` بگذارید. نام کاربری و گذرواژه SMTP در Production هر دو الزامی‌اند.
 
@@ -186,8 +189,9 @@ free -h
 
 ## ۱۱. محدودیت‌های فعلی
 
-- Redis container فعال می‌شود، اما cache/queue adapter هنوز در کد فعال نشده است.
-- SMTP adapter آماده است؛ credentials و ارسال واقعی باید تست شوند.
-- اتصال S3-compatible هنوز انجام نشده است.
+- Redis برای rate limiting توزیع‌شده با شمارنده اتمیک بین replicaها فعال است؛ cache و queue عمومی هنوز پیاده‌سازی نشده‌اند.
+- SMTP adapter آماده است؛ credentials، DNS و تحویل واقعی باید تست شوند.
+- کد S3-compatible و جریان private upload/download پیاده‌سازی شده‌اند؛ اما provider، bucket، credentials محدود، CORS و IAM واقعی هنوز تنظیم نشده‌اند.
+- ClamAV در Compose تعریف شده است؛ دریافت signatureها و آزمون daemon واقعی در staging باید انجام شود. تا تکمیل این تنظیمات، مسیر upload عمداً fail-closed و غیرقابل استفاده است.
 - backup زمان‌بندی‌شده و metrics/alerting هنوز باید روی VPS نصب شوند.
 - Docker build و `docker compose config` در GitHub Actions اجرا می‌شوند؛ اجرای کامل Compose، بررسی runtime، TLS واقعی و smoke test روی سرور staging هنوز الزامی است.

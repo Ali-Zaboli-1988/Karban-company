@@ -14,15 +14,15 @@
 | Frontend | Next.js App Router + TypeScript + Tailwind |
 | Backend | NestJS + TypeScript، معماری Modular Monolith |
 | Database | PostgreSQL + Drizzle ORM |
-| Cache/Queue | Redis؛ زیرساخت پیش‌بینی شده، اتصال عملیاتی در مرحله بعد |
+| Cache/Queue | Redis؛ rate limiting توزیع‌شده فعال است؛ cache و queue عمومی در فاز بعد |
 | Auth | Access JWT کوتاه‌عمر + Refresh Cookie از نوع HttpOnly |
-| Storage | S3-compatible؛ اتصال و سیاست فایل در مرحله بعد |
+| Storage | S3-compatible؛ جریان private upload/download و اسکن پیاده‌سازی شده؛ provision واقعی provider و آزمون end-to-end در staging باقی است |
 | Deployment | Docker Compose + Nginx روی VPS موجود |
 | Matching | Rule-based بر اساس اشتراک مهارت‌ها؛ بدون LLM/ML |
 | زبان | فارسی کامل، RTL و نرمال‌سازی جستجو |
 | اصل اعتماد | آگهی جدید تا بازبینی منتشر نمی‌شود؛ شرکت پیش از انتشار باید تأیید شود |
 
-**مرز مهم نسخه فعلی:** هسته احراز هویت، شرکت، آگهی، درخواست استخدام، پیام‌رسانی، اعلان، گزارش، تیکت و بازبینی مدیریتی پیاده‌سازی شده‌اند. اتصال ایمیل واقعی، پیامک، ذخیره‌سازی S3، رمزنگاری دیسک، پرداخت واقعی، بکاپ زمان‌بندی‌شده و مانیتورینگ Production هنوز پیش‌نیاز انتشار عمومی‌اند.
+**مرز مهم نسخه فعلی:** هسته احراز هویت، شرکت، آگهی، درخواست استخدام، پیام‌رسانی، اعلان، گزارش، تیکت، بازبینی مدیریتی و مسیرهای private file پیاده‌سازی شده‌اند. اتصال ایمیل واقعی، پیامک، provision و آزمون S3/ClamAV واقعی، رمزنگاری backup، پرداخت واقعی، بکاپ زمان‌بندی‌شده و مانیتورینگ Production هنوز پیش‌نیاز انتشار عمومی‌اند.
 
 ---
 
