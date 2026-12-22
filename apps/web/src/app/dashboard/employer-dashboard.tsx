@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { AppointmentProposalForm } from "./appointment-proposal-form";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 
 const API = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000/api/v1";
@@ -21,6 +22,7 @@ type EmployerStats = {
   topJobs: Array<{ id: string; title: string; status: string; viewCount: number; applicationCount: number }>;
 };
 type Applicant = { id: string; status: string; coverLetter: string | null; candidateId: string; candidateName: string; headline: string | null; city: string | null; experienceYears: number; canDownloadResume: boolean; conversationId: string | null };
+type EmployerAppointment = { id: string; applicationId: string; candidateId: string; scheduledAt: string; durationMinutes: number; mode: string; location: string | null; meetingUrl: string | null; note: string | null; status: string; jobTitle: string; candidateName: string; candidateCity: string | null };
 const jobStatus: Record<string, string> = { draft: "پیش‌نویس", pending_review: "در انتظار بازبینی", published: "منتشرشده", paused: "متوقف", closed: "بسته", rejected: "ردشده", expired: "منقضی" };
 const applicationStatusLabels: Record<string, string> = { submitted: "ارسال‌شده", viewed: "مشاهده‌شده", shortlisted: "انتخاب اولیه", interview: "مصاحبه", offered: "پیشنهاد همکاری", hired: "استخدام‌شده", rejected: "ردشده", withdrawn: "انصراف" };
 
@@ -40,6 +42,7 @@ export function EmployerDashboard({ token }: { token: string }) {
   const [stats, setStats] = useState<EmployerStats | null>(null);
   const [selectedJobId, setSelectedJobId] = useState<string>("");
   const [applicants, setApplicants] = useState<Applicant[]>([]);
+  const [appointments, setAppointments] = useState<EmployerAppointment[]>([]);
   const [skills, setSkills] = useState<Skill[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
@@ -55,6 +58,7 @@ export function EmployerDashboard({ token }: { token: string }) {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [currentTime, setCurrentTime] = useState(() => Date.now());
 
   const load = useCallback(async () => {
     setError("");
@@ -66,18 +70,21 @@ export function EmployerDashboard({ token }: { token: string }) {
     ]);
     if (companyRes.ok) {
       setCompany(await companyRes.json() as Company);
-      const [documentsRes, statsRes] = await Promise.all([
+      const [documentsRes, statsRes, appointmentsRes] = await Promise.all([
         fetch(API + "/companies/me/documents", { headers }),
         fetch(API + "/employer/dashboard/stats", { headers }),
+        fetch(API + "/employer/appointments", { headers }),
       ]);
       const optionalErrors: string[] = [];
       if (documentsRes.ok) setCompanyDocuments(await documentsRes.json() as CompanyDocument[]);
       else { setCompanyDocuments([]); optionalErrors.push("دریافت مدارک شرکت ناموفق بود."); }
       if (statsRes.ok) setStats(await statsRes.json() as EmployerStats);
       else { setStats(null); optionalErrors.push("دریافت آمار استخدام ناموفق بود."); }
+      if (appointmentsRes.ok) setAppointments(await appointmentsRes.json() as EmployerAppointment[]);
+      else { setAppointments([]); optionalErrors.push("دریافت زمان‌های مصاحبه ناموفق بود."); }
       if (optionalErrors.length) setError(optionalErrors.join(" "));
     } else if (companyRes.status !== 404) throw new Error("دریافت اطلاعات شرکت ناموفق بود.");
-    else { setCompanyDocuments([]); setStats(null); }
+    else { setCompanyDocuments([]); setStats(null); setAppointments([]); }
     if (jobsRes.ok) setJobs(await jobsRes.json() as Job[]);
     if (skillsRes.ok) setSkills(await skillsRes.json() as Skill[]);
     if (categoriesRes.ok) setCategories(await categoriesRes.json() as Category[]);
@@ -85,6 +92,7 @@ export function EmployerDashboard({ token }: { token: string }) {
   }, [headers]);
 
   useEffect(() => { void Promise.resolve().then(load).catch((cause) => { setError(cause instanceof Error ? cause.message : "خطا در بارگذاری."); setCompanyLoading(false); }); }, [load]);
+  useEffect(() => { const timer = window.setInterval(() => setCurrentTime(Date.now()), 60_000); return () => window.clearInterval(timer); }, []);
 
   async function createCompany(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setError(""); setMessage("");
@@ -205,6 +213,19 @@ export function EmployerDashboard({ token }: { token: string }) {
     finally { setBusy(false); }
   }
 
+  async function updateAppointment(appointmentId: string, action: "cancel" | "complete") {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const response = await fetch(API + "/employer/appointments/" + appointmentId + "/" + action, { method: "PATCH", headers });
+      const data = await response.json() as { message?: string };
+      if (!response.ok) throw new Error(data.message ?? "به‌روزرسانی مصاحبه ناموفق بود.");
+      const status = action === "cancel" ? "cancelled" : "completed";
+      setAppointments((old) => old.map((item) => item.id === appointmentId ? { ...item, status } : item));
+      setMessage(action === "cancel" ? "مصاحبه لغو شد." : "مصاحبه تکمیل‌شده ثبت شد.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "خطا در به‌روزرسانی مصاحبه."); }
+    finally { setBusy(false); }
+  }
+
   if (companyLoading) return <section className="container py-12 text-sm text-[#647780]">در حال بارگذاری اطلاعات شرکت...</section>;
 
   return <section className="container py-10">
@@ -241,6 +262,22 @@ export function EmployerDashboard({ token }: { token: string }) {
           <div><h3 className="text-sm font-bold">آگهی‌های پربازدید</h3><div className="mt-3 space-y-2">{stats.topJobs.map((job) => <div key={job.id} className="rounded-xl bg-[#f7faf9] p-3"><div className="font-semibold text-sm">{job.title}</div><div className="mt-2 flex flex-wrap gap-3 text-xs text-[#647780]"><span>{new Intl.NumberFormat("fa-IR").format(job.viewCount)} بازدید</span><span>{new Intl.NumberFormat("fa-IR").format(job.applicationCount)} درخواست</span><span>{jobStatus[job.status] ?? job.status}</span></div></div>)}{stats.topJobs.length === 0 && <p className="text-xs text-[#819096]">هنوز آگهی‌ای برای نمایش وجود ندارد.</p>}</div></div>
         </div>
       </section>}
+      <section className="mt-6 rounded-2xl border border-[#e5edeb] bg-white p-6">
+        <div><h2 className="text-lg font-extrabold">زمان‌های مصاحبه</h2><p className="mt-1 text-xs leading-6 text-[#819096]">پیشنهادها، پاسخ کارجو و تداخل زمانی مصاحبه‌ها در این بخش مدیریت می‌شوند.</p></div>
+        <div className="mt-4 space-y-3">{appointments.map((appointment) => {
+          const start = new Date(appointment.scheduledAt);
+          const end = start.getTime() + appointment.durationMinutes * 60_000;
+          const statusLabel: Record<string, string> = { proposed: "در انتظار پاسخ کارجو", accepted: "پذیرفته‌شده", declined: "پذیرفته‌نشده", cancelled: "لغوشده", completed: "تکمیل‌شده" };
+          const modeLabel: Record<string, string> = { in_person: "حضوری", video: "آنلاین", phone: "تلفنی" };
+          return <article key={appointment.id} className="rounded-xl bg-[#f7faf9] p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3"><div><div className="font-bold">{appointment.candidateName} · {appointment.jobTitle}</div><div className="mt-1 text-xs text-[#647780]">{start.toLocaleString("fa-IR")} · {appointment.durationMinutes} دقیقه · {modeLabel[appointment.mode] ?? appointment.mode}</div><div className="mt-1 text-xs text-[#647780]">{appointment.candidateCity ?? "شهر نامشخص"}</div></div><span className="rounded-lg bg-white px-3 py-2 text-xs font-semibold">{statusLabel[appointment.status] ?? appointment.status}</span></div>
+            {appointment.location && <p className="mt-2 text-xs leading-6">نشانی: {appointment.location}</p>}
+            {appointment.meetingUrl && <a href={appointment.meetingUrl} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex max-w-full break-all text-xs font-bold text-[#087e78]">لینک جلسه: {appointment.meetingUrl} ←</a>}
+            {appointment.note && <p className="mt-2 text-xs leading-6 text-[#647780]">{appointment.note}</p>}
+            <div className="mt-3 flex flex-wrap gap-2">{(appointment.status === "proposed" || appointment.status === "accepted") && <button type="button" disabled={busy} onClick={() => void updateAppointment(appointment.id, "cancel")} className="rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">لغو مصاحبه</button>}{appointment.status === "accepted" && end <= currentTime && <button type="button" disabled={busy} onClick={() => void updateAppointment(appointment.id, "complete")} className="rounded-lg bg-[#eaf6f1] px-3 py-2 text-xs font-semibold text-[#087e78]">ثبت تکمیل مصاحبه</button>}</div>
+          </article>;
+        })}{appointments.length === 0 && <p className="text-sm text-[#819096]">هنوز زمان مصاحبه‌ای برنامه‌ریزی نشده است.</p>}</div>
+      </section>
       <section className="mt-6 rounded-2xl border border-[#e5edeb] bg-white p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div><h2 className="text-lg font-extrabold">مدارک احراز شرکت</h2><p className="mt-1 text-xs leading-6 text-[#819096]">فایل PDF، JPG یا PNG تا ۱۰ مگابایت. مدارک خصوصی می‌مانند؛ پس از اسکن سالم، مدیر کاربان آن‌ها را بررسی می‌کند.</p></div>
@@ -290,6 +327,7 @@ export function EmployerDashboard({ token }: { token: string }) {
             {applicant.conversationId && <Link href={"/messages?conversation=" + applicant.conversationId} className="mt-3 inline-flex text-xs font-bold text-[#087e78]">باز کردن گفت‌وگو ←</Link>}
             {applicant.canDownloadResume && <button type="button" onClick={() => void downloadApplicantResume(applicant.id)} className="mr-4 mt-3 inline-flex text-xs font-bold text-[#087e78]">دریافت رزومه با اجازه کارجو ↓</button>}
             <div className="mt-3 flex flex-wrap gap-2">{actions.map((action) => <button key={action.status} disabled={busy} onClick={() => updateApplicant(applicant.id, action.status)} className={"rounded-lg px-3 py-2 text-xs font-semibold " + (action.status === "rejected" ? "bg-red-50 text-red-700" : "bg-[#eaf6f1] text-[#087e78]")}>{action.label}</button>)}</div>
+            {(applicant.status === "shortlisted" || applicant.status === "interview") && <AppointmentProposalForm token={token} applicationId={applicant.id} onCreated={() => { setMessage("پیشنهاد مصاحبه برای کارجو ارسال شد."); void load(); }} />}
           </article>;
         })}{applicants.length === 0 && <p className="text-sm text-[#819096]">برای این آگهی هنوز درخواستی ثبت نشده است.</p>}</div>
       </section>}

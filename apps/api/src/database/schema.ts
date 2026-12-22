@@ -15,6 +15,7 @@ export const employmentType = pgEnum('employment_type', ['full_time', 'part_time
 export const workplaceMode = pgEnum('workplace_mode', ['onsite', 'hybrid', 'remote']);
 export const jobStatus = pgEnum('job_status', ['draft', 'pending_review', 'published', 'paused', 'closed', 'rejected', 'expired']);
 export const applicationStatus = pgEnum('application_status', ['submitted', 'viewed', 'shortlisted', 'interview', 'offered', 'hired', 'rejected', 'withdrawn']);
+export const appointmentStatus = pgEnum('appointment_status', ['proposed', 'accepted', 'declined', 'cancelled', 'completed']);
 export const verificationStatus = pgEnum('verification_status', ['unverified', 'pending', 'verified', 'rejected']);
 export const privateFilePurpose = pgEnum('private_file_purpose', ['candidate_resume', 'company_verification']);
 export const privateFileStatus = pgEnum('private_file_status', ['upload_pending', 'quarantined', 'approved', 'rejected', 'deleted']);
@@ -256,6 +257,35 @@ export const applications = pgTable('applications', {
   uniqueIndex('applications_job_candidate_uq').on(t.jobId, t.candidateId),
   index('applications_job_status_idx').on(t.jobId, t.status, t.createdAt),
   index('applications_candidate_created_idx').on(t.candidateId, t.createdAt),
+]);
+
+export const interviewAppointments = pgTable('interview_appointments', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  applicationId: uuid('application_id').notNull().references(() => applications.id, { onDelete: 'cascade' }),
+  companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'restrict' }),
+  candidateId: uuid('candidate_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  employerId: uuid('employer_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  createdByUserId: uuid('created_by_user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  scheduledAt: timestamp('scheduled_at', { withTimezone: true }).notNull(),
+  durationMinutes: integer('duration_minutes').notNull(),
+  mode: varchar('mode', { length: 20 }).notNull(),
+  location: varchar('location', { length: 500 }),
+  meetingUrl: varchar('meeting_url', { length: 1000 }),
+  note: varchar('note', { length: 1000 }),
+  status: appointmentStatus('status').notNull().default('proposed'),
+  respondedAt: timestamp('responded_at', { withTimezone: true }),
+  ...timestamps,
+}, (t) => [
+  check('interview_appointments_duration_check', sql`${t.durationMinutes} BETWEEN 15 AND 180`),
+  check('interview_appointments_creator_check', sql`${t.createdByUserId} = ${t.employerId}`),
+  check('interview_appointments_response_check', sql`${t.status} NOT IN ('accepted', 'declined') OR ${t.respondedAt} IS NOT NULL`),
+  check('interview_appointments_mode_check', sql`${t.mode} IN ('in_person', 'video', 'phone')`),
+  check('interview_appointments_location_check', sql`(${t.mode} = 'in_person' AND ${t.location} IS NOT NULL AND length(btrim(${t.location})) > 0) OR (${t.mode} <> 'in_person' AND ${t.location} IS NULL)`),
+  check('interview_appointments_meeting_url_check', sql`(${t.mode} = 'video' AND ${t.meetingUrl} IS NOT NULL AND ${t.meetingUrl} ~ '^https://') OR (${t.mode} <> 'video' AND ${t.meetingUrl} IS NULL)`),
+  uniqueIndex('interview_appointments_one_active_per_application_uq').on(t.applicationId).where(sql`${t.status} IN ('proposed', 'accepted')`),
+  index('interview_appointments_candidate_time_idx').on(t.candidateId, t.scheduledAt, t.status),
+  index('interview_appointments_company_time_idx').on(t.companyId, t.scheduledAt, t.status),
+  index('interview_appointments_application_created_idx').on(t.applicationId, t.createdAt),
 ]);
 
 export const savedJobs = pgTable('saved_jobs', {

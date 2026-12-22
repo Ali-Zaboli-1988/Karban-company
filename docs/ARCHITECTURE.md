@@ -32,6 +32,7 @@
 | Applications | درخواست استخدام، state machine و آمار تجمیعی employer بر اساس عضویت شرکت |
 | SavedSearches | CRUD مالک‌محور جستجو، digest ایمیلی زمان‌بندی‌شده و cursor/lease توزیع‌شده |
 | Health | liveness/readiness داخلی و وضعیت عمومی تجمیعی بدون افشای dependency details |
+| Appointments | زمان‌بندی مصاحبه، پاسخ کارجو، لغو/تکمیل و کنترل تداخل در سطح کارجو و شرکت |
 | Messaging | گفت‌وگو و پیام |
 | Notifications | اعلان داخل برنامه |
 | Reports | گزارش تخلف |

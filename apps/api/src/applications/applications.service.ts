@@ -1,9 +1,9 @@
 import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
 import {
-  applications, candidateProfiles, companies, companyMembers, conversations, jobs, notifications,
+  applications, candidateProfiles, companies, companyMembers, conversations, interviewAppointments, jobs, notifications,
 } from '../database/schema.js';
 import type { UpdateApplicationStatusDto } from './dto/update-application-status.dto.js';
 
@@ -184,6 +184,13 @@ export class ApplicationsService {
         throw new ConflictException('وضعیت درخواست در حین به‌روزرسانی تغییر کرده است.');
       }
 
+      if (input.status === 'offered' || input.status === 'hired' || input.status === 'rejected') {
+        await tx.update(interviewAppointments).set({ status: 'cancelled', updatedAt: new Date() }).where(and(
+          eq(interviewAppointments.applicationId, applicationId),
+          inArray(interviewAppointments.status, ['proposed', 'accepted']),
+        ));
+      }
+
       await tx.insert(notifications).values({
         userId: record.candidateId,
         type: 'application_status_changed',
@@ -223,6 +230,11 @@ export class ApplicationsService {
       if (!updated) {
         throw new ConflictException('وضعیت درخواست در حین انصراف تغییر کرده است.');
       }
+
+      await tx.update(interviewAppointments).set({ status: 'cancelled', updatedAt: new Date() }).where(and(
+        eq(interviewAppointments.applicationId, applicationId),
+        inArray(interviewAppointments.status, ['proposed', 'accepted']),
+      ));
 
       await tx.insert(notifications).values({
         userId: record.employerId,

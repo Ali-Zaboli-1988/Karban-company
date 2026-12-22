@@ -9,6 +9,7 @@ type Profile = { fullName: string; headline: string | null; bio: string | null; 
 type Job = { id: string; title: string; slug: string; companyName: string; city: string | null; matchingSkills?: number };
 type Application = { id: string; status: string; jobTitle: string; jobSlug: string; companyName: string; createdAt: string };
 type SavedJob = { id: string; title: string; slug: string; companyName: string; city: string | null };
+type CandidateAppointment = { id: string; applicationId: string; scheduledAt: string; durationMinutes: number; mode: string; location: string | null; meetingUrl: string | null; note: string | null; status: string; jobTitle: string; companyName: string };
 type SavedSearch = {
   id: string;
   name: string;
@@ -28,6 +29,7 @@ export function CandidateDashboard({ token }: { token: string }) {
   const [applications, setApplications] = useState<Application[]>([]);
   const [savedJobs, setSavedJobs] = useState<SavedJob[]>([]);
   const [savedSearches, setSavedSearches] = useState<SavedSearch[]>([]);
+  const [appointments, setAppointments] = useState<CandidateAppointment[]>([]);
   const [resume, setResume] = useState<PrivateResume | null>(null);
   const [resumeFile, setResumeFile] = useState<File | null>(null);
   const [resumeBusy, setResumeBusy] = useState(false);
@@ -37,13 +39,14 @@ export function CandidateDashboard({ token }: { token: string }) {
 
   const headers = useMemo(() => ({ Authorization: "Bearer " + token, "Content-Type": "application/json" }), [token]);
   const load = useCallback(async () => {
-    const [profileRes, skillsRes, recRes, appRes, savedRes, savedSearchRes, resumeRes] = await Promise.all([
+    const [profileRes, skillsRes, recRes, appRes, savedRes, savedSearchRes, appointmentRes, resumeRes] = await Promise.all([
       fetch(API + "/candidates/me", { headers }),
       fetch(API + "/skills"),
       fetch(API + "/jobs/recommended", { headers }),
       fetch(API + "/applications/me", { headers }),
       fetch(API + "/jobs/saved", { headers }),
       fetch(API + "/saved-searches", { headers }),
+      fetch(API + "/appointments/me", { headers }),
       fetch(API + "/candidates/me/resume", { headers }),
     ]);
     if (profileRes.ok) {
@@ -56,6 +59,7 @@ export function CandidateDashboard({ token }: { token: string }) {
     if (appRes.ok) setApplications(await appRes.json() as Application[]);
     if (savedRes.ok) setSavedJobs(await savedRes.json() as SavedJob[]);
     if (savedSearchRes.ok) setSavedSearches(await savedSearchRes.json() as SavedSearch[]);
+    if (appointmentRes.ok) setAppointments(await appointmentRes.json() as CandidateAppointment[]);
     if (resumeRes.ok) setResume(await resumeRes.json() as PrivateResume | null);
   }, [headers]);
 
@@ -164,6 +168,36 @@ export function CandidateDashboard({ token }: { token: string }) {
     finally { setBusy(false); }
   }
 
+  async function respondAppointment(appointmentId: string, status: "accepted" | "declined") {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const response = await fetch(API + "/appointments/" + appointmentId + "/respond", {
+        method: "PATCH", headers, body: JSON.stringify({ status }),
+      });
+      const data = await response.json() as { message?: string };
+      if (!response.ok) throw new Error(data.message ?? "ثبت پاسخ مصاحبه ناموفق بود.");
+      setAppointments((old) => old.map((item) => item.id === appointmentId ? { ...item, status } : item));
+      if (status === "accepted") {
+        const appointment = appointments.find((item) => item.id === appointmentId);
+        if (appointment) setApplications((old) => old.map((item) => item.id === appointment.applicationId ? { ...item, status: "interview" } : item));
+      }
+      setMessage(status === "accepted" ? "زمان مصاحبه را پذیرفتی." : "پیشنهاد مصاحبه رد شد.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "خطا در ثبت پاسخ مصاحبه."); }
+    finally { setBusy(false); }
+  }
+
+  async function cancelAppointment(appointmentId: string) {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const response = await fetch(API + "/appointments/" + appointmentId + "/cancel", { method: "PATCH", headers });
+      const data = await response.json() as { message?: string };
+      if (!response.ok) throw new Error(data.message ?? "لغو مصاحبه ناموفق بود.");
+      setAppointments((old) => old.map((item) => item.id === appointmentId ? { ...item, status: "cancelled" } : item));
+      setMessage("مصاحبه لغو شد و کارفرما مطلع شد.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "خطا در لغو مصاحبه."); }
+    finally { setBusy(false); }
+  }
+
   async function withdraw(applicationId: string) {
     setBusy(true); setError(""); setMessage("");
     try {
@@ -236,6 +270,21 @@ export function CandidateDashboard({ token }: { token: string }) {
           <div className="flex items-center gap-3"><label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={search.emailEnabled} disabled={busy} onChange={(event) => void updateSavedSearch(search.id, event.target.checked)} /> اعلان ایمیلی</label><button type="button" disabled={busy} onClick={() => void deleteSavedSearch(search.id)} className="text-xs font-semibold text-red-600 disabled:opacity-40">حذف</button></div>
         </div>;
       })}{savedSearches.length === 0 && <p className="text-sm text-[#819096]">هنوز جستجویی ذخیره نکرده‌ای. از صفحه فرصت‌های شغلی می‌توانی فیلترهای فعلی را ذخیره کنی.</p>}</div>
+    </section>
+    <section className="mt-8 rounded-2xl border border-[#e5edeb] bg-white p-6">
+      <div><h2 className="text-lg font-extrabold">مصاحبه‌های من</h2><p className="mt-2 text-xs leading-6 text-[#819096]">پیشنهادهای زمان مصاحبه را بررسی کن و پاسخ خود را ثبت کن.</p></div>
+      <div className="mt-4 space-y-3">{appointments.map((appointment) => {
+        const statusLabel: Record<string, string> = { proposed: "در انتظار پاسخ شما", accepted: "پذیرفته‌شده", declined: "ردشده", cancelled: "لغوشده", completed: "تکمیل‌شده" };
+        const modeLabel: Record<string, string> = { in_person: "حضوری", video: "آنلاین", phone: "تلفنی" };
+        return <article key={appointment.id} className="rounded-xl bg-[#f7faf9] p-4">
+          <div className="flex flex-wrap items-start justify-between gap-3"><div><div className="font-bold">{appointment.jobTitle}</div><div className="mt-1 text-xs text-[#647780]">{appointment.companyName}</div><div className="mt-2 text-xs text-[#647780]">{new Date(appointment.scheduledAt).toLocaleString("fa-IR")} · {appointment.durationMinutes} دقیقه · {modeLabel[appointment.mode] ?? appointment.mode}</div></div><span className="rounded-lg bg-white px-3 py-2 text-xs font-semibold">{statusLabel[appointment.status] ?? appointment.status}</span></div>
+          {appointment.location && <p className="mt-2 text-xs leading-6">نشانی: {appointment.location}</p>}
+          {appointment.meetingUrl && <a href={appointment.meetingUrl} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex max-w-full break-all text-xs font-bold text-[#087e78]">لینک جلسه: {appointment.meetingUrl} ←</a>}
+          {appointment.note && <p className="mt-2 text-xs leading-6 text-[#647780]">{appointment.note}</p>}
+          {appointment.status === "proposed" && <div className="mt-3 flex flex-wrap gap-2"><button type="button" disabled={busy} onClick={() => void respondAppointment(appointment.id, "accepted")} className="rounded-lg bg-[#eaf6f1] px-3 py-2 text-xs font-semibold text-[#087e78]">پذیرش زمان</button><button type="button" disabled={busy} onClick={() => void respondAppointment(appointment.id, "declined")} className="rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">رد پیشنهاد</button></div>}
+          {appointment.status === "accepted" && <button type="button" disabled={busy} onClick={() => void cancelAppointment(appointment.id)} className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">لغو مصاحبه پذیرفته‌شده</button>}
+        </article>;
+      })}{appointments.length === 0 && <p className="text-sm text-[#819096]">هنوز پیشنهاد مصاحبه‌ای دریافت نکرده‌ای.</p>}</div>
     </section>
     <section className="mt-8 rounded-2xl border border-[#e5edeb] bg-white p-6">
       <h2 className="text-lg font-extrabold">درخواست‌های استخدام من</h2>

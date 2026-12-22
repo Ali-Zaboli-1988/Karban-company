@@ -1,7 +1,7 @@
 import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import type { KarbanDatabase } from '../database/database.module.js';
-import { applications, notifications } from '../database/schema.js';
+import { applications, interviewAppointments, notifications } from '../database/schema.js';
 import type { UpdateApplicationStatusDto } from './dto/update-application-status.dto.js';
 import { ApplicationsService, canTransitionApplicationStatus } from './applications.service.js';
 
@@ -181,6 +181,21 @@ describe('ApplicationsService candidate withdrawal authorization', () => {
     expect(harness.insert).not.toHaveBeenCalled();
   });
 
+  it('cancels active interview appointments when an employer rejects an application', async () => {
+    const harness = transactionHarness({
+      selectRows: [
+        [{ id: 'application-1', candidateId: 'candidate-1', currentStatus: 'shortlisted', companyId: 'company-1' }],
+        [{ companyId: 'company-1' }],
+      ],
+      updateRows: [[{ id: 'application-1' }]],
+    });
+    const service = new ApplicationsService(harness.db);
+
+    await expect(service.updateStatus('employer-1', 'application-1', { status: 'rejected' }))
+      .resolves.toEqual({ id: 'application-1', status: 'rejected' });
+    expect(harness.updates[1]).toMatchObject({ table: interviewAppointments, values: { status: 'cancelled' } });
+  });
+
   it('locks and conditionally withdraws an application before notifying the employer', async () => {
     const harness = transactionHarness({
       selectRows: [[{
@@ -200,6 +215,10 @@ describe('ApplicationsService candidate withdrawal authorization', () => {
     expect(harness.updates[0]).toMatchObject({
       table: applications,
       values: { status: 'withdrawn' },
+    });
+    expect(harness.updates[1]).toMatchObject({
+      table: interviewAppointments,
+      values: { status: 'cancelled' },
     });
     expect(harness.inserts).toEqual([expect.objectContaining({
       table: notifications,

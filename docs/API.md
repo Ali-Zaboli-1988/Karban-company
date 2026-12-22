@@ -158,3 +158,16 @@ submitted → viewed → shortlisted → interview → offered → hired
 - GET /health/ready — readiness برای orchestration؛ فقط `status: ready` برمی‌گرداند و جزئیات dependencyها را افشا نمی‌کند
 - GET /health/status — وضعیت عمومی تجمیعی `operational` یا `degraded` همراه زمان بررسی؛ DB، Redis، S3 و ClamAV را در پشت صحنه بررسی می‌کند اما جزئیات dependencyها را افشا نمی‌کند؛ نتیجه ۳۰ ثانیه cache می‌شود
 - صفحه عمومی: `/status` در وب، با بررسی خودکار هر ۶۰ ثانیه
+
+
+### Interview appointments
+
+- GET /appointments/me — زمان‌های مصاحبه کارجو
+- GET /employer/appointments — زمان‌های مصاحبه شرکت‌های عضو کارفرما
+- POST /employer/applications/:applicationId/appointments — پیشنهاد زمان مصاحبه (فقط درخواست shortlist/interview)
+- PATCH /appointments/:id/respond — پذیرش یا رد پیشنهاد توسط کارجو
+- PATCH /appointments/:id/cancel — لغو مصاحبه پذیرفته‌شده توسط کارجو
+- PATCH /employer/appointments/:id/cancel — لغو توسط عضو مجاز شرکت
+- PATCH /employer/appointments/:id/complete — تکمیل پس از پایان مدت جلسه
+
+زمان‌بندی بین ۳۰ دقیقه تا ۹۰ روز آینده، مدت ۱۵ تا ۱۸۰ دقیقه و لینک جلسه فقط HTTPS است. قفل ردیف کارجو/شرکت و بررسی بازه زمانی از تداخل مصاحبه‌ها جلوگیری می‌کند؛ رد/لغو/تکمیل، امکان برنامه‌ریزی مجدد را باز می‌کند.
