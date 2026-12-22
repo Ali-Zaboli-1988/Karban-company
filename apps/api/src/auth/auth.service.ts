@@ -2,11 +2,31 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { JwtService, type JwtSignOptions } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { Inject } from '@nestjs/common';
-import { and, eq, gt, isNotNull, isNull } from 'drizzle-orm';
+import { and, eq, gt, isNotNull, isNull, lt, or } from 'drizzle-orm';
 import { createHash, randomBytes } from 'node:crypto';
 import * as argon2 from 'argon2';
 import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
-import { users, candidateProfiles, refreshSessions, emailVerificationTokens, passwordResetTokens, userRoles, auditLogs } from '../database/schema.js';
+import {
+  users,
+  candidateProfiles,
+  refreshSessions,
+  emailVerificationTokens,
+  passwordResetTokens,
+  userRoles,
+  auditLogs,
+  userMfa,
+  mfaLoginChallenges,
+  mfaRecoveryCodes,
+} from '../database/schema.js';
+import {
+  decryptTotpSecret,
+  encryptTotpSecret,
+  generateRecoveryCodes,
+  generateTotpSecret,
+  hashRecoveryCode,
+  parseMfaEncryptionKey,
+  verifyTotpCode,
+} from './mfa-crypto.js';
 import type { RegisterDto } from './dto/register.dto.js';
 import type { LoginDto } from './dto/login.dto.js';
 import type { ResendVerificationDto } from './dto/resend-verification.dto.js';
@@ -19,6 +39,32 @@ const RESET_MINUTES = 30;
 const RESET_REQUEST_COOLDOWN_MS = 60_000;
 const GENERIC_RESET_MESSAGE = 'اگر حساب فعالی با این ایمیل وجود داشته باشد، راهنمای بازیابی ارسال خواهد شد.';
 const DUMMY_PASSWORD_HASH = '$argon2id$v=19$m=65536,t=3,p=1$qT/AiR3YrRYJzHPhWI9CGQ$ABgQQh1Id1Lcy/uOusBeof6lzzkmKgh+aPvELabZl6Y';
+const MFA_CHALLENGE_TTL_MS = 5 * 60 * 1000;
+const MFA_MAX_ATTEMPTS = 5;
+const MFA_RECOVERY_CODE_COUNT = 10;
+const PRIVILEGED_ROLES: AppRole[] = ['admin', 'support'];
+
+type AuthMetadata = { userAgent?: string; ipAddress?: string };
+type MfaChallengeResult = {
+  mfaRequired: true;
+  mfaSetupRequired: boolean;
+  challengeToken: string;
+  expiresInSeconds: number;
+};
+type AuthenticatedLoginResult = {
+  mfaRequired?: false;
+  accessToken: string;
+  refreshToken: string;
+  user: Awaited<ReturnType<AuthService['getUser']>>;
+};
+type LoginResult = MfaChallengeResult | AuthenticatedLoginResult;
+type MfaCompletionResult = {
+  accessToken: string;
+  refreshToken: string;
+  user: Awaited<ReturnType<AuthService['getUser']>>;
+  recoveryCodes?: string[];
+};
+type AuthTransaction = Parameters<Parameters<KarbanDatabase['transaction']>[0]>[0];
 
 function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex');
@@ -260,7 +306,7 @@ export class AuthService {
     return { message: 'گذرواژه با موفقیت تغییر کرد. برای ادامه، دوباره وارد شوید.' };
   }
 
-  async login(input: LoginDto, metadata: { userAgent?: string; ipAddress?: string }) {
+  async login(input: LoginDto, metadata: AuthMetadata): Promise<LoginResult> {
     const email = normalizeEmail(input.email);
     const [user] = await this.db.select().from(users).where(eq(users.email, email)).limit(1);
     const valid = await argon2.verify(user?.passwordHash ?? DUMMY_PASSWORD_HASH, input.password).catch(() => false);
@@ -269,23 +315,457 @@ export class AuthService {
       throw new UnauthorizedException('ابتدا ایمیل خود را تأیید کنید.');
     }
 
+    const privilegedMemberships = await this.db.select({ role: userRoles.role })
+      .from(userRoles).where(and(
+        eq(userRoles.userId, user.id),
+        or(eq(userRoles.role, 'admin'), eq(userRoles.role, 'support')),
+      ));
+    const requiresMfa = privilegedMemberships.length > 0;
+    const [mfaState] = await this.db.select({
+      enabledAt: userMfa.enabledAt,
+    }).from(userMfa).where(eq(userMfa.userId, user.id)).limit(1);
+
+    if (requiresMfa && (this.isProductionMode() || mfaState?.enabledAt)) {
+      return this.createMfaChallenge(
+        user.id,
+        user.role,
+        mfaState?.enabledAt ? 'login' : 'setup',
+        metadata,
+      );
+    }
+
+    return this.createAuthenticatedLogin(user.id, user.role, metadata);
+  }
+
+  private async createMfaChallenge(
+    userId: string,
+    activeRole: AppRole,
+    purpose: 'setup' | 'login',
+    metadata: AuthMetadata,
+  ): Promise<MfaChallengeResult> {
+    const token = randomBytes(32).toString('base64url');
+    const now = new Date();
+    const actualPurpose = await this.db.transaction(async (tx) => {
+      const [account] = await tx.select({
+        status: users.status,
+        emailVerifiedAt: users.emailVerifiedAt,
+      }).from(users).where(eq(users.id, userId)).for('update').limit(1);
+      if (!account || account.status !== 'active' || !account.emailVerifiedAt) {
+        throw new UnauthorizedException('حساب برای ورود فعال نیست.');
+      }
+
+      const roles = await tx.select({ role: userRoles.role })
+        .from(userRoles).where(eq(userRoles.userId, userId));
+      if (
+        !roles.some((row) => PRIVILEGED_ROLES.includes(row.role)) ||
+        !roles.some((row) => row.role === activeRole)
+      ) {
+        throw new UnauthorizedException('نقش مدیریتی این حساب معتبر نیست.');
+      }
+
+      const [mfaState] = await tx.select({ enabledAt: userMfa.enabledAt })
+        .from(userMfa).where(eq(userMfa.userId, userId)).limit(1);
+      const nextPurpose: 'setup' | 'login' = mfaState?.enabledAt ? 'login' : 'setup';
+
+      await tx.update(mfaLoginChallenges).set({ consumedAt: now }).where(and(
+        eq(mfaLoginChallenges.userId, userId),
+        isNull(mfaLoginChallenges.consumedAt),
+      ));
+      await tx.delete(mfaLoginChallenges).where(and(
+        eq(mfaLoginChallenges.userId, userId),
+        lt(mfaLoginChallenges.expiresAt, now),
+      ));
+      await tx.insert(mfaLoginChallenges).values({
+        userId,
+        activeRole,
+        purpose: nextPurpose,
+        tokenHash: sha256(token),
+        expiresAt: new Date(now.getTime() + MFA_CHALLENGE_TTL_MS),
+        userAgent: metadata.userAgent?.slice(0, 1000),
+        ipAddress: metadata.ipAddress?.slice(0, 64),
+      });
+      return nextPurpose;
+    });
+    return {
+      mfaRequired: true,
+      mfaSetupRequired: actualPurpose === 'setup',
+      challengeToken: token,
+      expiresInSeconds: MFA_CHALLENGE_TTL_MS / 1000,
+    };
+  }
+
+  private async lockMfaChallenge(
+    tx: AuthTransaction,
+    tokenHash: string,
+  ): Promise<typeof mfaLoginChallenges.$inferSelect | undefined> {
+    const [candidate] = await tx.select({
+      userId: mfaLoginChallenges.userId,
+    }).from(mfaLoginChallenges)
+      .where(eq(mfaLoginChallenges.tokenHash, tokenHash))
+      .limit(1);
+    if (!candidate) return undefined;
+
+    const [account] = await tx.select({ id: users.id })
+      .from(users).where(eq(users.id, candidate.userId)).for('update').limit(1);
+    if (!account) return undefined;
+
+    const [challenge] = await tx.select().from(mfaLoginChallenges)
+      .where(eq(mfaLoginChallenges.tokenHash, tokenHash))
+      .for('update')
+      .limit(1);
+    if (!challenge || challenge.userId !== candidate.userId) return undefined;
+    return challenge;
+  }
+
+  private async createAuthenticatedLogin(
+    userId: string,
+    activeRole: AppRole,
+    metadata: AuthMetadata,
+    mfaVerifiedAt?: Date,
+  ): Promise<AuthenticatedLoginResult> {
+    const created = await this.db.transaction((tx) => this.insertLoginSession(
+      tx,
+      userId,
+      activeRole,
+      metadata,
+      mfaVerifiedAt,
+    ));
+    return {
+      accessToken: await this.issueAccessToken(userId, activeRole, created.sessionId),
+      refreshToken: created.refreshToken,
+      user: await this.getUser(userId, activeRole),
+    };
+  }
+
+  private async insertLoginSession(
+    tx: AuthTransaction,
+    userId: string,
+    activeRole: AppRole,
+    metadata: AuthMetadata,
+    mfaVerifiedAt?: Date,
+  ): Promise<{ sessionId: string; refreshToken: string }> {
     const refreshToken = randomBytes(48).toString('base64url');
-    const expiresAt = new Date(Date.now() + Number(this.config.get('REFRESH_TOKEN_TTL_DAYS', 30)) * 24 * 60 * 60 * 1000);
-    const [session] = await this.db.insert(refreshSessions).values({
-      userId: user.id,
-      activeRole: user.role,
+    const expiresAt = new Date(Date.now() +
+      Number(this.config.get('REFRESH_TOKEN_TTL_DAYS', 30)) * 24 * 60 * 60 * 1000);
+    const [session] = await tx.insert(refreshSessions).values({
+      userId,
+      activeRole,
       tokenHash: sha256(refreshToken),
       expiresAt,
+      mfaVerifiedAt,
       userAgent: metadata.userAgent?.slice(0, 1000),
       ipAddress: metadata.ipAddress?.slice(0, 64),
     }).returning({ id: refreshSessions.id });
-    await this.db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
+    await tx.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, userId));
+    return { sessionId: session.id, refreshToken };
+  }
+
+  async beginMfaSetup(challengeToken: string): Promise<{ secret: string; otpauthUri: string; expiresInSeconds: number }> {
+    const now = new Date();
+    const key = this.getMfaEncryptionKey();
+    const enrollment = await this.db.transaction(async (tx) => {
+      const challenge = await this.lockMfaChallenge(tx, sha256(challengeToken));
+      if (!this.isUsableMfaChallenge(challenge, now) || challenge.purpose !== 'setup') {
+        throw new UnauthorizedException('فرصت راه‌اندازی MFA معتبر نیست؛ دوباره وارد شوید.');
+      }
+
+      const [account] = await tx.select({
+        email: users.email,
+        status: users.status,
+        emailVerifiedAt: users.emailVerifiedAt,
+      }).from(users).where(eq(users.id, challenge.userId)).for('update').limit(1);
+      if (!account || account.status !== 'active' || !account.emailVerifiedAt) {
+        throw new UnauthorizedException('حساب برای راه‌اندازی MFA فعال نیست.');
+      }
+
+      const roles = await tx.select({ role: userRoles.role }).from(userRoles)
+        .where(eq(userRoles.userId, challenge.userId));
+      if (
+        !roles.some((row) => PRIVILEGED_ROLES.includes(row.role)) ||
+        !roles.some((row) => row.role === challenge.activeRole)
+      ) {
+        throw new UnauthorizedException('نقش مدیریتی این حساب معتبر نیست.');
+      }
+
+      const [existing] = await tx.select().from(userMfa)
+        .where(eq(userMfa.userId, challenge.userId))
+        .for('update')
+        .limit(1);
+      if (existing?.enabledAt) {
+        throw new ConflictException('MFA این حساب قبلاً فعال شده است؛ دوباره وارد شوید.');
+      }
+      const secret = existing?.pendingSecretCiphertext
+        ? decryptTotpSecret(existing.pendingSecretCiphertext, key)
+        : generateTotpSecret();
+
+      if (existing) {
+        if (!existing.pendingSecretCiphertext) {
+          await tx.update(userMfa).set({
+            pendingSecretCiphertext: encryptTotpSecret(secret, key),
+            updatedAt: now,
+          }).where(eq(userMfa.userId, challenge.userId));
+        }
+      } else {
+        await tx.insert(userMfa).values({
+          userId: challenge.userId,
+          pendingSecretCiphertext: encryptTotpSecret(secret, key),
+        });
+      }
+
+      return { secret, email: account.email };
+    });
+
+    const label = encodeURIComponent(`Karban:${enrollment.email}`);
+    const issuer = encodeURIComponent('Karban');
+    const otpauthUri =
+      `otpauth://totp/${label}?secret=${enrollment.secret}&issuer=${issuer}&algorithm=SHA1&digits=6&period=30`;
 
     return {
-      accessToken: await this.issueAccessToken(user.id, user.role, session.id),
-      refreshToken,
-      user: await this.getUser(user.id, user.role),
+      secret: enrollment.secret,
+      otpauthUri,
+      expiresInSeconds: MFA_CHALLENGE_TTL_MS / 1000,
     };
+  }
+
+  async completeMfaSetup(
+    challengeToken: string,
+    code: string,
+    metadata: AuthMetadata,
+  ): Promise<MfaCompletionResult> {
+    const now = new Date();
+    const recoveryCodes = generateRecoveryCodes(MFA_RECOVERY_CODE_COUNT);
+    const key = this.getMfaEncryptionKey();
+    const outcome = await this.db.transaction(async (tx) => {
+      const challenge = await this.lockMfaChallenge(tx, sha256(challengeToken));
+      if (!this.isUsableMfaChallenge(challenge, now) || challenge.purpose !== 'setup') {
+        return { valid: false as const };
+      }
+
+      if (!await this.isEligiblePrivilegedAccount(tx, challenge.userId, challenge.activeRole)) {
+        await this.consumeMfaChallengesForUser(tx, challenge.userId, now);
+        return { valid: false as const };
+      }
+
+      const [state] = await tx.select().from(userMfa)
+        .where(eq(userMfa.userId, challenge.userId))
+        .for('update')
+        .limit(1);
+      if (!state?.pendingSecretCiphertext || state.enabledAt) {
+        await this.consumeMfaChallengesForUser(tx, challenge.userId, now);
+        return { valid: false as const };
+      }
+
+      const secret = decryptTotpSecret(state.pendingSecretCiphertext, key);
+      const counter = verifyTotpCode(secret, code, now.getTime(), state.lastTotpCounter);
+      if (counter === null) {
+        await this.recordMfaFailure(tx, challenge, now);
+        return { valid: false as const };
+      }
+
+      const encryptedSecret = state.pendingSecretCiphertext;
+      await tx.update(userMfa).set({
+        secretCiphertext: encryptedSecret,
+        pendingSecretCiphertext: null,
+        enabledAt: now,
+        lastTotpCounter: counter,
+        updatedAt: now,
+      }).where(eq(userMfa.userId, challenge.userId));
+
+      await tx.insert(mfaRecoveryCodes).values(recoveryCodes.map((recoveryCode) => ({
+        userId: challenge.userId,
+        codeHash: hashRecoveryCode(recoveryCode)!,
+      })));
+      await this.consumeMfaChallengesForUser(tx, challenge.userId, now);
+      const session = await this.insertLoginSession(
+        tx,
+        challenge.userId,
+        challenge.activeRole,
+        metadata,
+        now,
+      );
+      await tx.insert(auditLogs).values({
+        actorUserId: challenge.userId,
+        action: 'auth.mfa_enabled',
+        entityType: 'user',
+        entityId: challenge.userId,
+        metadata: { method: 'totp', recoveryCodesIssued: recoveryCodes.length },
+        ipAddress: metadata.ipAddress?.slice(0, 64),
+      });
+
+      return { valid: true as const, ...session, userId: challenge.userId, activeRole: challenge.activeRole };
+    });
+
+    if (!outcome.valid) throw new UnauthorizedException('کد تأیید MFA معتبر نیست یا فرصت راه‌اندازی پایان یافته است.');
+    return {
+      accessToken: await this.issueAccessToken(outcome.userId, outcome.activeRole, outcome.sessionId),
+      refreshToken: outcome.refreshToken,
+      user: await this.getUser(outcome.userId, outcome.activeRole),
+      recoveryCodes,
+    };
+  }
+
+  async verifyMfaLogin(
+    challengeToken: string,
+    code: string | undefined,
+    recoveryCode: string | undefined,
+    metadata: AuthMetadata,
+  ): Promise<MfaCompletionResult> {
+    if (Boolean(code) === Boolean(recoveryCode)) {
+      throw new BadRequestException('یک کد TOTP یا یک recovery code ارسال کنید.');
+    }
+    const now = new Date();
+    const outcome = await this.db.transaction(async (tx) => {
+      const challenge = await this.lockMfaChallenge(tx, sha256(challengeToken));
+      if (!this.isUsableMfaChallenge(challenge, now) || challenge.purpose !== 'login') {
+        return { valid: false as const };
+      }
+      if (!await this.isEligiblePrivilegedAccount(tx, challenge.userId, challenge.activeRole)) {
+        await this.consumeMfaChallengesForUser(tx, challenge.userId, now);
+        return { valid: false as const };
+      }
+
+      const [state] = await tx.select().from(userMfa)
+        .where(eq(userMfa.userId, challenge.userId))
+        .for('update')
+        .limit(1);
+      if (!state?.secretCiphertext || !state.enabledAt) {
+        await this.consumeMfaChallengesForUser(tx, challenge.userId, now);
+        return { valid: false as const };
+      }
+
+      let method: 'totp' | 'recovery';
+      if (code) {
+        const secret = decryptTotpSecret(state.secretCiphertext, this.getMfaEncryptionKey());
+        const counter = verifyTotpCode(secret, code, now.getTime(), state.lastTotpCounter);
+        if (counter === null) {
+          await this.recordMfaFailure(tx, challenge, now);
+          return { valid: false as const };
+        }
+        const [updatedMfa] = await tx.update(userMfa).set({
+          lastTotpCounter: counter,
+          updatedAt: now,
+        }).where(and(
+          eq(userMfa.userId, challenge.userId),
+          lt(userMfa.lastTotpCounter, counter),
+        )).returning({ userId: userMfa.userId });
+        if (!updatedMfa) {
+          await this.recordMfaFailure(tx, challenge, now);
+          return { valid: false as const };
+        }
+        method = 'totp';
+      } else {
+        const recoveryHash = hashRecoveryCode(recoveryCode ?? '');
+        if (!recoveryHash) {
+          await this.recordMfaFailure(tx, challenge, now);
+          return { valid: false as const };
+        }
+        const [storedCode] = await tx.select({ id: mfaRecoveryCodes.id })
+          .from(mfaRecoveryCodes).where(and(
+            eq(mfaRecoveryCodes.userId, challenge.userId),
+            eq(mfaRecoveryCodes.codeHash, recoveryHash),
+            isNull(mfaRecoveryCodes.usedAt),
+          )).for('update').limit(1);
+        if (!storedCode) {
+          await this.recordMfaFailure(tx, challenge, now);
+          return { valid: false as const };
+        }
+        const [consumedCode] = await tx.update(mfaRecoveryCodes).set({ usedAt: now })
+          .where(and(
+            eq(mfaRecoveryCodes.id, storedCode.id),
+            isNull(mfaRecoveryCodes.usedAt),
+          )).returning({ id: mfaRecoveryCodes.id });
+        if (!consumedCode) {
+          await this.recordMfaFailure(tx, challenge, now);
+          return { valid: false as const };
+        }
+        method = 'recovery';
+      }
+
+      await this.consumeMfaChallengesForUser(tx, challenge.userId, now);
+      const session = await this.insertLoginSession(
+        tx,
+        challenge.userId,
+        challenge.activeRole,
+        metadata,
+        now,
+      );
+      await tx.insert(auditLogs).values({
+        actorUserId: challenge.userId,
+        action: 'auth.mfa_login',
+        entityType: 'user',
+        entityId: challenge.userId,
+        metadata: { method },
+        ipAddress: metadata.ipAddress?.slice(0, 64),
+      });
+      return { valid: true as const, ...session, userId: challenge.userId, activeRole: challenge.activeRole };
+    });
+
+    if (!outcome.valid) throw new UnauthorizedException('کد MFA نامعتبر است یا فرصت ورود پایان یافته است.');
+    return {
+      accessToken: await this.issueAccessToken(outcome.userId, outcome.activeRole, outcome.sessionId),
+      refreshToken: outcome.refreshToken,
+      user: await this.getUser(outcome.userId, outcome.activeRole),
+    };
+  }
+
+  private isUsableMfaChallenge(
+    challenge: typeof mfaLoginChallenges.$inferSelect | undefined,
+    now: Date,
+  ): challenge is typeof mfaLoginChallenges.$inferSelect {
+    return Boolean(
+      challenge &&
+      !challenge.consumedAt &&
+      challenge.expiresAt > now &&
+      challenge.attempts < MFA_MAX_ATTEMPTS,
+    );
+  }
+
+  private async isEligiblePrivilegedAccount(
+    tx: AuthTransaction,
+    userId: string,
+    activeRole: AppRole,
+  ): Promise<boolean> {
+    const [account] = await tx.select({
+      status: users.status,
+      emailVerifiedAt: users.emailVerifiedAt,
+    }).from(users).where(eq(users.id, userId)).for('update').limit(1);
+    if (!account || account.status !== 'active' || !account.emailVerifiedAt) return false;
+
+    const roles = await tx.select({ role: userRoles.role })
+      .from(userRoles).where(eq(userRoles.userId, userId));
+    return roles.some((row) => PRIVILEGED_ROLES.includes(row.role)) &&
+      roles.some((row) => row.role === activeRole);
+  }
+
+  private async consumeMfaChallengesForUser(
+    tx: AuthTransaction,
+    userId: string,
+    now: Date,
+  ): Promise<void> {
+    await tx.update(mfaLoginChallenges).set({ consumedAt: now })
+      .where(and(
+        eq(mfaLoginChallenges.userId, userId),
+        isNull(mfaLoginChallenges.consumedAt),
+      ));
+  }
+
+  private async recordMfaFailure(
+    tx: AuthTransaction,
+    challenge: typeof mfaLoginChallenges.$inferSelect,
+    now: Date,
+  ): Promise<void> {
+    const nextAttempts = challenge.attempts + 1;
+    await tx.update(mfaLoginChallenges).set({
+      attempts: nextAttempts,
+      consumedAt: nextAttempts >= MFA_MAX_ATTEMPTS ? now : null,
+    }).where(and(
+      eq(mfaLoginChallenges.id, challenge.id),
+      isNull(mfaLoginChallenges.consumedAt),
+    ));
+  }
+
+  private getMfaEncryptionKey(): Buffer {
+    return parseMfaEncryptionKey(this.config.get<string>('MFA_ENCRYPTION_KEY'));
   }
 
   async refresh(rawToken: string, metadata: { userAgent?: string; ipAddress?: string }) {
@@ -307,12 +787,24 @@ export class AuthService {
 
     const [user] = await this.db.select({ id: users.id, status: users.status })
       .from(users).where(eq(users.id, session.userId)).limit(1);
-    const [roleMembership] = await this.db.select({ role: userRoles.role }).from(userRoles)
-      .where(and(eq(userRoles.userId, session.userId), eq(userRoles.role, session.activeRole))).limit(1);
+    const roleRows = await this.db.select({ role: userRoles.role }).from(userRoles)
+      .where(eq(userRoles.userId, session.userId));
+    const roleMembership = roleRows.some((row) => row.role === session.activeRole);
+    const isPrivileged = roleRows.some((row) => PRIVILEGED_ROLES.includes(row.role));
     if (!user || user.status !== 'active' || !roleMembership) {
       await this.db.update(refreshSessions).set({ revokedAt: new Date() })
         .where(eq(refreshSessions.id, session.id));
       throw new UnauthorizedException();
+    }
+
+    if (this.isProductionMode() && isPrivileged) {
+      const [mfaState] = await this.db.select({ enabledAt: userMfa.enabledAt })
+        .from(userMfa).where(eq(userMfa.userId, session.userId)).limit(1);
+      if (!mfaState?.enabledAt || !session.mfaVerifiedAt) {
+        await this.db.update(refreshSessions).set({ revokedAt: new Date() })
+          .where(and(eq(refreshSessions.id, session.id), isNull(refreshSessions.revokedAt)));
+        throw new UnauthorizedException('برای ادامهٔ نشست حساب مدیریتی، احراز هویت دومرحله‌ای الزامی است.');
+      }
     }
 
     const nextToken = randomBytes(48).toString('base64url');
@@ -330,6 +822,7 @@ export class AuthService {
         activeRole: session.activeRole,
         tokenHash: sha256(nextToken),
         expiresAt: nextExpiry,
+        mfaVerifiedAt: session.mfaVerifiedAt,
         userAgent: metadata.userAgent?.slice(0, 1000),
         ipAddress: metadata.ipAddress?.slice(0, 64),
       }).returning({ id: refreshSessions.id });
@@ -379,12 +872,28 @@ export class AuthService {
       activeRole: refreshSessions.activeRole,
       expiresAt: refreshSessions.expiresAt,
       revokedAt: refreshSessions.revokedAt,
+      mfaVerifiedAt: refreshSessions.mfaVerifiedAt,
     }).from(refreshSessions).where(and(
       eq(refreshSessions.id, sessionId),
       eq(refreshSessions.userId, userId),
     )).limit(1);
     if (!session || session.revokedAt || session.expiresAt <= new Date() || session.activeRole !== activeRole) {
       throw new UnauthorizedException('نشست معتبر نیست یا نقش فعال آن تغییر کرده است.');
+    }
+
+    if (this.isProductionMode()) {
+      const privilegedMemberships = await this.db.select({ role: userRoles.role })
+        .from(userRoles).where(and(
+          eq(userRoles.userId, userId),
+          or(eq(userRoles.role, 'admin'), eq(userRoles.role, 'support')),
+        ));
+      if (privilegedMemberships.length > 0) {
+        const [mfaState] = await this.db.select({ enabledAt: userMfa.enabledAt })
+          .from(userMfa).where(eq(userMfa.userId, userId)).limit(1);
+        if (!mfaState?.enabledAt || !session.mfaVerifiedAt) {
+          throw new UnauthorizedException('برای حساب مدیریتی، احراز هویت دومرحله‌ای لازم است.');
+        }
+      }
     }
   }
 
@@ -449,6 +958,10 @@ export class AuthService {
   private isDevelopmentMode(): boolean {
     const environment = this.config.get<string>('NODE_ENV');
     return environment === 'development' || environment === 'test';
+  }
+
+  private isProductionMode(): boolean {
+    return this.config.get<string>('NODE_ENV') === 'production';
   }
 
   private issueAccessToken(userId: string, role: AppRole, sessionId: string): Promise<string> {

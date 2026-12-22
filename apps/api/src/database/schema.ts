@@ -53,6 +53,7 @@ export const refreshSessions = pgTable('refresh_sessions', {
   tokenHash: text('token_hash').notNull(),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  mfaVerifiedAt: timestamp('mfa_verified_at', { withTimezone: true }),
   replacedBySessionId: uuid('replaced_by_session_id'),
   userAgent: text('user_agent'),
   ipAddress: varchar('ip_address', { length: 64 }),
@@ -325,3 +326,41 @@ export const supportTickets = pgTable('support_tickets', {
   assignedToUserId: uuid('assigned_to_user_id').references(() => users.id, { onDelete: 'set null' }),
   ...timestamps,
 }, (t) => [index('support_tickets_status_created_idx').on(t.status, t.createdAt)]);
+
+export const userMfa = pgTable('user_mfa', {
+  userId: uuid('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  secretCiphertext: text('secret_ciphertext'),
+  pendingSecretCiphertext: text('pending_secret_ciphertext'),
+  enabledAt: timestamp('enabled_at', { withTimezone: true }),
+  lastTotpCounter: bigint('last_totp_counter', { mode: 'number' }).notNull().default(-1),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index('user_mfa_enabled_idx').on(t.enabledAt)]);
+
+export const mfaLoginChallenges = pgTable('mfa_login_challenges', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  activeRole: userRole('active_role').notNull(),
+  purpose: varchar('purpose', { length: 16 }).notNull(),
+  tokenHash: varchar('token_hash', { length: 64 }).notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  consumedAt: timestamp('consumed_at', { withTimezone: true }),
+  attempts: integer('attempts').notNull().default(0),
+  userAgent: text('user_agent'),
+  ipAddress: varchar('ip_address', { length: 64 }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('mfa_login_challenges_token_hash_uq').on(t.tokenHash),
+  index('mfa_login_challenges_user_expiry_idx').on(t.userId, t.expiresAt),
+]);
+
+export const mfaRecoveryCodes = pgTable('mfa_recovery_codes', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  codeHash: varchar('code_hash', { length: 64 }).notNull(),
+  usedAt: timestamp('used_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('mfa_recovery_codes_user_hash_uq').on(t.userId, t.codeHash),
+  index('mfa_recovery_codes_user_used_idx').on(t.userId, t.usedAt),
+]);

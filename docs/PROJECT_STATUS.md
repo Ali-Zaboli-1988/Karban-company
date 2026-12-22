@@ -24,6 +24,7 @@
 - صفحات Terms/Privacy، لوگو SVG، PWA manifest و service worker پایه.
 - Dockerfile، Docker Compose، Nginx config و CI workflow نوشته شده‌اند؛ API و migration با UID غیر-root، root filesystem read-only و `/tmp` محدود اجرا می‌شوند، Web نیز non-root است.
 - Production environment validation در startup فعال است؛ secretهای ضعیف/placeholder، DB password ناسازگار، loopback و origin/SMTP نامعتبر رد می‌شوند. SMTP در حالت STARTTLS، TLS 1.2+ را اجباری می‌کند.
+- MFA اجباری برای admin/support در Production: TOTP، کلید رمزنگاری AES-256-GCM، challenge کوتاه‌عمر، replay prevention، recovery code یک‌بارمصرف، session binding و script بازیابی اضطراری با revoke تمام نشست‌ها.
 - migration runner توسعه و Production با PostgreSQL advisory lock سریال شده‌اند؛ CI روی PostgreSQL واقعی دو runner هم‌زمان را آزمایش می‌کند و یازده migration را دقیقاً یک‌بار ثبت می‌کند.
 - بازیابی گذرواژه: توکن تصادفی یک‌بارمصرف با hash در DB، اعتبار ۳۰ دقیقه، cooldown درخواست، پاسخ ضد user-enumeration، ایمیل بازیابی و ابطال تمام نشست‌ها پس از تغییر گذرواژه؛ مسیرهای UI بازیابی و تنظیم گذرواژه اضافه شده‌اند.
 - ذخیره‌سازی فایل خصوصی: APIهای upload intent/complete برای رزومه PDF و مدارک PDF/JPEG/PNG شرکت، URLهای امضاشده کوتاه‌عمر، کلیدهای تصادفی staging/private، بررسی اندازه/MIME/magic bytes/ETag، اسکن stream با ClamAV، hash SHA-256 و صف بازبینی مدارک شرکت.

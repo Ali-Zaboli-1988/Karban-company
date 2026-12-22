@@ -22,6 +22,7 @@ COPY --chown=node:node --from=build /app/apps/api/package.json ./apps/api/packag
 COPY --chown=node:node --from=build /app/apps/api/dist ./apps/api/dist
 COPY --chown=node:node --from=build /app/apps/api/scripts/migrate-prod.mjs ./apps/api/scripts/migrate-prod.mjs
 COPY --chown=node:node --from=build /app/apps/api/scripts/create-admin-prod.mjs ./apps/api/scripts/create-admin-prod.mjs
+COPY --chown=node:node --from=build /app/apps/api/scripts/reset-privileged-mfa-prod.mjs ./apps/api/scripts/reset-privileged-mfa-prod.mjs
 COPY --chown=node:node --from=build /app/database/migrations ./database/migrations
 
 USER node

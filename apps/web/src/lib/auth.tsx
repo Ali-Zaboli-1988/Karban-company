@@ -4,11 +4,25 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 
 export type AppRole = "candidate" | "employer" | "admin" | "support";
 export type AuthUser = { id: string; email: string; role: AppRole; roles: AppRole[] };
+export type LoginOutcome =
+  | { kind: "authenticated" }
+  | { kind: "mfa_setup"; challengeToken: string }
+  | { kind: "mfa_verify"; challengeToken: string };
+
+export type MfaSetupInfo = {
+  secret: string;
+  otpauthUri: string;
+  expiresInSeconds: number;
+};
+
 type AuthContextValue = {
   user: AuthUser | null;
   accessToken: string | null;
   loading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string) => Promise<LoginOutcome>;
+  beginMfaSetup: (challengeToken: string) => Promise<MfaSetupInfo>;
+  completeMfaSetup: (challengeToken: string, code: string) => Promise<string[]>;
+  verifyMfa: (challengeToken: string, input: { code?: string; recoveryCode?: string }) => Promise<void>;
   activateRole: (role: "candidate" | "employer", fullName?: string) => Promise<void>;
   logout: () => Promise<void>;
 };
@@ -63,16 +77,91 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.clearTimeout(timer);
   }, [user, accessToken, refreshSession]);
 
-  const login = useCallback(async (email: string, password: string) => {
+  const login = useCallback(async (email: string, password: string): Promise<LoginOutcome> => {
     const response = await fetch(API + "/auth/login", {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email, password }),
     });
-    const data = await response.json() as { message?: string; accessToken?: string; user?: AuthUser };
-    if (!response.ok || !data.accessToken || !data.user) {
+    const data = await response.json() as {
+      message?: string;
+      accessToken?: string;
+      user?: AuthUser;
+      mfaRequired?: boolean;
+      mfaSetupRequired?: boolean;
+      challengeToken?: string;
+    };
+    if (!response.ok) {
       throw new Error(data.message ?? "ورود انجام نشد. اطلاعات را بررسی کنید.");
+    }
+    if (data.mfaRequired) {
+      if (!data.challengeToken) throw new Error("پاسخ مرحله دوم ورود معتبر نیست.");
+      return {
+        kind: data.mfaSetupRequired ? "mfa_setup" : "mfa_verify",
+        challengeToken: data.challengeToken,
+      };
+    }
+    if (!data.accessToken || !data.user) {
+      throw new Error(data.message ?? "پاسخ ورود معتبر نیست.");
+    }
+    setAccessToken(data.accessToken);
+    setUser(data.user);
+    return { kind: "authenticated" };
+  }, []);
+
+  const beginMfaSetup = useCallback(async (challengeToken: string): Promise<MfaSetupInfo> => {
+    const response = await fetch(API + "/auth/mfa/setup", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ challengeToken }),
+    });
+    const data = await response.json() as MfaSetupInfo & { message?: string };
+    if (!response.ok || !data.secret || !data.otpauthUri) {
+      throw new Error(data.message ?? "راه‌اندازی MFA انجام نشد.");
+    }
+    return data;
+  }, []);
+
+  const completeMfaSetup = useCallback(async (challengeToken: string, code: string): Promise<string[]> => {
+    const response = await fetch(API + "/auth/mfa/enable", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ challengeToken, code }),
+    });
+    const data = await response.json() as {
+      message?: string;
+      accessToken?: string;
+      user?: AuthUser;
+      recoveryCodes?: string[];
+    };
+    if (!response.ok || !data.accessToken || !data.user || !data.recoveryCodes) {
+      throw new Error(data.message ?? "فعال‌سازی MFA انجام نشد.");
+    }
+    setAccessToken(data.accessToken);
+    setUser(data.user);
+    return data.recoveryCodes;
+  }, []);
+
+  const verifyMfa = useCallback(async (
+    challengeToken: string,
+    input: { code?: string; recoveryCode?: string },
+  ): Promise<void> => {
+    const response = await fetch(API + "/auth/mfa/verify", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ challengeToken, ...input }),
+    });
+    const data = await response.json() as {
+      message?: string;
+      accessToken?: string;
+      user?: AuthUser;
+    };
+    if (!response.ok || !data.accessToken || !data.user) {
+      throw new Error(data.message ?? "تأیید MFA انجام نشد.");
     }
     setAccessToken(data.accessToken);
     setUser(data.user);
@@ -108,7 +197,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const value = useMemo(() => ({ user, accessToken, loading, login, activateRole, logout }), [user, accessToken, loading, login, activateRole, logout]);
+  const value = useMemo(() => ({
+    user,
+    accessToken,
+    loading,
+    login,
+    beginMfaSetup,
+    completeMfaSetup,
+    verifyMfa,
+    activateRole,
+    logout,
+  }), [
+    user,
+    accessToken,
+    loading,
+    login,
+    beginMfaSetup,
+    completeMfaSetup,
+    verifyMfa,
+    activateRole,
+    logout,
+  ]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

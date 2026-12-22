@@ -57,7 +57,8 @@
 - API و Web داخل container با UID غیر-root اجرا می‌شوند؛ `no-new-privileges` و حذف Linux capabilities غیرضروری فعال است. root filesystem مربوط به API و migration read-only است و فقط `/tmp` محدود writable می‌ماند.
 - در Production، startup validation secretهای قوی و بدون placeholder، تطابق گذرواژه `DATABASE_URL` با `POSTGRES_PASSWORD`، عدم استفاده از loopback، originهای HTTPS و SMTP معتبر را الزامی می‌کند. `WEB_PUBLIC_URL` باید یکی از `WEB_ORIGIN`ها باشد.
 - SMTP در حالت STARTTLS، TLS را اجباری می‌کند و حداقل TLS 1.2 را می‌پذیرد؛ implicit TLS نیز برای providerهایی که `SMTP_SECURE=true` دارند فعال است.
-- MFA برای مدیران.
+- MFA اجباری TOTP برای نقش‌های admin و support در Production؛ secret با AES-256-GCM رمز می‌شود، challenge پنج‌دقیقه‌ای و حداکثر پنج تلاش دارد، کد TOTP تکراری رد می‌شود و recovery codeها فقط به‌صورت SHA-256 hash و یک‌بارمصرف نگهداری می‌شوند. نشست refresh پس از MFA دارای `mfa_verified_at` است و access/refresh نشست‌های قدیمی یا بدون MFA رد می‌شوند.
+- بازیابی اضطراری فقط از طریق script اپراتوری با تأیید صریح، revoke همهٔ نشست‌ها و audit؛ endpoint عمومی برای خاموش‌کردن MFA وجود ندارد.
 - تست تحویل واقعی SMTP و پایش خطاهای ارسال ایمیل بازیابی.
 - SMS OTP با محدودیت تلاش و resend.
 - Provision واقعی S3: private bucket، CORS دقیق، Block Public Access، کمترین privilege، TLS، encryption-at-rest و staging lifecycle؛ سپس آزمون end-to-end واقعی.

@@ -5,6 +5,7 @@ function validProductionEnvironment(): Record<string, unknown> {
   return {
     NODE_ENV: 'production',
     JWT_ACCESS_SECRET: 'JwtSecret'.repeat(4),
+    MFA_ENCRYPTION_KEY: 'a1'.repeat(32),
     POSTGRES_PASSWORD: databasePassword,
     REDIS_PASSWORD: 'RedisPassword'.repeat(4),
     DATABASE_URL: `postgresql://karban:${databasePassword}@postgres:5432/karban`,
@@ -39,6 +40,16 @@ describe('production environment validation', () => {
     environment.JWT_ACCESS_SECRET = 'short-secret';
 
     expect(() => validateEnvironment(environment)).toThrow('JWT_ACCESS_SECRET must contain at least 32 bytes.');
+  });
+
+  it('requires an exact 32-byte hexadecimal key for privileged MFA secret encryption', () => {
+    const missing = validProductionEnvironment();
+    delete missing.MFA_ENCRYPTION_KEY;
+    expect(() => validateEnvironment(missing)).toThrow('MFA_ENCRYPTION_KEY is required in production.');
+
+    const malformed = validProductionEnvironment();
+    malformed.MFA_ENCRYPTION_KEY = 'REPLACE_WITH_64_HEX_CHARACTERS';
+    expect(() => validateEnvironment(malformed)).toThrow('MFA_ENCRYPTION_KEY must be exactly 64 hexadecimal characters.');
   });
 
   it('rejects unresolved placeholders in database and Redis secrets', () => {

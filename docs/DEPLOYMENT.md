@@ -34,6 +34,7 @@ openssl rand -hex 48
 - WEB_ORIGIN و WEB_PUBLIC_URL
 - SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, MAIL_FROM
 - COOKIE_SECURE=true
+- MFA_ENCRYPTION_KEY: دقیقاً ۳۲ بایت کلید AES-256-GCM با قالب hex؛ با `openssl rand -hex 32` تولید و مستقل از دیتابیس backup شود.
 - DATABASE_URL با همان گذرواژه PostgreSQL؛ گذرواژه باید حداقل ۳۲ بایت و با `POSTGRES_PASSWORD` دقیقاً یکسان باشد.
 - REDIS_URL با همان گذرواژه Redis
 
@@ -108,7 +109,24 @@ docker compose run --rm --no-deps --env-file /root/karban-admin.env api \
 shred -u /root/karban-admin.env
 ~~~
 
-فایل env موقت را در shell history یا log چاپ نکنید. بعد از ایجاد مدیر، MFA برای حساب‌های مدیریتی در نسخه بعدی باید اضافه شود.
+فایل env موقت را در shell history یا log چاپ نکنید. پس از ورود نخست، مدیر باید TOTP را ثبت و recovery codeها را در password manager یا محل امن ذخیره کند. حساب‌های admin و support در Production بدون MFA نمی‌توانند session ایجاد یا refresh کنند. در اولین ورود Production، sessionهای قدیمی فاقد `mfa_verified_at` باطل می‌شوند و ورود مجدد همراه با enrollment لازم است.
+
+### بازیابی اضطراری MFA مدیر
+
+اگر مدیر authenticator و همه recovery codeها را از دست داد، فقط اپراتور مجاز سرور می‌تواند MFA را reset کند. این عملیات تمام نشست‌های حساب را revoke می‌کند و در ورود بعدی enrollment جدید اجباری خواهد بود:
+
+~~~bash
+umask 077
+cat > /root/karban-mfa-reset.env <<'EOF'
+KARBAN_MFA_RESET_EMAIL=admin@YOUR_DOMAIN
+KARBAN_MFA_RESET_CONFIRM=RESET_MFA
+EOF
+docker compose run --rm --no-deps --env-file /root/karban-mfa-reset.env api \\
+  node apps/api/scripts/reset-privileged-mfa-prod.mjs
+shred -u /root/karban-mfa-reset.env
+~~~
+
+این script فقط حساب دارای نقش admin/support را می‌پذیرد، داده MFA/recovery/challenge را در یک transaction پاک می‌کند، تمام refresh sessionها را باطل و audit ثبت می‌کند. از آن به‌عنوان روش معمول غیرفعال‌کردن MFA استفاده نکنید. `MFA_ENCRYPTION_KEY` باید backup جداگانه و دسترسی محدود داشته باشد؛ بدون آن secretهای TOTP ذخیره‌شده قابل رمزگشایی نیستند.
 
 ## ۷. Seed
 

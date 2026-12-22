@@ -8,6 +8,9 @@ import { ResendVerificationDto } from './dto/resend-verification.dto.js';
 import { ActivateRoleDto } from './dto/activate-role.dto.js';
 import { RequestPasswordResetDto } from './dto/request-password-reset.dto.js';
 import { ResetPasswordDto } from './dto/reset-password.dto.js';
+import { MfaChallengeDto } from './dto/mfa-challenge.dto.js';
+import { MfaSetupCompleteDto } from './dto/mfa-setup-complete.dto.js';
+import { MfaVerifyDto } from './dto/mfa-verify.dto.js';
 import { JwtAuthGuard } from './jwt-auth.guard.js';
 import { CurrentUser, type AuthenticatedUser } from './current-user.decorator.js';
 import { Throttle } from '@nestjs/throttler';
@@ -59,6 +62,58 @@ export class AuthController {
       userAgent: request.headers['user-agent'],
       ipAddress: request.ip,
     });
+    if (result.mfaRequired) {
+      response.clearCookie(REFRESH_COOKIE, this.cookieOptions());
+      return result;
+    }
+    this.setRefreshCookie(response, result.refreshToken);
+    return { accessToken: result.accessToken, user: result.user };
+  }
+
+  @Post('mfa/setup')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  beginMfaSetup(@Body() dto: MfaChallengeDto) {
+    return this.auth.beginMfaSetup(dto.challengeToken);
+  }
+
+  @Post('mfa/enable')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  async completeMfaSetup(
+    @Body() dto: MfaSetupCompleteDto,
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const result = await this.auth.completeMfaSetup(dto.challengeToken, dto.code, {
+      userAgent: request.headers['user-agent'],
+      ipAddress: request.ip,
+    });
+    this.setRefreshCookie(response, result.refreshToken);
+    return {
+      accessToken: result.accessToken,
+      user: result.user,
+      recoveryCodes: result.recoveryCodes,
+    };
+  }
+
+  @Post('mfa/verify')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  async verifyMfa(
+    @Body() dto: MfaVerifyDto,
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const result = await this.auth.verifyMfaLogin(
+      dto.challengeToken,
+      dto.code,
+      dto.recoveryCode,
+      {
+        userAgent: request.headers['user-agent'],
+        ipAddress: request.ip,
+      },
+    );
     this.setRefreshCookie(response, result.refreshToken);
     return { accessToken: result.accessToken, user: result.user };
   }
@@ -71,12 +126,19 @@ export class AuthController {
       response.clearCookie(REFRESH_COOKIE, this.cookieOptions());
       throw new UnauthorizedException('نشست معتبر نیست.');
     }
-    const result = await this.auth.refresh(token, {
-      userAgent: request.headers['user-agent'],
-      ipAddress: request.ip,
-    });
-    this.setRefreshCookie(response, result.refreshToken);
-    return { accessToken: result.accessToken };
+    try {
+      const result = await this.auth.refresh(token, {
+        userAgent: request.headers['user-agent'],
+        ipAddress: request.ip,
+      });
+      this.setRefreshCookie(response, result.refreshToken);
+      return { accessToken: result.accessToken };
+    } catch (error) {
+      if (error instanceof UnauthorizedException) {
+        response.clearCookie(REFRESH_COOKIE, this.cookieOptions());
+      }
+      throw error;
+    }
   }
 
   @Post('logout')

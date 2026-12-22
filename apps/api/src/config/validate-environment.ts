@@ -166,6 +166,10 @@ export function validateEnvironment<T extends Environment>(input: T): T {
   validateStrongSecret(input, 'JWT_ACCESS_SECRET');
   validateStrongSecret(input, 'POSTGRES_PASSWORD');
   validateStrongSecret(input, 'REDIS_PASSWORD');
+  const mfaEncryptionKey = requiredString(input, 'MFA_ENCRYPTION_KEY');
+  if (!/^[a-fA-F0-9]{64}$/.test(mfaEncryptionKey)) {
+    throw new Error('MFA_ENCRYPTION_KEY must be exactly 64 hexadecimal characters.');
+  }
   validateDatabaseUrl(input);
 
   const origins = requiredString(input, 'WEB_ORIGIN')
