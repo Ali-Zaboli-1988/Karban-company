@@ -96,7 +96,7 @@ export default function Home() {
         <div className="container flex flex-wrap items-center justify-between gap-4">
           <div className="brand text-base"><span className="brand-mark !h-8 !w-8 !rounded-[10px] !text-base">ک</span><span>کاربان</span></div>
           <span>همراه کار؛ از مهارت تا فرصت.</span>
-          <div className="flex items-center gap-4"><Link href="/terms" className="hover:text-[#087e78]">شرایط استفاده</Link><Link href="/privacy" className="hover:text-[#087e78]">حریم خصوصی</Link><span>© کاربان — نسخه در حال توسعه</span></div>
+          <div className="flex items-center gap-4"><Link href="/terms" className="hover:text-[#087e78]">شرایط استفاده</Link><Link href="/privacy" className="hover:text-[#087e78]">حریم خصوصی</Link><Link href="/status" className="hover:text-[#087e78]">وضعیت سامانه</Link><span>© کاربان — نسخه در حال توسعه</span></div>
         </div>
       </footer>
     </main>

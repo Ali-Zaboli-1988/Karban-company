@@ -150,3 +150,11 @@ submitted → viewed → shortlisted → interview → offered → hired
 - DELETE /saved-searches/:id — حذف جستجوی متعلق به کاربر
 
 اعلان ایمیلی به‌صورت digest دوره‌ای برای ایمیل تأییدشده ارسال می‌شود؛ جستجوهای غیرفعال/حذف‌شده در صف پردازش باقی نمی‌مانند.
+
+
+### Health and status
+
+- GET /health — liveness ساده API
+- GET /health/ready — readiness برای orchestration؛ فقط `status: ready` برمی‌گرداند و جزئیات dependencyها را افشا نمی‌کند
+- GET /health/status — وضعیت عمومی تجمیعی `operational` یا `degraded` همراه زمان بررسی؛ DB، Redis، S3 و ClamAV را در پشت صحنه بررسی می‌کند اما جزئیات dependencyها را افشا نمی‌کند؛ نتیجه ۳۰ ثانیه cache می‌شود
+- صفحه عمومی: `/status` در وب، با بررسی خودکار هر ۶۰ ثانیه

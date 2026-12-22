@@ -31,6 +31,7 @@
 | Jobs | ایجاد، جستجو، جزئیات، ذخیره، پیشنهاد و انقضای دوره‌ای آگهی‌های منتشرشده |
 | Applications | درخواست استخدام، state machine و آمار تجمیعی employer بر اساس عضویت شرکت |
 | SavedSearches | CRUD مالک‌محور جستجو، digest ایمیلی زمان‌بندی‌شده و cursor/lease توزیع‌شده |
+| Health | liveness/readiness داخلی و وضعیت عمومی تجمیعی بدون افشای dependency details |
 | Messaging | گفت‌وگو و پیام |
 | Notifications | اعلان داخل برنامه |
 | Reports | گزارش تخلف |

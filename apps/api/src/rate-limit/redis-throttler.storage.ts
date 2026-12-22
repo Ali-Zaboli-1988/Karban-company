@@ -73,6 +73,13 @@ export class RedisThrottlerStorage implements ThrottlerStorage, OnModuleInit {
     return Boolean(this.redis);
   }
 
+  async checkConnection(): Promise<void> {
+    if (!this.redis || this.redis.status !== 'ready') {
+      throw new Error('Redis rate-limit storage is unavailable.');
+    }
+    await this.redis.ping();
+  }
+
   async onModuleInit(): Promise<void> {
     if (!this.redis) return;
     try {
