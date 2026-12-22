@@ -47,7 +47,7 @@ MIME ارسالی مرورگر به‌تنهایی قابل اعتماد نیس�
 این تنظیمات را در پنل provider یا با ابزار مدیریت همان provider انجام دهید؛ صرفاً مقداردهی `.env` bucket را امن نمی‌کند:
 
 - تمام گزینه‌های Public Access و public ACL را خاموش کنید. هیچ policy عمومی `GetObject` یا `PutObject` وجود نداشته باشد.
-- برای API فقط مجوزهای لازم روی همین bucket را بدهید: `HeadBucket`/`ListBucket` برای health check، `GetObject` برای HEAD/اسکن/copy source، `PutObject` برای upload و copy destination، و `DeleteObject` برای پاک‌سازی staging و فایل‌های جایگزین/آلوده.
+- برای API فقط مجوزهای لازم روی همین bucket را بدهید: `HeadBucket` برای health check، `ListBucket` محدود به prefixهای `staging/` و `private/` برای reconciliation (`ListObjectsV2`)، `GetObject` برای HEAD/اسکن/copy source، `PutObject` برای upload و copy destination، و `DeleteObject` برای پاک‌سازی staging و فایل‌های جایگزین/آلوده. دسترسی `ListBucket` نباید به bucketهای دیگر گسترش یابد.
 - از کلید مستقل staging/production استفاده کنید؛ دسترسی مدیریتی حساب provider را در API قرار ندهید.
 - رمزنگاری at-rest سمت provider را فعال کنید؛ اگر provider قابلیت versioning یا retention lock دارد، آن را با سیاست حذف/نگهداری حقوقی هماهنگ کنید.
 - lifecycle rule برای حذف خودکار `staging/` پس از ۱ روز تنظیم کنید و multipart uploadهای ناقص را نیز abort کنید. این rule جایگزین پاک‌سازی metadata در دیتابیس نیست.
@@ -91,7 +91,11 @@ Docker Compose از image رسمی `clamav/clamav:1.5_base` با volume پاید
 - هر نوبت حداکثر ۵۰ رکورد را به‌صورت ترتیبی پردازش می‌کند تا فشار حافظه/شبکه کنترل شود. قفل اجرای درون‌پردازه‌ای و update شرطی در DB از اجرای هم‌زمان و حذف فایل در صورت ازدست‌رفتن race جلوگیری می‌کنند.
 - رکوردهای `scanning` که بیش از ۱۰ دقیقه بدون تغییر مانده‌اند به `failed` برمی‌گردند؛ object قرنطینه‌شده حذف یا فعال نمی‌شود و درخواست می‌تواند دوباره تکمیل/اسکن شود. این حاشیه از timeout حداکثر ۱۲۰ ثانیه‌ای scanner بیشتر است.
 - `upload_pending` منقضی پس از بررسی شرطی به `rejected`/`failed` تغییر می‌کند و حذف staging آن best-effort انجام می‌شود. شکست حذف فقط هشدار بدون افشای object key ثبت می‌کند؛ lifecycle rule در bucket باید `staging/` را حداکثر پس از یک روز پاک کند.
-- این نسخه هنوز inventory کامل S3 را با DB تطبیق نمی‌دهد؛ objectهای private یتیم، حذف‌های ناموفق private و فایل‌های ردشده طبق retention هنوز نیازمند reconciliation و سیاست نگهداری مستقل‌اند. اسناد سالم در انتظار بازبینی و رزومه‌های فعال خودکار حذف نمی‌شوند.
+- Reconciliation فقط‌خواندنی در هر نوبت یک صفحه حداکثر ۱۰۰تایی از هر prefix مدیریت‌شدهٔ `staging/` و `private/` فهرست می‌کند و continuation token را در حافظهٔ همان process نگه می‌دارد. با restart، پیمایش از ابتدای prefix شروع می‌شود؛ این کار فقط کامل‌شدن inventory را عقب می‌اندازد و هیچ داده‌ای را حذف نمی‌کند.
+- کلیدهای موجود در `private_files.staging_object_key` و `private_files.object_key` مرجع محسوب می‌شوند؛ برای `private/` همچنین `candidate_profiles.resume_object_key` و `companies.logo_object_key` محافظت می‌شوند تا رزومه یا لوگوی legacy بدون رکورد فایل orphan تشخیص داده نشود.
+- فقط objectهایی که `LastModified` آن‌ها دست‌کم ۲۴ ساعت قدیمی است وارد شمارش candidate می‌شوند. تاریخ نامشخص و objectهای جدید صرفاً شمارش و کنار گذاشته می‌شوند. خروجی جداگانه orphan staging، staging باقی‌مانده برای رکوردهای تکمیل‌شده، orphan private، فایل‌های rejected/deleted نیازمند retention و legacy referenceهای محافظت‌شده را گزارش می‌کند.
+- **این نسخه هیچ objectی را در reconciliation حذف نمی‌کند.** candidateها فقط به‌صورت شمارش بدون ثبت key یا اطلاعات شخصی در log گزارش می‌شوند. حذف خودکار private object تنها پس از تصویب retention، inventory کامل و پایدار، بررسی دوبارهٔ DB درست قبل از حذف و آزمون restore/rollback قابل اضافه‌شدن است.
+- اسناد سالم در انتظار بازبینی و رزومه‌های فعال خودکار حذف نمی‌شوند. حذف حساب یا شرکت نیز تا زمان پیاده‌سازی و اثبات purge امن object storage نباید cascade شود.
 - حذف حساب یا شرکت تا زمانی که purge امن object storage پیاده‌سازی و اثبات نشده، نباید به‌صورت cascade دیتابیس باعث رهاشدن فایل بدون metadata شود؛ سیاست حذف حساب و چرخه نگهداری باید همراه با سرویس پاک‌سازی تکمیل شود.
 
 ## وضعیت آزمون فعلی

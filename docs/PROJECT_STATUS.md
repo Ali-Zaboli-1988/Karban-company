@@ -36,7 +36,7 @@
 |---|---|
 | API lint | موفق؛ صفر خطا و هشدار |
 | Web lint | موفق |
-| Unit tests | موفق؛ ۳۵ تست در ۹ فایل (شامل presigned URL، ClamAV protocol/config، production readiness، DI اسکنر و نگهداری فایل خصوصی) |
+| Unit tests | موفق؛ ۳۹ تست در ۹ فایل (شامل presigned URL، ListObjectsV2، ClamAV protocol/config، readiness، DI اسکنر و reconciliation فایل خصوصی) |
 | Password reset smoke | موفق؛ token یک‌بارمصرف، جایگزینی hash، ابطال همه نشست‌ها و رد token تکراری |
 | API build | موفق |
 | Web production build | موفق |
@@ -80,7 +80,7 @@
 4. فعال‌سازی OTP موبایل با provider داخلی و محدودیت نرخ.
 5. TLS، secretهای Production، اجرای Compose و استقرار staging.
 6. backup رمزنگاری‌شده خارج از VPS و تست restore واقعی.
-7. ~~job دوره‌ای پایه~~ انجام شد: درخواست‌های `upload_pending` منقضی رد و staging آن‌ها حذف می‌شود؛ scanهای `scanning` قدیمی‌تر از ۱۰ دقیقه به `failed` برمی‌گردند تا امکان تلاش مجدد امن داشته باشند. باقی‌مانده: S3 inventory/reconciliation برای objectهای یتیم و حذف‌های ناموفق، سیاست retention و حذف امن حساب/شرکت.
+7. ~~job دوره‌ای پایه و S3 reconciliation فقط‌خواندنی~~ انجام شد: uploadهای منقضی رد، scanهای stale بازیابی و یک صفحهٔ محدود از prefixهای `staging/` و `private/` در هر نوبت با DB تطبیق داده می‌شود. باقی‌مانده: cursor پایدار برای inventory کامل، سیاست retention، حذف امن و قابل‌ممیزی objectهای orphan، و فرایند حذف حساب/شرکت.
 8. بررسی امنیتی IDOR، RBAC، refresh rotation و upload.
 9. بازبینی حقوقی اسناد Terms/Privacy و انتقال داده برون‌مرزی.
 10. ~~اصلاح invariant انتشار~~ انجام شد؛ ۱۳ رکورد ناسازگار بدون حذف یا تغییر وضعیت از دسترس عمومی خارج شدند. بررسی و تأیید واقعی ۸ شرکت توسط ادمین همچنان لازم است.

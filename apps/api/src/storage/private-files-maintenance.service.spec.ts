@@ -1,5 +1,6 @@
 import type { ConfigService } from '@nestjs/config';
 import type { KarbanDatabase } from '../database/database.module.js';
+import { candidateProfiles, companies, privateFiles } from '../database/schema.js';
 import { PrivateFilesMaintenanceService } from './private-files-maintenance.service.js';
 import { S3StorageService } from './s3-storage.service.js';
 
@@ -45,11 +46,13 @@ function config(values: Record<string, string> = {}): ConfigService {
 function storage(options: { configured?: boolean; deleteFails?: boolean } = {}) {
   return {
     isConfigured: vi.fn(() => options.configured ?? true),
+    listObjectsPage: vi.fn(async () => ({ objects: [], isTruncated: false })),
     deleteObject: vi.fn(async () => {
       if (options.deleteFails) throw new Error('storage unavailable');
     }),
   } as unknown as S3StorageService & {
     isConfigured: ReturnType<typeof vi.fn>;
+    listObjectsPage: ReturnType<typeof vi.fn>;
     deleteObject: ReturnType<typeof vi.fn>;
   };
 }
@@ -137,6 +140,87 @@ describe('PrivateFilesMaintenanceService', () => {
     });
     expect(db.select).not.toHaveBeenCalled();
     expect(db.update).not.toHaveBeenCalled();
+  });
+
+  it('inspects managed S3 prefixes and protects DB, active resume, and company logo references', async () => {
+    const oldDate = new Date(Date.now() - 48 * 60 * 60 * 1000);
+    const recentDate = new Date();
+    const stagingObjects = [
+      { key: 'staging/orphan-old', lastModified: oldDate, size: 100 },
+      { key: 'staging/pending-old', lastModified: oldDate, size: 100 },
+      { key: 'staging/completed-old', lastModified: oldDate, size: 100 },
+      { key: 'staging/recent-orphan', lastModified: recentDate, size: 100 },
+      { key: 'staging/unknown-date', size: 100 },
+    ];
+    const privateObjects = [
+      { key: 'private/orphan-old', lastModified: oldDate, size: 100 },
+      { key: 'private/active-row', lastModified: oldDate, size: 100 },
+      { key: 'private/deleted-row', lastModified: oldDate, size: 100 },
+      { key: 'private/deleted-but-current-resume', lastModified: oldDate, size: 100 },
+      { key: 'private/legacy-resume', lastModified: oldDate, size: 100 },
+      { key: 'private/legacy-logo', lastModified: oldDate, size: 100 },
+      { key: 'private/recent-orphan', lastModified: recentDate, size: 100 },
+    ];
+
+    const rowsByTable = new Map<unknown, unknown[]>([
+      [privateFiles, [
+        { stagingObjectKey: 'staging/pending-old', objectKey: null, status: 'upload_pending' },
+        { stagingObjectKey: 'staging/completed-old', objectKey: 'private/active-row', status: 'approved' },
+        { stagingObjectKey: 'staging/other', objectKey: 'private/deleted-row', status: 'deleted' },
+        { stagingObjectKey: 'staging/old', objectKey: 'private/deleted-but-current-resume', status: 'deleted' },
+      ]],
+      [candidateProfiles, [
+        { objectKey: 'private/legacy-resume' },
+        { objectKey: 'private/deleted-but-current-resume' },
+      ]],
+      [companies, [{ objectKey: 'private/legacy-logo' }]],
+    ]);
+    const db = {
+      select: vi.fn(() => ({
+        from: (table: unknown) => ({
+          where: async () => rowsByTable.get(table) ?? [],
+        }),
+      })),
+    };
+
+    const listObjectsPage = vi.fn(async (input: {
+      prefix: 'staging/' | 'private/';
+      continuationToken?: string;
+    }) => input.prefix === 'staging/'
+      ? { objects: stagingObjects, isTruncated: true, nextContinuationToken: 'staging-next-page' }
+      : { objects: privateObjects, isTruncated: false });
+    const deleteObject = vi.fn(async () => undefined);
+    const objectStorage = {
+      isConfigured: vi.fn(() => true),
+      listObjectsPage,
+      deleteObject,
+    } as unknown as S3StorageService;
+    const service = new PrivateFilesMaintenanceService(
+      db as unknown as KarbanDatabase,
+      objectStorage,
+      config(),
+    );
+
+    const result = await service.reconcileObjectPageOnce();
+
+    expect(result).toEqual({
+      pagesScanned: 2,
+      objectsInspected: 12,
+      orphanStagingCandidates: 1,
+      staleStagingMetadataCandidates: 1,
+      orphanPrivateCandidates: 1,
+      privateObjectsForRetention: 1,
+      legacyProtectedObjects: 2,
+      recentObjectsSkipped: 2,
+      unknownAgeObjectsSkipped: 1,
+    });
+    expect(deleteObject).not.toHaveBeenCalled();
+
+    await service.reconcileObjectPageOnce();
+    expect(listObjectsPage.mock.calls[2]?.[0]).toMatchObject({
+      prefix: 'staging/',
+      continuationToken: 'staging-next-page',
+    });
   });
 
   it('defaults to production-only scheduling and supports an explicit development override', () => {

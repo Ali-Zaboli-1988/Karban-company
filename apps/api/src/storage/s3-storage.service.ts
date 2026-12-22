@@ -4,6 +4,7 @@ import {
   GetObjectCommand,
   HeadBucketCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
   type GetObjectCommandOutput,
@@ -18,6 +19,18 @@ export type StorageObjectHead = {
   contentType?: string;
   metadata?: Record<string, string>;
   etag?: string;
+};
+
+export type StorageObjectSummary = {
+  key: string;
+  lastModified?: Date;
+  size?: number;
+};
+
+export type StorageObjectPage = {
+  objects: StorageObjectSummary[];
+  nextContinuationToken?: string;
+  isTruncated: boolean;
 };
 
 @Injectable()
@@ -173,6 +186,41 @@ export class S3StorageService implements OnModuleDestroy {
       ResponseContentDisposition: `attachment; filename="${safeAsciiName}"; filename*=UTF-8''${encodedName}`,
       ResponseCacheControl: 'private, no-store, max-age=0',
     }), { expiresIn: this.downloadUrlTtlSeconds });
+  }
+
+  async listObjectsPage(input: {
+    prefix: 'staging/' | 'private/';
+    continuationToken?: string;
+    maxKeys?: number;
+  }): Promise<StorageObjectPage> {
+    const { client, bucket } = this.requireConfiguration();
+    const maxKeys = input.maxKeys ?? 100;
+    if (!Number.isInteger(maxKeys) || maxKeys < 1 || maxKeys > 1000) {
+      throw new Error('S3 listing maxKeys must be an integer between 1 and 1000.');
+    }
+
+    const result = await client.send(new ListObjectsV2Command({
+      Bucket: bucket,
+      Prefix: input.prefix,
+      ContinuationToken: input.continuationToken,
+      MaxKeys: maxKeys,
+    }));
+
+    const objects = (result.Contents ?? []).flatMap((item) =>
+      item.Key ? [{ key: item.Key, lastModified: item.LastModified, size: item.Size }] : [],
+    );
+
+    if (result.IsTruncated && !result.NextContinuationToken) {
+      throw new Error('S3 returned a truncated listing without a continuation token.');
+    }
+
+    return {
+      objects,
+      isTruncated: result.IsTruncated ?? false,
+      ...(result.IsTruncated && result.NextContinuationToken
+        ? { nextContinuationToken: result.NextContinuationToken }
+        : {}),
+    };
   }
 
   async deleteObject(key: string): Promise<void> {

@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { ListObjectsV2Command } from '@aws-sdk/client-s3';
+import { describe, expect, it, vi } from 'vitest';
 import type { ConfigService } from '@nestjs/config';
 import { ServiceUnavailableException } from '@nestjs/common';
 import { S3StorageService } from './s3-storage.service.js';
@@ -81,6 +82,58 @@ describe('S3StorageService configuration', () => {
     expect(signedHeaders.split(';')).toEqual(expect.arrayContaining([
       'content-length', 'content-type', 'x-amz-meta-fileid', 'x-amz-meta-ownerid', 'x-amz-meta-purpose',
     ]));
+    await storage.onModuleDestroy();
+  });
+
+  it('lists a bounded page only under an approved private prefix', async () => {
+    const storage = new S3StorageService(fakeConfig(validStorageConfig));
+    const client = (storage as unknown as {
+      client: { send: (command: unknown) => Promise<unknown> };
+    }).client;
+    const send = vi.spyOn(client, 'send').mockResolvedValue({
+      Contents: [
+        { Key: 'private/candidate_resume/file-a', LastModified: new Date('2026-01-01T00:00:00.000Z'), Size: 100 },
+        { LastModified: new Date('2026-01-01T00:00:00.000Z'), Size: 0 },
+      ],
+      IsTruncated: true,
+      NextContinuationToken: 'next-page-token',
+    });
+
+    const result = await storage.listObjectsPage({
+      prefix: 'private/',
+      continuationToken: 'previous-page-token',
+      maxKeys: 25,
+    });
+
+    expect(result).toEqual({
+      objects: [{
+        key: 'private/candidate_resume/file-a',
+        lastModified: new Date('2026-01-01T00:00:00.000Z'),
+        size: 100,
+      }],
+      isTruncated: true,
+      nextContinuationToken: 'next-page-token',
+    });
+    expect(send).toHaveBeenCalledOnce();
+    expect(send.mock.calls[0]?.[0]).toBeInstanceOf(ListObjectsV2Command);
+    await storage.onModuleDestroy();
+  });
+
+  it('rejects unbounded or invalid S3 listing page sizes', async () => {
+    const storage = new S3StorageService(fakeConfig(validStorageConfig));
+    await expect(storage.listObjectsPage({ prefix: 'staging/', maxKeys: 1001 }))
+      .rejects.toThrow('S3 listing maxKeys must be an integer between 1 and 1000.');
+    await storage.onModuleDestroy();
+  });
+
+  it('rejects truncated S3 pages without a continuation token', async () => {
+    const storage = new S3StorageService(fakeConfig(validStorageConfig));
+    const client = (storage as unknown as {
+      client: { send: (command: unknown) => Promise<unknown> };
+    }).client;
+    vi.spyOn(client, 'send').mockResolvedValue({ Contents: [], IsTruncated: true });
+    await expect(storage.listObjectsPage({ prefix: 'staging/' }))
+      .rejects.toThrow('S3 returned a truncated listing without a continuation token.');
     await storage.onModuleDestroy();
   });
 
