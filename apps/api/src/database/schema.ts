@@ -62,6 +62,7 @@ export const refreshSessions = pgTable('refresh_sessions', {
 }, (t) => [
   uniqueIndex('refresh_sessions_token_hash_uq').on(t.tokenHash),
   index('refresh_sessions_user_expiry_idx').on(t.userId, t.expiresAt),
+  index('refresh_sessions_expires_idx').on(t.expiresAt),
 ]);
 
 export const emailVerificationTokens = pgTable('email_verification_tokens', {
@@ -74,6 +75,7 @@ export const emailVerificationTokens = pgTable('email_verification_tokens', {
 }, (t) => [
   uniqueIndex('email_verification_token_hash_uq').on(t.tokenHash),
   index('email_verification_user_expiry_idx').on(t.userId, t.expiresAt),
+  index('email_verification_tokens_expires_idx').on(t.expiresAt),
 ]);
 
 export const passwordResetTokens = pgTable('password_reset_tokens', {
@@ -229,6 +231,7 @@ export const jobs = pgTable('jobs', {
 }, (t) => [
   uniqueIndex('jobs_slug_uq').on(t.slug),
   index('jobs_status_published_idx').on(t.status, t.publishedAt),
+  index('jobs_status_expires_idx').on(t.status, t.expiresAt),
   index('jobs_city_type_idx').on(t.city, t.employmentType),
   index('jobs_company_status_idx').on(t.companyId, t.status),
   index('jobs_category_idx').on(t.categoryId),
@@ -368,6 +371,7 @@ export const mfaLoginChallenges = pgTable('mfa_login_challenges', {
 }, (t) => [
   uniqueIndex('mfa_login_challenges_token_hash_uq').on(t.tokenHash),
   index('mfa_login_challenges_user_expiry_idx').on(t.userId, t.expiresAt),
+  index('mfa_login_challenges_expires_idx').on(t.expiresAt),
 ]);
 
 export const mfaRecoveryCodes = pgTable('mfa_recovery_codes', {

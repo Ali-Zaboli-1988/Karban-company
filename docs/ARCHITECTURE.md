@@ -23,12 +23,12 @@
 
 | ماژول | مسئولیت |
 |---|---|
-| Auth | ثبت‌نام، ورود، تأیید ایمیل، refresh rotation، logout |
+| Auth | ثبت‌نام، ورود، تأیید ایمیل، refresh rotation، logout و پاک‌سازی دوره‌ای token/session منقضی |
 | Email | ارسال ایمیل تأیید از طریق SMTP؛ نیازمند تنظیم Production |
 | Candidates | پروفایل و مهارت |
 | Companies | پروفایل شرکت و عضویت |
 | Taxonomy | فهرست عمومی دسته‌ها/مهارت‌های فعال، مدیریت admin، soft deactivation و اعتبارسنجی انتخاب مهارت |
-| Jobs | ایجاد، جستجو، جزئیات، ذخیره و پیشنهاد |
+| Jobs | ایجاد، جستجو، جزئیات، ذخیره، پیشنهاد و انقضای دوره‌ای آگهی‌های منتشرشده |
 | Applications | درخواست استخدام، state machine و آمار تجمیعی employer بر اساس عضویت شرکت |
 | Messaging | گفت‌وگو و پیام |
 | Notifications | اعلان داخل برنامه |

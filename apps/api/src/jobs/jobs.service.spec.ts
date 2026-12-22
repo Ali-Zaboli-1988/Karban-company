@@ -49,16 +49,34 @@ function createJobsHarness(
       })),
     };
   });
+  const txInsertValues: unknown[] = [];
   const txInsert = vi.fn(() => ({
-    values: vi.fn(() => Object.assign(Promise.resolve([]), {
-      returning: vi.fn(async () => [{ id: 'job-1', slug: 'job-1', status: 'pending_review' }]),
-    })),
+    values: vi.fn((values: unknown) => {
+      txInsertValues.push(values);
+      return Object.assign(Promise.resolve([]), {
+        returning: vi.fn(async () => [{ id: 'job-1', slug: 'job-1', status: 'pending_review' }]),
+      });
+    }),
   }));
   const tx = { select: txSelect, insert: txInsert };
   const transaction = vi.fn(async (callback: (value: unknown) => Promise<unknown>) => callback(tx));
   const db = { select: dbSelect, transaction } as unknown as KarbanDatabase;
-  return { db, txSelect, txInsert, transaction };
+  return { db, txSelect, txInsert, txInsertValues, transaction };
 }
+
+describe('JobsService publication lifetime', () => {
+  it('does not start the 30-day expiry clock before moderation approval', async () => {
+    const harness = createJobsHarness([]);
+    const service = new JobsService(harness.db);
+    const input = {
+      title: 'مهندس نرم‌افزار', description: 'شرح آگهی معتبر', requirements: 'شرایط معتبر',
+      employmentType: 'full_time', workplaceMode: 'remote',
+    } as CreateJobDto;
+
+    await expect(service.create('employer-1', input)).resolves.toMatchObject({ status: 'pending_review' });
+    expect(harness.txInsertValues[0]).toMatchObject({ status: 'pending_review', expiresAt: null });
+  });
+});
 
 describe('JobsService taxonomy validation', () => {
   it('rejects a skill assigned to an inactive category inside the job transaction', async () => {

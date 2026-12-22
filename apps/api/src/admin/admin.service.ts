@@ -89,10 +89,14 @@ export class AdminService {
         throw new ConflictException('پیش از انتشار آگهی، شرکت باید تأیید شود.');
       }
 
+      const now = new Date();
+      const publishedAt = input.action === 'approve' ? now : null;
+      const expiresAt = publishedAt ? new Date(publishedAt.getTime() + 30 * 24 * 60 * 60 * 1000) : null;
       const [updated] = await tx.update(jobs).set({
         status: nextStatus,
-        publishedAt: input.action === 'approve' ? new Date() : null,
-        updatedAt: new Date(),
+        publishedAt,
+        expiresAt,
+        updatedAt: now,
       }).where(and(
         eq(jobs.id, jobId),
         eq(jobs.status, 'pending_review'),
@@ -106,7 +110,7 @@ export class AdminService {
         action: input.action === 'approve' ? 'job.approved' : 'job.rejected',
         entityType: 'job',
         entityId: jobId,
-        metadata: { reason: input.reason ?? null, previousStatus: job.status, nextStatus },
+        metadata: { reason: input.reason ?? null, previousStatus: job.status, nextStatus, expiresAt: expiresAt?.toISOString() ?? null },
         ipAddress,
       });
 

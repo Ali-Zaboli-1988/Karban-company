@@ -137,3 +137,6 @@ submitted → viewed → shortlisted → interview → offered → hired
 - PATCH /admin/support/tickets/:id — { status: open | in_progress | resolved | closed }
 
 مسیرهای مدیریتی عادی به نقش admin نیاز دارند؛ صف و گفت‌وگوی `/admin/support/tickets` برای admin و support است. مسیرهای `/support/tickets/:id/messages` فقط مالک تیکت را می‌پذیرند. تخصیص، تغییر وضعیت و پاسخ staff در audit_logs ثبت می‌شوند. دسته و مهارت حذف فیزیکی نمی‌شوند؛ غیرفعال‌سازی، ارتباط‌های تاریخی آگهی و پروفایل را حفظ می‌کند.
+
+
+مهلت انتشار آگهی پس از تأیید مدیر ۳۰ روز است. آگهی‌های منقضی از جستجوی عمومی حذف می‌شوند و maintenance job وضعیت آن‌ها را به `expired` تغییر می‌دهد.

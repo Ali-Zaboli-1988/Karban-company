@@ -2,7 +2,7 @@ import {
   BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException,
 } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
-import { and, count, desc, eq, gt, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gt, ilike, inArray, or, sql } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
 import {
@@ -73,7 +73,7 @@ export class JobsService {
         salaryIsNegotiable: input.salaryIsNegotiable ?? false,
         experienceMinYears: input.experienceMinYears ?? 0,
         status: 'pending_review',
-        expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        expiresAt: null,
       }).returning({ id: jobs.id, slug: jobs.slug, status: jobs.status });
       if (input.skillIds?.length) {
         await tx.insert(jobSkills).values(input.skillIds.map((skillId) => ({
@@ -90,7 +90,7 @@ export class JobsService {
     const filters = [
       eq(jobs.status, 'published'),
       eq(companies.verificationStatus, 'verified'),
-      or(isNull(jobs.expiresAt), gt(jobs.expiresAt, new Date())),
+      or(eq(jobs.isDemo, true), gt(jobs.expiresAt, new Date())),
     ];
     if (query.q?.trim()) filters.push(ilike(jobs.normalizedSearch, '%' + escapeLike(normalizePersian(query.q)) + '%'));
     if (query.city?.trim()) filters.push(ilike(jobs.city, '%' + escapeLike(normalizePersian(query.city)) + '%'));
@@ -146,7 +146,7 @@ export class JobsService {
         eq(savedJobs.candidateId, userId),
         eq(jobs.status, 'published'),
         eq(companies.verificationStatus, 'verified'),
-        or(isNull(jobs.expiresAt), gt(jobs.expiresAt, new Date())),
+        or(eq(jobs.isDemo, true), gt(jobs.expiresAt, new Date())),
       ))
       .orderBy(desc(savedJobs.createdAt));
   }
@@ -199,7 +199,7 @@ export class JobsService {
         eq(jobs.slug, slug),
         eq(jobs.status, 'published'),
         eq(companies.verificationStatus, 'verified'),
-        or(isNull(jobs.expiresAt), gt(jobs.expiresAt, new Date())),
+        or(eq(jobs.isDemo, true), gt(jobs.expiresAt, new Date())),
       ))
       .limit(1);
     if (!row) throw new NotFoundException('آگهی پیدا نشد.');
@@ -224,7 +224,7 @@ export class JobsService {
           eq(jobs.id, jobId),
           eq(jobs.status, 'published'),
           eq(companies.verificationStatus, 'verified'),
-          or(isNull(jobs.expiresAt), gt(jobs.expiresAt, new Date())),
+          or(eq(jobs.isDemo, true), gt(jobs.expiresAt, new Date())),
         ))
         .for('update')
         .limit(1);
@@ -257,7 +257,7 @@ export class JobsService {
         eq(jobs.id, jobId),
         eq(jobs.status, 'published'),
         eq(companies.verificationStatus, 'verified'),
-        or(isNull(jobs.expiresAt), gt(jobs.expiresAt, new Date())),
+        or(eq(jobs.isDemo, true), gt(jobs.expiresAt, new Date())),
       )).limit(1);
     if (!job) throw new NotFoundException('آگهی پیدا نشد.');
     await this.db.insert(savedJobs).values({ candidateId: userId, jobId }).onConflictDoNothing();
@@ -294,7 +294,7 @@ export class JobsService {
         inArray(jobs.id, ids),
         eq(jobs.status, 'published'),
         eq(companies.verificationStatus, 'verified'),
-        or(isNull(jobs.expiresAt), gt(jobs.expiresAt, new Date())),
+        or(eq(jobs.isDemo, true), gt(jobs.expiresAt, new Date())),
       ));
     return { data: rows.map((row) => ({ ...row, matchingSkills: scores.get(row.id) ?? 0 }))
       .sort((a, b) => b.matchingSkills - a.matchingSkills) };

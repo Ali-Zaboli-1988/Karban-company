@@ -6,6 +6,7 @@ import { AuthService } from './auth.service.js';
 import { JwtAuthGuard } from './jwt-auth.guard.js';
 import { RolesGuard } from './roles.guard.js';
 import { EmailService } from '../email/email.service.js';
+import { AuthMaintenanceService } from './auth-maintenance.service.js';
 
 @Module({
   imports: [
@@ -24,7 +25,7 @@ import { EmailService } from '../email/email.service.js';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtAuthGuard, RolesGuard, EmailService],
+  providers: [AuthService, AuthMaintenanceService, JwtAuthGuard, RolesGuard, EmailService],
   exports: [AuthService, JwtAuthGuard, RolesGuard, JwtModule],
 })
 export class AuthModule {}

@@ -77,8 +77,10 @@ describe('AdminService job review concurrency', () => {
     expect(harness.updateValues).toHaveLength(1);
     expect(harness.updateValues[0]).toMatchObject({
       table: jobs,
-      values: { status: 'published' },
+      values: { status: 'published', publishedAt: expect.any(Date), expiresAt: expect.any(Date) },
     });
+    const publication = harness.updateValues[0].values as { publishedAt: Date; expiresAt: Date };
+    expect(publication.expiresAt.getTime() - publication.publishedAt.getTime()).toBe(30 * 24 * 60 * 60 * 1000);
     expect(harness.auditValues).toHaveLength(1);
     expect(harness.auditValues[0]).toMatchObject({
       table: auditLogs,

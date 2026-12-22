@@ -105,5 +105,12 @@ Docker Compose از image رسمی `clamav/clamav:1.5_base` با volume پاید
 - Unit tests مربوط به اعتبارسنجی پیکربندی S3، TTLها و امضای Content-Length/Content-Type/metadata اجرا شده‌اند.
 - Production readiness در صورت نبود S3 یا ClamAV یا عدم پاسخ‌گویی آن‌ها fail-closed می‌شود؛ در development این وابستگی‌ها اختیاری‌اند.
 - Unit tests مربوط به پروتکل ClamAV با یک سرور TCP آزمایشی (fake daemon) اجرا شده‌اند.
-- Migrationهای `0007_private_files.sql` تا `0013_support_ticket_messages.sql` در مخزن موجودند. Migration `0011_private_file_maintenance_state.sql` جدول پایدار cursorهای reconciliation، Migration `0012_privileged_user_mfa.sql` جداول/فیلدهای MFA و Migration `0013_support_ticket_messages.sql` تاریخچه پیام‌های پشتیبانی و backfill پیام‌های اولیه را اضافه می‌کند. اجرای migrationها در CI روی PostgreSQL واقعی آزمایش می‌شود؛ هیچ migrationی روی VPS یا دیتابیس Production اجرا نشده است و پیش از استقرار باید وضعیت migration مقصد جداگانه بررسی و سپس با برنامهٔ پشتیبان‌گیری اجرا شود.
+- Migrationهای `0007_private_files.sql` تا `0014_expiry_maintenance_indexes.sql` در مخزن موجودند. Migration `0011_private_file_maintenance_state.sql` جدول پایدار cursorهای reconciliation، Migration `0012_privileged_user_mfa.sql` جداول/فیلدهای MFA و Migration `0013_support_ticket_messages.sql` تاریخچه پیام‌های پشتیبانی و backfill پیام‌های اولیه را اضافه می‌کند؛ Migration `0014_expiry_maintenance_indexes.sql` indexهای زمان انقضا و اصلاح مهلت انتشار آگهی را اضافه می‌کند. اجرای migrationها در CI روی PostgreSQL واقعی آزمایش می‌شود؛ هیچ migrationی روی VPS یا دیتابیس Production اجرا نشده است و پیش از استقرار باید وضعیت migration مقصد جداگانه بررسی و سپس با برنامهٔ پشتیبان‌گیری اجرا شود.
 - **اتصال به bucket واقعی، CORS واقعی مرورگر، انتقال end-to-end فایل و daemon واقعی ClamAV هنوز در این محیط آزمایش نشده‌اند.** پیش از استفاده عملی باید provider انتخاب، credentials محدود ساخته، CORS تنظیم و یک PDF آزمایشی غیرحساس از ابتدا تا انتها در staging بارگذاری، اسکن، دانلود و حذف شود.
+
+
+## دوره‌های نگهداری مرتبط با پایگاه داده
+
+- `JobsMaintenanceService` در Production به‌صورت پیش‌فرض هر ۱۵ دقیقه اجرا می‌شود؛ حداکثر ۵ batch با اندازه پیش‌فرض ۵۰. انقضای آگهی از زمان انتشار تأییدشده آغاز می‌شود و تغییر وضعیت، اعلان و audit در یک transaction انجام می‌شود.
+- `AuthMaintenanceService` در Production به‌صورت پیش‌فرض هر ۶ ساعت اجرا می‌شود؛ رکوردهای refresh session، email verification، password reset و MFA challenge فقط پس از ۳۰ روز از زمان expiry و در batch محدود حذف می‌شوند.
+- هر دو سرویس با `FOR UPDATE SKIP LOCKED` بین replicaها هماهنگ می‌شوند. این تغییرات فقط در repo و CI هستند؛ هیچ migration یا scheduler روی VPS/Production اجرا نشده است.
