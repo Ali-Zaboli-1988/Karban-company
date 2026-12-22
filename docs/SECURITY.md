@@ -53,6 +53,8 @@
 
 ## کنترل‌های ضروری پیش از Production
 - HTTPS اجباری، HSTS پس از فعال‌سازی TLS و cookie Secure.
+- در Production، startup validation secretهای قوی و بدون placeholder، تطابق گذرواژه `DATABASE_URL` با `POSTGRES_PASSWORD`، عدم استفاده از loopback، originهای HTTPS و SMTP معتبر را الزامی می‌کند. `WEB_PUBLIC_URL` باید یکی از `WEB_ORIGIN`ها باشد.
+- SMTP در حالت STARTTLS، TLS را اجباری می‌کند و حداقل TLS 1.2 را می‌پذیرد؛ implicit TLS نیز برای providerهایی که `SMTP_SECURE=true` دارند فعال است.
 - MFA برای مدیران.
 - تست تحویل واقعی SMTP و پایش خطاهای ارسال ایمیل بازیابی.
 - SMS OTP با محدودیت تلاش و resend.

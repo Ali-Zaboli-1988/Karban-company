@@ -34,8 +34,10 @@ openssl rand -hex 48
 - WEB_ORIGIN و WEB_PUBLIC_URL
 - SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, MAIL_FROM
 - COOKIE_SECURE=true
-- DATABASE_URL با همان گذرواژه PostgreSQL
+- DATABASE_URL با همان گذرواژه PostgreSQL؛ گذرواژه باید حداقل ۳۲ بایت و با `POSTGRES_PASSWORD` دقیقاً یکسان باشد.
 - REDIS_URL با همان گذرواژه Redis
+
+API در Production هنگام startup placeholderها، secretهای ضعیف، hostهای loopback، originهای غیر HTTPS و تنظیمات ناقص SMTP را رد می‌کند. `WEB_PUBLIC_URL` باید یکی از originهای `WEB_ORIGIN` باشد. برای SMTP روی پورت‌هایی مانند 587، `SMTP_SECURE=false` به معنی STARTTLS اجباری با حداقل TLS 1.2 است؛ برای implicit TLS (معمولاً پورت 465)، `SMTP_SECURE=true` بگذارید. نام کاربری و گذرواژه SMTP در Production هر دو الزامی‌اند.
 
 هیچ secret واقعی را در Git، پیام‌رسان، issue یا log قرار ندهید.
 
