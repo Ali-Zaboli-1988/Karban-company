@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { TaxonomyManagement } from "./taxonomy-management";
+import { SupportQueue } from "./support-queue";
 
 const API = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000/api/v1";
 type Summary = { users: number; jobs: number; pendingJobs: number; pendingCompanies: number };
@@ -20,15 +21,13 @@ type PendingCompany = {
 };
 type CompanyDocument = { id: string; originalFilename: string; contentType: string; sizeBytes: number; status: string; scanStatus: string; createdAt: string; ownerUserId: string };
 type AdminReport = { id: string; reason: string; details: string | null; reporterEmail: string; jobTitle: string | null; companyName: string | null; createdAt: string };
-type AdminTicket = { id: string; subject: string; body: string; status: string; priority: string; userEmail: string; createdAt: string };
 
-export function AdminDashboard({ token }: { token: string }) {
+export function AdminDashboard({ token, userId }: { token: string; userId: string }) {
   const headers = useMemo(() => ({ Authorization: "Bearer " + token, "Content-Type": "application/json" }), [token]);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [jobs, setJobs] = useState<PendingJob[]>([]);
   const [companies, setCompanies] = useState<PendingCompany[]>([]);
   const [reports, setReports] = useState<AdminReport[]>([]);
-  const [tickets, setTickets] = useState<AdminTicket[]>([]);
   const [companyDocuments, setCompanyDocuments] = useState<Record<string, CompanyDocument[]>>({});
   const [documentsBusyId, setDocumentsBusyId] = useState("");
   const [error, setError] = useState("");
@@ -38,21 +37,19 @@ export function AdminDashboard({ token }: { token: string }) {
   const [jobReasons, setJobReasons] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
-    const [summaryRes, jobsRes, companiesRes, reportsRes, ticketsRes] = await Promise.all([
+    const [summaryRes, jobsRes, companiesRes, reportsRes] = await Promise.all([
       fetch(API + "/admin/overview", { headers }),
       fetch(API + "/admin/jobs/pending", { headers }),
       fetch(API + "/admin/companies/pending", { headers }),
       fetch(API + "/admin/reports", { headers }),
-      fetch(API + "/admin/support/tickets", { headers }),
     ]);
-    for (const response of [summaryRes, jobsRes, companiesRes, reportsRes, ticketsRes]) {
+    for (const response of [summaryRes, jobsRes, companiesRes, reportsRes]) {
       if (!response.ok) throw new Error("دریافت اطلاعات پنل مدیریت ناموفق بود.");
     }
     setSummary(await summaryRes.json() as Summary);
     setJobs(await jobsRes.json() as PendingJob[]);
     setCompanies(await companiesRes.json() as PendingCompany[]);
     setReports(await reportsRes.json() as AdminReport[]);
-    setTickets(await ticketsRes.json() as AdminTicket[]);
   }, [headers]);
 
   useEffect(() => { void Promise.resolve().then(load).catch((cause) => setError(cause instanceof Error ? cause.message : "خطا در بارگذاری.")); }, [load]);
@@ -127,16 +124,6 @@ export function AdminDashboard({ token }: { token: string }) {
     finally { setBusyId(""); }
   }
 
-  async function updateTicket(id: string, status: "in_progress" | "resolved") {
-    setBusyId(id); setError(""); setMessage("");
-    try {
-      const response = await fetch(API + "/admin/support/tickets/" + id, { method: "PATCH", headers, body: JSON.stringify({ status }) });
-      const data = await response.json() as { message?: string };
-      if (!response.ok) throw new Error(data.message ?? "به‌روزرسانی تیکت ناموفق بود.");
-      setMessage("وضعیت تیکت به‌روزرسانی شد."); await load();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "خطا."); }
-    finally { setBusyId(""); }
-  }
 
   return <section className="container py-10">
     <div className="eyebrow">مدیریت کاربان</div><h1 className="mt-4 text-3xl font-extrabold">مرکز کنترل و بازبینی</h1>
@@ -147,6 +134,7 @@ export function AdminDashboard({ token }: { token: string }) {
       {[["کاربران", summary?.users], ["کل آگهی‌ها", summary?.jobs], ["آگهی در صف", summary?.pendingJobs], ["شرکت در صف", summary?.pendingCompanies]].map(([label, value]) => <article key={String(label)} className="rounded-2xl border border-[#e5edeb] bg-white p-5"><div className="text-xs text-[#819096]">{label}</div><div className="mt-2 text-2xl font-extrabold">{value === undefined ? "—" : new Intl.NumberFormat("fa-IR").format(Number(value))}</div></article>)}
     </div>
     <TaxonomyManagement token={token} />
+    <SupportQueue token={token} userId={userId} role="admin" />
     <section className="mt-8 rounded-2xl border border-[#e5edeb] bg-white p-6">
       <div className="flex items-center justify-between"><h2 className="text-lg font-extrabold">تأیید شرکت‌ها</h2><span className="text-xs text-[#819096]">{companies.length} مورد</span></div>
       <div className="mt-4 space-y-3">{companies.map((company) => <article key={company.id} className="rounded-xl bg-[#f7faf9] p-4"><div className="font-bold">{company.name}</div><div className="mt-1 text-xs text-[#647780]">{company.industry ?? "حوزه نامشخص"} · {company.sizeRange ?? "اندازه نامشخص"} · {[company.city, company.province].filter(Boolean).join("، ") || "مکان نامشخص"}</div><div className="mt-2 flex flex-wrap items-center gap-3"><span className="text-xs text-[#647780]">{company.verificationDocumentCount} مدرک سالم و آماده بررسی</span><button type="button" disabled={documentsBusyId === company.id} onClick={() => void loadCompanyDocuments(company.id)} className="text-xs font-bold text-[#087e78]">{documentsBusyId === company.id ? "در حال دریافت..." : "مشاهده مدارک"}</button></div>{companyDocuments[company.id] && <div className="mt-3 space-y-2 rounded-lg border border-[#e5edeb] bg-white p-3">{companyDocuments[company.id].map((document) => <div key={document.id} className="flex flex-wrap items-center justify-between gap-2 text-xs"><span>{document.originalFilename} · {document.scanStatus === "clean" ? "اسکن سالم" : document.scanStatus === "infected" ? "ناسالم" : "در انتظار اسکن"} · {document.status}</span>{document.scanStatus === "clean" && document.status !== "rejected" && <button type="button" onClick={() => void downloadCompanyDocument(document.id)} className="font-bold text-[#087e78]">دریافت</button>}</div>)}{companyDocuments[company.id].length === 0 && <p className="text-xs text-[#819096]">مدرکی ثبت نشده است.</p>}</div>}{company.description && <p className="mt-3 whitespace-pre-wrap text-sm leading-7 text-[#526970]">{company.description}</p>}{company.website && <a href={company.website} target="_blank" rel="noreferrer" className="mt-2 inline-block text-xs text-[#087e78]">وب‌سایت شرکت: {company.website}</a>}<input value={companyNotes[company.id] ?? ""} onChange={(event) => setCompanyNotes((current) => ({ ...current, [company.id]: event.target.value }))} maxLength={2000} placeholder="نتیجه بررسی، روش احراز و مستندات (حداقل ۵ نویسه)" className="mt-3 w-full rounded-lg border border-[#dfe9e5] bg-white px-3 py-2 text-xs outline-none focus:border-[#087e78]" /><div className="mt-3 flex gap-2"><button disabled={!!busyId || !companyDocuments[company.id] || !companyDocuments[company.id].some((document) => document.status === "quarantined" && document.scanStatus === "clean") || (companyNotes[company.id] ?? "").trim().length < 5} onClick={() => reviewCompany(company.id, "verified")} className="btn btn-primary !px-3 !py-2 !text-xs disabled:opacity-40">تأیید شرکت</button><button disabled={!!busyId || (companyNotes[company.id] ?? "").trim().length < 5} onClick={() => reviewCompany(company.id, "rejected")} className="btn btn-quiet !px-3 !py-2 !text-xs disabled:opacity-40">رد شرکت</button></div></article>)}{companies.length === 0 && <p className="text-sm text-[#819096]">شرکتی در صف بازبینی نیست.</p>}</div>
@@ -159,9 +147,6 @@ export function AdminDashboard({ token }: { token: string }) {
       <div className="flex items-center justify-between"><h2 className="text-lg font-extrabold">گزارش‌های تخلف</h2><span className="text-xs text-[#819096]">{reports.length} مورد</span></div>
       <div className="mt-4 space-y-3">{reports.map((report) => <article key={report.id} className="rounded-xl bg-[#f7faf9] p-4"><div className="font-bold">{report.jobTitle ?? report.companyName ?? "گزارش محتوا"}</div><div className="mt-1 text-xs text-[#647780]">گزارش‌دهنده: {report.reporterEmail} · نوع: {report.reason}</div>{report.details && <p className="mt-2 text-sm leading-7 text-[#526970]">{report.details}</p>}<div className="mt-3 flex gap-2"><button disabled={!!busyId} onClick={() => reviewReport(report.id, "reviewed")} className="btn btn-primary !px-3 !py-2 !text-xs">رسیدگی شد</button><button disabled={!!busyId} onClick={() => reviewReport(report.id, "dismissed")} className="btn btn-quiet !px-3 !py-2 !text-xs">رد گزارش</button></div></article>)}{reports.length === 0 && <p className="text-sm text-[#819096]">گزارش بازی برای بررسی وجود ندارد.</p>}</div>
     </section>
-    <section className="mt-8 rounded-2xl border border-[#e5edeb] bg-white p-6">
-      <div className="flex items-center justify-between"><h2 className="text-lg font-extrabold">تیکت‌های پشتیبانی</h2><span className="text-xs text-[#819096]">{tickets.length} مورد</span></div>
-      <div className="mt-4 space-y-3">{tickets.map((ticket) => <article key={ticket.id} className="rounded-xl bg-[#f7faf9] p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><div className="font-bold">{ticket.subject}</div><div className="mt-1 text-xs text-[#647780]">{ticket.userEmail} · اولویت: {ticket.priority} · وضعیت: {ticket.status}</div></div><div className="flex gap-2"><button disabled={!!busyId} onClick={() => updateTicket(ticket.id, "in_progress")} className="btn btn-quiet !px-3 !py-2 !text-xs">در حال پیگیری</button><button disabled={!!busyId} onClick={() => updateTicket(ticket.id, "resolved")} className="btn btn-primary !px-3 !py-2 !text-xs">حل شد</button></div></div><p className="mt-3 whitespace-pre-wrap text-sm leading-7 text-[#526970]">{ticket.body}</p></article>)}{tickets.length === 0 && <p className="text-sm text-[#819096]">تیکت بازی وجود ندارد.</p>}</div>
-    </section>
+
   </section>;
 }

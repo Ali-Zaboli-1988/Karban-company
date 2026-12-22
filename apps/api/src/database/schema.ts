@@ -1,5 +1,6 @@
+import { sql } from 'drizzle-orm';
 import {
-  AnyPgColumn, pgEnum, pgTable, uuid, varchar, text, boolean, timestamp, integer,
+  AnyPgColumn, check, pgEnum, pgTable, uuid, varchar, text, boolean, timestamp, integer,
   bigint, jsonb, uniqueIndex, index, primaryKey,
 } from 'drizzle-orm/pg-core';
 
@@ -325,7 +326,22 @@ export const supportTickets = pgTable('support_tickets', {
   priority: varchar('priority', { length: 20 }).notNull().default('normal'),
   assignedToUserId: uuid('assigned_to_user_id').references(() => users.id, { onDelete: 'set null' }),
   ...timestamps,
-}, (t) => [index('support_tickets_status_created_idx').on(t.status, t.createdAt)]);
+}, (t) => [
+  index('support_tickets_status_created_idx').on(t.status, t.createdAt),
+  index('support_tickets_assignee_status_created_idx').on(t.assignedToUserId, t.status, t.createdAt),
+]);
+
+export const supportTicketMessages = pgTable('support_ticket_messages', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  ticketId: uuid('ticket_id').notNull().references(() => supportTickets.id, { onDelete: 'restrict' }),
+  authorUserId: uuid('author_user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  authorType: varchar('author_type', { length: 16 }).notNull(),
+  body: varchar('body', { length: 5000 }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  check('support_ticket_messages_author_type_check', sql`${t.authorType} in ('customer', 'support', 'admin')`),
+  index('support_ticket_messages_ticket_created_idx').on(t.ticketId, t.createdAt, t.id),
+]);
 
 export const userMfa = pgTable('user_mfa', {
   userId: uuid('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),

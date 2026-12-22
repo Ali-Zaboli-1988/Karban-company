@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { Inject } from '@nestjs/common';
 import { and, asc, count, eq, inArray, sql } from 'drizzle-orm';
 import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
-import { auditLogs, companies, jobs, privateFiles, reports, supportTickets, users } from '../database/schema.js';
+import { auditLogs, companies, jobs, privateFiles, reports, users } from '../database/schema.js';
 import { PrivateFilesService } from '../storage/private-files.service.js';
 import type { ReviewJobDto } from './dto/review-job.dto.js';
 import type { ReviewCompanyDto } from './dto/review-company.dto.js';
@@ -209,42 +209,6 @@ export class AdminService {
       });
     });
     return { id: companyId, verificationStatus: input.status };
-  }
-
-  async listSupportTickets() {
-    return this.db.select({
-      id: supportTickets.id,
-      subject: supportTickets.subject,
-      body: supportTickets.body,
-      status: supportTickets.status,
-      priority: supportTickets.priority,
-      createdAt: supportTickets.createdAt,
-      userEmail: users.email,
-    }).from(supportTickets).innerJoin(users, eq(supportTickets.userId, users.id))
-      .where(inArray(supportTickets.status, ['open', 'in_progress']))
-      .orderBy(asc(supportTickets.createdAt)).limit(100);
-  }
-
-  async updateSupportTicket(adminId: string, ticketId: string, status: string) {
-    if (!['open', 'in_progress', 'resolved', 'closed'].includes(status)) {
-      throw new ConflictException('وضعیت تیکت معتبر نیست.');
-    }
-    return this.db.transaction(async (tx) => {
-      const [updated] = await tx.update(supportTickets).set({
-        status,
-        assignedToUserId: adminId,
-        updatedAt: new Date(),
-      }).where(eq(supportTickets.id, ticketId)).returning({ id: supportTickets.id });
-      if (!updated) throw new NotFoundException('تیکت پیدا نشد.');
-      await tx.insert(auditLogs).values({
-        actorUserId: adminId,
-        action: 'support_ticket.status_changed',
-        entityType: 'support_ticket',
-        entityId: ticketId,
-        metadata: { status },
-      });
-      return { id: ticketId, status };
-    });
   }
 
   async listReports() {

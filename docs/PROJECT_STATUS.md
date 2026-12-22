@@ -17,7 +17,7 @@
 - درخواست استخدام، گردش وضعیت و انصراف.
 - پیام‌رسانی محدود به اعضای گفت‌وگو.
 - اعلان داخل برنامه، گزارش تخلف و تیکت پشتیبانی.
-- پنل مدیریت برای تأیید شرکت، انتشار/رد آگهی، رسیدگی به گزارش و تیکت و CRUD دسته‌بندی/مهارت؛ تغییرات Taxonomy فقط با نقش admin و همراه audit تراکنشی انجام می‌شوند. بازبینی آگهی با row lock انجام می‌شود و نقش support فقط به صف تیکت دسترسی دارد.
+- پنل مدیریت برای تأیید شرکت، انتشار/رد آگهی، رسیدگی به گزارش و تیکت و CRUD دسته‌بندی/مهارت؛ تغییرات Taxonomy فقط با نقش admin و همراه audit تراکنشی انجام می‌شوند. بازبینی آگهی با row lock انجام می‌شود و نقش support به صف و گفت‌وگوی تیکت دسترسی دارد؛ پاسخ‌ها تاریخچه تغییرناپذیر دارند و تخصیص با row lock انجام می‌شود.
 - حساب چندنقشی با جدول `user_roles`، فعال‌سازی امن نقش کارجو/کارفرما و تغییر نقش مستقل در هر نشست.
 - access token جدید به refresh session متصل است و نقش فعال آن در هر درخواست از نظر عضویت و وضعیت نشست بررسی می‌شود.
 - اسکریپت‌های ساخت ادمین محلی و Production نقش `admin` را به‌صورت تراکنشی ثبت می‌کنند.
@@ -27,7 +27,7 @@
 - MFA اجباری برای admin/support در Production: TOTP، کلید رمزنگاری AES-256-GCM، challenge کوتاه‌عمر، replay prevention، recovery code یک‌بارمصرف، session binding و script بازیابی اضطراری با revoke تمام نشست‌ها. بازیابی گذرواژه challengeهای MFA استفاده‌نشده را نیز در همان تراکنش باطل می‌کند.
 - Refresh token rotation با تشخیص replay: استفادهٔ مجدد از توکن چرخش‌یافته باعث revoke نشست‌های فعال می‌شود؛ توکن‌های باطل‌شده بدون successor (مانند logout یا password reset) به‌تنهایی باعث revoke نشست‌های جدید نمی‌شوند.
 - Rate limiting توزیع‌شده با Redis و Lua اتمیک اضافه شد؛ شمارنده و block state بین replicaها مشترک است و در صورت اختلال Redis، درخواست fail-closed می‌شود. CI با Redis واقعی آزمون هم‌زمانی و انقضای block را اجرا می‌کند.
-- migration runner توسعه و Production با PostgreSQL advisory lock سریال شده‌اند؛ CI روی PostgreSQL واقعی دو runner هم‌زمان را آزمایش می‌کند و دوازده migration را دقیقاً یک‌بار ثبت می‌کند.
+- migration runner توسعه و Production با PostgreSQL advisory lock سریال شده‌اند؛ CI روی PostgreSQL واقعی دو runner هم‌زمان را آزمایش می‌کند و سیزده migration را دقیقاً یک‌بار ثبت می‌کند.
 - بازیابی گذرواژه: توکن تصادفی یک‌بارمصرف با hash در DB، اعتبار ۳۰ دقیقه، cooldown درخواست، پاسخ ضد user-enumeration، ایمیل بازیابی و ابطال تمام نشست‌ها پس از تغییر گذرواژه؛ مسیرهای UI بازیابی و تنظیم گذرواژه اضافه شده‌اند.
 - ذخیره‌سازی فایل خصوصی: APIهای upload intent/complete برای رزومه PDF و مدارک PDF/JPEG/PNG شرکت، URLهای امضاشده کوتاه‌عمر، کلیدهای تصادفی staging/private، بررسی اندازه/MIME/magic bytes/ETag، اسکن stream با ClamAV، hash SHA-256 و صف بازبینی مدارک شرکت.
 - قرارداد مستقل `FileScanner` با توکن `FILE_SCANNER` اضافه شد؛ سرویس فایل و readiness دیگر به کلاس ClamAV وابسته نیستند. ClamAV تنها adapter فعال است؛ coordinator با صف محدود و PostgreSQL advisory session lock فقط یک اسکن فعال در کل deployment اجازه می‌دهد و S3 stream را تا گرفتن نوبت باز نمی‌کند.
@@ -41,7 +41,7 @@
 |---|---|
 | API lint | موفق؛ صفر خطا و هشدار |
 | Web lint | موفق |
-| Unit tests | ۱۶۴ تست در ۲۹ فایل؛ اجرای کامل با Redis واقعی موفق شد |
+| Unit tests | ۱۷۶ تست در ۳۰ فایل؛ اجرای کامل با Redis واقعی موفق شد |
 | Password reset smoke | موفق؛ token یک‌بارمصرف، جایگزینی hash، ابطال همه نشست‌ها و رد token تکراری |
 | API build | موفق |
 | Web production build | موفق |
@@ -57,6 +57,7 @@
 | Migration 0010 | موفق؛ RESTRICT برای حذف کاربر/شرکت دارای فایل، جلوگیری از orphan object بدون metadata |
 | Migration 0011 | جدول cursor پایدار برای ادامه S3 reconciliation پس از restart؛ اجرای آن در CI تأیید می‌شود، اما روی VPS/Production اجرا نشده است |
 | Migration 0012 | جدول و فیلدهای MFA privileged accounts؛ اجرای آن در CI تأیید می‌شود، اما روی VPS/Production اجرا نشده است |
+| Migration 0013 | تاریخچه پیام‌های تیکت، backfill پیام اولیه و index تخصیص؛ اجرای آن در CI تأیید می‌شود، اما روی VPS/Production اجرا نشده است |
 | DB backup | تهیه شد؛ فهرست محتویات با pg_restore --list بررسی شد؛ آزمون restore واقعی هنوز اجرا نشده |
 | Docker build/Compose config | CI run `51134840149` برای commit `230696f` موفق شد؛ lint، ۱۴۵ تست با Redis integration، build، Compose config، ساخت هر دو image و بررسی non-root/read-only موفق‌اند. اجرای واقعی Compose روی VPS/staging و smoke test هنوز انجام نشده |
 
@@ -96,7 +97,7 @@
 
 ### P1 — تکمیل MVP
 1. ~~CRUD مدیریت دسته‌بندی و مهارت در پنل ادمین~~ پیاده‌سازی شد؛ soft deactivation، کنترل parent/active category، اعتبارسنجی skill selection و audit log.
-2. داشبورد پشتیبانی با صف، تخصیص و پاسخ.
+2. ~~داشبورد پشتیبانی با صف، تخصیص و پاسخ~~ پیاده‌سازی شد؛ self-claim اتمیک، جلوگیری از تصاحب تیکت همکار، گفت‌وگوی دوطرفه، اعلان و audit log.
 3. ~~مدیریت فایل رزومه و نمایش کنترل‌شده~~ مسیرهای پایه و پاک‌سازی دوره‌ای درخواست‌های منقضی/اسکن‌های stale اضافه شد؛ reconciliation کامل objectهای خصوصی و فرایند حذف حساب/شرکت هنوز لازم است.
 4. داشبورد آمار کارفرما.
 5. جستجوی ذخیره‌شده و اعلان ایمیل.

@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import type { KarbanDatabase } from '../database/database.module.js';
-import { auditLogs, jobs, reports, supportTickets } from '../database/schema.js';
+import { auditLogs, jobs, reports } from '../database/schema.js';
 import { AdminService } from './admin.service.js';
 
 type SelectRow = Record<string, unknown>;
@@ -146,41 +146,6 @@ describe('AdminService job review concurrency', () => {
 
     expect(harness.transaction).not.toHaveBeenCalled();
     expect(harness.select).not.toHaveBeenCalled();
-  });
-
-  it('updates a support ticket and writes its audit event in the same transaction', async () => {
-    const harness = transactionHarness({
-      selectRows: [],
-      updateRows: [[{ id: 'ticket-1' }]],
-    });
-
-    const result = await service(harness.db).updateSupportTicket('support-1', 'ticket-1', 'resolved');
-
-    expect(result).toEqual({ id: 'ticket-1', status: 'resolved' });
-    expect(harness.updateValues[0]).toMatchObject({
-      table: supportTickets,
-      values: { status: 'resolved', assignedToUserId: 'support-1' },
-    });
-    expect(harness.auditValues[0]).toMatchObject({
-      table: auditLogs,
-      values: {
-        actorUserId: 'support-1',
-        action: 'support_ticket.status_changed',
-        entityType: 'support_ticket',
-        entityId: 'ticket-1',
-        metadata: { status: 'resolved' },
-      },
-    });
-    expect(harness.transaction).toHaveBeenCalledOnce();
-  });
-
-  it('does not write a support-ticket audit event when the ticket does not exist', async () => {
-    const harness = transactionHarness({ selectRows: [], updateRows: [[]] });
-
-    await expect(service(harness.db).updateSupportTicket('support-1', 'missing-ticket', 'closed'))
-      .rejects.toBeInstanceOf(NotFoundException);
-
-    expect(harness.insert).not.toHaveBeenCalled();
   });
 
   it('updates a report and writes its audit event atomically', async () => {

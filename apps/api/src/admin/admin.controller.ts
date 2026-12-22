@@ -7,7 +7,6 @@ import { RolesGuard } from '../auth/roles.guard.js';
 import { AdminService } from './admin.service.js';
 import { ReviewJobDto } from './dto/review-job.dto.js';
 import { ReviewCompanyDto } from './dto/review-company.dto.js';
-import { UpdateTicketDto } from './dto/update-ticket.dto.js';
 import { UpdateReportDto } from './dto/update-report.dto.js';
 
 @Controller('admin')
@@ -46,16 +45,6 @@ export class AdminController {
   @Patch('companies/:id/review')
   reviewCompany(@CurrentUser() user: AuthenticatedUser, @Param('id', new ParseUUIDPipe({ version: '4' })) id: string, @Body() dto: ReviewCompanyDto, @Req() request: Request) {
     return this.admin.reviewCompany(user.id, id, dto, request.ip);
-  }
-
-  @Get('support/tickets')
-  @Roles('admin', 'support')
-  supportTickets() { return this.admin.listSupportTickets(); }
-
-  @Patch('support/tickets/:id')
-  @Roles('admin', 'support')
-  updateSupportTicket(@CurrentUser() user: AuthenticatedUser, @Param('id', new ParseUUIDPipe({ version: '4' })) id: string, @Body() dto: UpdateTicketDto) {
-    return this.admin.updateSupportTicket(user.id, id, dto.status);
   }
 
   @Get('reports')

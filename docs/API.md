@@ -111,6 +111,8 @@ submitted → viewed → shortlisted → interview → offered → hired
 - POST /reports — دقیقاً یکی از jobId یا companyId
 - POST /support/tickets
 - GET /support/tickets/me
+- GET /support/tickets/:id/messages — فقط مالک تیکت؛ ۲۰۰ پیام اخیر
+- POST /support/tickets/:id/messages — پاسخ کاربر؛ تیکت resolved دوباره باز می‌شود و closed قابل پاسخ نیست.
 
 ## Admin
 
@@ -127,7 +129,10 @@ submitted → viewed → shortlisted → interview → offered → hired
 - PATCH /admin/companies/:id/review — { status: verified | rejected, note? }
 - GET /admin/reports
 - PATCH /admin/reports/:id — { status: reviewed | dismissed }
-- GET /admin/support/tickets
+- GET /admin/support/tickets — حداکثر ۱۰۰ تیکت فعال؛ support فقط تیکت‌های بدون مسئول یا تخصیص‌یافته به خودش را می‌بیند، admin همه را
+- GET /admin/support/tickets/:id/messages — تاریخچه؛ support فقط تیکت‌های مجاز خودش/صف را می‌بیند، admin همه را
+- POST /admin/support/tickets/:id/claim — تخصیص به خود؛ فقط admin می‌تواند تخصیص همکار دیگر را جابه‌جا کند
+- POST /admin/support/tickets/:id/messages — پاسخ staff؛ فقط مسئول فعلی تیکت
 - PATCH /admin/support/tickets/:id — { status: open | in_progress | resolved | closed }
 
-تمام مسیرهای Admin به نقش admin نیاز دارند و عملیات حساس در audit_logs ثبت می‌شوند. دسته و مهارت حذف فیزیکی نمی‌شوند؛ غیرفعال‌سازی، ارتباط‌های تاریخی آگهی و پروفایل را حفظ می‌کند.
+مسیرهای مدیریتی عادی به نقش admin نیاز دارند؛ صف و گفت‌وگوی `/admin/support/tickets` برای admin و support است. مسیرهای `/support/tickets/:id/messages` فقط مالک تیکت را می‌پذیرند. تخصیص، تغییر وضعیت و پاسخ staff در audit_logs ثبت می‌شوند. دسته و مهارت حذف فیزیکی نمی‌شوند؛ غیرفعال‌سازی، ارتباط‌های تاریخی آگهی و پروفایل را حفظ می‌کند.

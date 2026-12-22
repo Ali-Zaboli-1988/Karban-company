@@ -7,6 +7,7 @@ import { useAuth } from "@/lib/auth";
 import { CandidateDashboard } from "./candidate-dashboard";
 import { EmployerDashboard } from "./employer-dashboard";
 import { AdminDashboard } from "./admin-dashboard";
+import { SupportDashboard } from "./support-dashboard";
 import { AccountTools } from "./account-tools";
 
 export default function DashboardPage() {
@@ -67,9 +68,9 @@ export default function DashboardPage() {
 
       {user.role === "candidate" && accessToken ? <CandidateDashboard token={accessToken} /> : null}
       {user.role === "employer" && accessToken ? <EmployerDashboard token={accessToken} /> : null}
-      {user.role === "admin" && accessToken ? <AdminDashboard token={accessToken} /> : null}
+      {user.role === "admin" && accessToken ? <AdminDashboard token={accessToken} userId={user.id} /> : null}
       {accessToken ? <AccountTools token={accessToken} /> : null}
-      {user.role === "support" ? <section className="container py-12"><h1 className="text-2xl font-extrabold">پنل پشتیبانی</h1><p className="mt-3 text-sm text-[#647780]">داشبورد پشتیبانی در مرحله بعد تکمیل می‌شود.</p></section> : null}
+      {user.role === "support" && accessToken ? <SupportDashboard token={accessToken} userId={user.id} /> : null}
     </main>
   );
 }
