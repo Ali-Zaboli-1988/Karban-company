@@ -282,6 +282,15 @@ export class AuthService {
         )).returning({ id: passwordResetTokens.id });
       if (!consumed) throw new UnauthorizedException('پیوند بازیابی قبلاً استفاده شده یا منقضی شده است.');
 
+      // A concurrent reset request may have created another valid token before
+      // the cooldown check completed. A successful reset invalidates every token.
+      await tx.update(passwordResetTokens)
+        .set({ consumedAt: now })
+        .where(and(
+          eq(passwordResetTokens.userId, record.userId),
+          isNull(passwordResetTokens.consumedAt),
+        ));
+
       const [updatedUser] = await tx.update(users)
         .set({ passwordHash, updatedAt: now })
         .where(and(

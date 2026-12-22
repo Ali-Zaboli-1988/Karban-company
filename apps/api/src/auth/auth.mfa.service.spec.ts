@@ -182,10 +182,11 @@ function createHarness(options: {
             changed = [row];
           }
         } else if (table === passwordResetTokens) {
-          const row = state.resetTokens.find((item) => !item.consumedAt);
-          if (row) {
-            Object.assign(row, values);
-            changed = [row];
+          for (const row of state.resetTokens) {
+            if (!row.consumedAt) {
+              Object.assign(row, values);
+              changed.push(row);
+            }
           }
         } else if (table === refreshSessions) {
           for (const row of state.sessions) {
@@ -546,13 +547,22 @@ describe('AuthService privileged MFA flow', () => {
     const harness = createHarness({
       user: adminUser(),
       roles: [{ role: 'admin' }],
-      resetTokens: [{
-        id: 'reset-1',
-        userId: 'admin-1',
-        tokenHash: createHash('sha256').update(resetToken).digest('hex'),
-        expiresAt: new Date(Date.now() + 60_000),
-        consumedAt: null,
-      }],
+      resetTokens: [
+        {
+          id: 'reset-1',
+          userId: 'admin-1',
+          tokenHash: createHash('sha256').update(resetToken).digest('hex'),
+          expiresAt: new Date(Date.now() + 60_000),
+          consumedAt: null,
+        },
+        {
+          id: 'reset-2',
+          userId: 'admin-1',
+          tokenHash: createHash('sha256').update('concurrent-reset-token').digest('hex'),
+          expiresAt: new Date(Date.now() + 60_000),
+          consumedAt: null,
+        },
+      ],
       challenges: [{
         id: 'challenge-before-reset',
         userId: 'admin-1',
@@ -574,7 +584,8 @@ describe('AuthService privileged MFA flow', () => {
 
     await service(harness.db).resetPassword(resetToken, 'New-Strong-Password-42');
 
-    expect(harness.state.resetTokens[0]?.consumedAt).toBeInstanceOf(Date);
+    expect(harness.state.resetTokens).toHaveLength(2);
+    expect(harness.state.resetTokens.every((row) => row.consumedAt instanceof Date)).toBe(true);
     expect(harness.state.challenges[0]?.consumedAt).toBeInstanceOf(Date);
     expect(harness.state.sessions[0]?.revokedAt).toBeInstanceOf(Date);
     expect(harness.state.audit.some((row) => row.action === 'auth.password_reset')).toBe(true);
