@@ -8,6 +8,7 @@ const API = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000/api/v
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
   const [message, setMessage] = useState("");
+  const [devResetUrl, setDevResetUrl] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -16,15 +17,17 @@ export default function ForgotPasswordPage() {
     setBusy(true);
     setError("");
     setMessage("");
+    setDevResetUrl("");
     try {
       const response = await fetch(API + "/auth/request-password-reset", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email }),
       });
-      const data = await response.json() as { message?: string };
+      const data = await response.json() as { message?: string; devResetToken?: string };
       if (!response.ok) throw new Error(data.message ?? "ثبت درخواست بازیابی ناموفق بود.");
       setMessage(data.message ?? "اگر حساب فعالی با این ایمیل وجود داشته باشد، راهنمای بازیابی ارسال خواهد شد.");
+      if (data.devResetToken) setDevResetUrl("/reset-password#token=" + encodeURIComponent(data.devResetToken));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "ارتباط با سرویس بازیابی برقرار نشد.");
     } finally {
@@ -39,6 +42,7 @@ export default function ForgotPasswordPage() {
       <h1 className="mt-4 text-2xl font-extrabold">گذرواژه را فراموش کرده‌ای؟</h1>
       <p className="mt-2 text-sm leading-7 text-[#647780]">ایمیل حساب را وارد کن. اگر حساب فعالی با این ایمیل وجود داشته باشد، راهنمای تنظیم گذرواژه جدید ارسال می‌شود.</p>
       {message && <p role="status" className="mt-5 rounded-xl border border-[#b9e3d4] bg-[#effaf5] p-3 text-sm leading-7 text-[#176c58]">{message}</p>}
+      {devResetUrl && <Link href={devResetUrl} className="mt-3 inline-flex font-semibold text-[#087e78]">باز کردن پیوند آزمایشی بازیابی</Link>}
       {error && <p role="alert" className="mt-5 rounded-xl border border-red-200 bg-red-50 p-3 text-sm leading-7 text-red-700">{error}</p>}
       <form onSubmit={submit} className="mt-6 space-y-4">
         <label className="block text-sm font-semibold">ایمیل<input required type="email" maxLength={254} autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} dir="ltr" className="mt-2 w-full rounded-xl border border-[#dfe9e5] px-4 py-3 text-left outline-none focus:border-[#087e78]" placeholder="name@example.com" /></label>
