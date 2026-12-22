@@ -29,7 +29,7 @@
 | Companies | پروفایل شرکت و عضویت |
 | Taxonomy | فهرست عمومی دسته‌ها/مهارت‌های فعال، مدیریت admin، soft deactivation و اعتبارسنجی انتخاب مهارت |
 | Jobs | ایجاد، جستجو، جزئیات، ذخیره و پیشنهاد |
-| Applications | درخواست استخدام و state machine |
+| Applications | درخواست استخدام، state machine و آمار تجمیعی employer بر اساس عضویت شرکت |
 | Messaging | گفت‌وگو و پیام |
 | Notifications | اعلان داخل برنامه |
 | Reports | گزارش تخلف |

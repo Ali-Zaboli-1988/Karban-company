@@ -28,6 +28,12 @@ export class ApplicationsController {
     return this.applications.mine(user.id);
   }
 
+  @Get('employer/dashboard/stats')
+  @Roles('employer')
+  employerDashboardStats(@CurrentUser() user: AuthenticatedUser) {
+    return this.applications.employerDashboardStats(user.id);
+  }
+
   @Get('employer/applications')
   @Roles('employer')
   forJob(@CurrentUser() user: AuthenticatedUser, @Query() query: JobApplicationsQuery) {

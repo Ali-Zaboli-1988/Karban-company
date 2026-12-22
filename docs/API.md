@@ -85,6 +85,7 @@ Employer only. آگهی جدید با status=pending_review ثبت می‌شود
 ## Applications
 
 - GET /applications/me — candidate
+- GET /employer/dashboard/stats — آمار تجمیعی آگهی‌ها، بازدیدها، وضعیت درخواست‌ها، ۵ درخواست اخیر و ۵ آگهی پربازدید؛ فقط عضو شرکت
 - GET /employer/applications?jobId=UUID — employer عضو شرکت مالک آگهی
 - PATCH /applications/:id/status — employer
 - PATCH /applications/:id/withdraw — candidate

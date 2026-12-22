@@ -1,4 +1,4 @@
-import { ConflictException, ForbiddenException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import type { KarbanDatabase } from '../database/database.module.js';
 import { applications, notifications } from '../database/schema.js';
@@ -210,5 +210,60 @@ describe('ApplicationsService candidate withdrawal authorization', () => {
       }),
     })]);
     expect(harness.transaction).toHaveBeenCalledOnce();
+  });
+});
+
+
+describe('ApplicationsService employer dashboard statistics', () => {
+  function statsHarness(results: unknown[][]) {
+    const queue = [...results];
+    const select = vi.fn(() => {
+      const rows = queue.shift() ?? [];
+      const query = {
+        from: vi.fn(() => query),
+        innerJoin: vi.fn(() => query),
+        where: vi.fn(() => query),
+        orderBy: vi.fn(() => query),
+        limit: vi.fn(async () => rows),
+      };
+      return query;
+    });
+    return { db: { select } as unknown as KarbanDatabase, select };
+  }
+
+  it('returns company-scoped job, application, pipeline, recent, and top-job statistics', async () => {
+    const recent = [{ id: 'application-1', status: 'interview', jobTitle: 'برنامه‌نویس', candidateName: 'کارجوی نمونه' }];
+    const top = [{ id: 'job-1', title: 'برنامه‌نویس', viewCount: 120, applicationCount: 8 }];
+    const harness = statsHarness([
+      [{ companyId: 'company-1' }],
+      [{ totalJobs: 4, publishedJobs: 2, pendingReviewJobs: 1, totalViews: 350 }],
+      [{ totalApplications: 12, submitted: 2, viewed: 1, shortlisted: 2, interview: 3, offered: 1, hired: 1, rejected: 1, withdrawn: 1 }],
+      recent,
+      top,
+    ]);
+
+    await expect(new ApplicationsService(harness.db).employerDashboardStats('employer-1')).resolves.toEqual({
+      totalJobs: 4,
+      publishedJobs: 2,
+      pendingReviewJobs: 1,
+      totalViews: 350,
+      totalApplications: 12,
+      pipelineApplications: 9,
+      applicationStatusCounts: {
+        submitted: 2, viewed: 1, shortlisted: 2, interview: 3,
+        offered: 1, hired: 1, rejected: 1, withdrawn: 1,
+      },
+      recentApplications: recent,
+      topJobs: top,
+    });
+    expect(harness.select).toHaveBeenCalledTimes(5);
+  });
+
+  it('does not return statistics when the employer has no company membership', async () => {
+    const harness = statsHarness([[]]);
+
+    await expect(new ApplicationsService(harness.db).employerDashboardStats('employer-1'))
+      .rejects.toBeInstanceOf(NotFoundException);
+    expect(harness.select).toHaveBeenCalledOnce();
   });
 });

@@ -69,6 +69,85 @@ export class ApplicationsService {
       .orderBy(desc(applications.createdAt));
   }
 
+  async employerDashboardStats(employerId: string) {
+    const [membership] = await this.db.select({ companyId: companyMembers.companyId })
+      .from(companyMembers)
+      .innerJoin(companies, eq(companyMembers.companyId, companies.id))
+      .where(eq(companyMembers.userId, employerId))
+      .limit(1);
+    if (!membership) throw new NotFoundException('پروفایل شرکت برای این حساب پیدا نشد.');
+
+    const [jobStats] = await this.db.select({
+      totalJobs: sql<number>`count(*)::int`,
+      publishedJobs: sql<number>`count(*) filter (where ${jobs.status} = 'published')::int`,
+      pendingReviewJobs: sql<number>`count(*) filter (where ${jobs.status} = 'pending_review')::int`,
+      totalViews: sql<number>`coalesce(sum(${jobs.viewCount}), 0)::int`,
+    }).from(jobs).where(eq(jobs.companyId, membership.companyId)).limit(1);
+
+    const [applicationStats] = await this.db.select({
+      totalApplications: sql<number>`count(*)::int`,
+      submitted: sql<number>`count(*) filter (where ${applications.status} = 'submitted')::int`,
+      viewed: sql<number>`count(*) filter (where ${applications.status} = 'viewed')::int`,
+      shortlisted: sql<number>`count(*) filter (where ${applications.status} = 'shortlisted')::int`,
+      interview: sql<number>`count(*) filter (where ${applications.status} = 'interview')::int`,
+      offered: sql<number>`count(*) filter (where ${applications.status} = 'offered')::int`,
+      hired: sql<number>`count(*) filter (where ${applications.status} = 'hired')::int`,
+      rejected: sql<number>`count(*) filter (where ${applications.status} = 'rejected')::int`,
+      withdrawn: sql<number>`count(*) filter (where ${applications.status} = 'withdrawn')::int`,
+    }).from(applications)
+      .innerJoin(jobs, eq(applications.jobId, jobs.id))
+      .where(eq(jobs.companyId, membership.companyId))
+      .limit(1);
+
+    const recentApplications = await this.db.select({
+      id: applications.id,
+      status: applications.status,
+      createdAt: applications.createdAt,
+      jobTitle: jobs.title,
+      candidateName: candidateProfiles.fullName,
+      city: candidateProfiles.city,
+    }).from(applications)
+      .innerJoin(jobs, eq(applications.jobId, jobs.id))
+      .innerJoin(candidateProfiles, eq(applications.candidateId, candidateProfiles.userId))
+      .where(eq(jobs.companyId, membership.companyId))
+      .orderBy(desc(applications.createdAt))
+      .limit(5);
+
+    const topJobs = await this.db.select({
+      id: jobs.id,
+      title: jobs.title,
+      status: jobs.status,
+      viewCount: jobs.viewCount,
+      applicationCount: sql<number>`(select count(*)::int from applications a where a.job_id = ${jobs.id})`,
+    }).from(jobs)
+      .where(eq(jobs.companyId, membership.companyId))
+      .orderBy(desc(jobs.viewCount), desc(jobs.createdAt))
+      .limit(5);
+
+    const counts = {
+      submitted: applicationStats?.submitted ?? 0,
+      viewed: applicationStats?.viewed ?? 0,
+      shortlisted: applicationStats?.shortlisted ?? 0,
+      interview: applicationStats?.interview ?? 0,
+      offered: applicationStats?.offered ?? 0,
+      hired: applicationStats?.hired ?? 0,
+      rejected: applicationStats?.rejected ?? 0,
+      withdrawn: applicationStats?.withdrawn ?? 0,
+    };
+
+    return {
+      totalJobs: jobStats?.totalJobs ?? 0,
+      publishedJobs: jobStats?.publishedJobs ?? 0,
+      pendingReviewJobs: jobStats?.pendingReviewJobs ?? 0,
+      totalViews: jobStats?.totalViews ?? 0,
+      totalApplications: applicationStats?.totalApplications ?? 0,
+      pipelineApplications: counts.submitted + counts.viewed + counts.shortlisted + counts.interview + counts.offered,
+      applicationStatusCounts: counts,
+      recentApplications,
+      topJobs,
+    };
+  }
+
   async updateStatus(employerId: string, applicationId: string, input: UpdateApplicationStatusDto) {
     return this.db.transaction(async (tx) => {
       const [record] = await tx.select({

@@ -9,6 +9,17 @@ type CompanyDocument = { id: string; originalFilename: string; contentType: stri
 type Skill = { id: string; name: string };
 type Category = { id: string; name: string };
 type Job = { id: string; title: string; slug: string; status: string; city: string | null; createdAt: string };
+type EmployerStats = {
+  totalJobs: number;
+  publishedJobs: number;
+  pendingReviewJobs: number;
+  totalViews: number;
+  totalApplications: number;
+  pipelineApplications: number;
+  applicationStatusCounts: Record<string, number>;
+  recentApplications: Array<{ id: string; status: string; createdAt: string; jobTitle: string; candidateName: string; city: string | null }>;
+  topJobs: Array<{ id: string; title: string; status: string; viewCount: number; applicationCount: number }>;
+};
 type Applicant = { id: string; status: string; coverLetter: string | null; candidateId: string; candidateName: string; headline: string | null; city: string | null; experienceYears: number; canDownloadResume: boolean; conversationId: string | null };
 const jobStatus: Record<string, string> = { draft: "پیش‌نویس", pending_review: "در انتظار بازبینی", published: "منتشرشده", paused: "متوقف", closed: "بسته", rejected: "ردشده", expired: "منقضی" };
 const applicationStatusLabels: Record<string, string> = { submitted: "ارسال‌شده", viewed: "مشاهده‌شده", shortlisted: "انتخاب اولیه", interview: "مصاحبه", offered: "پیشنهاد همکاری", hired: "استخدام‌شده", rejected: "ردشده", withdrawn: "انصراف" };
@@ -26,6 +37,7 @@ export function EmployerDashboard({ token }: { token: string }) {
   const [province, setProvince] = useState("");
   const [website, setWebsite] = useState("");
   const [jobs, setJobs] = useState<Job[]>([]);
+  const [stats, setStats] = useState<EmployerStats | null>(null);
   const [selectedJobId, setSelectedJobId] = useState<string>("");
   const [applicants, setApplicants] = useState<Applicant[]>([]);
   const [skills, setSkills] = useState<Skill[]>([]);
@@ -45,6 +57,7 @@ export function EmployerDashboard({ token }: { token: string }) {
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
+    setError("");
     const [companyRes, jobsRes, skillsRes, categoriesRes] = await Promise.all([
       fetch(API + "/companies/me", { headers }),
       fetch(API + "/jobs/mine", { headers }),
@@ -53,11 +66,18 @@ export function EmployerDashboard({ token }: { token: string }) {
     ]);
     if (companyRes.ok) {
       setCompany(await companyRes.json() as Company);
-      const documentsRes = await fetch(API + "/companies/me/documents", { headers });
+      const [documentsRes, statsRes] = await Promise.all([
+        fetch(API + "/companies/me/documents", { headers }),
+        fetch(API + "/employer/dashboard/stats", { headers }),
+      ]);
+      const optionalErrors: string[] = [];
       if (documentsRes.ok) setCompanyDocuments(await documentsRes.json() as CompanyDocument[]);
-      else throw new Error("دریافت مدارک شرکت ناموفق بود.");
+      else { setCompanyDocuments([]); optionalErrors.push("دریافت مدارک شرکت ناموفق بود."); }
+      if (statsRes.ok) setStats(await statsRes.json() as EmployerStats);
+      else { setStats(null); optionalErrors.push("دریافت آمار استخدام ناموفق بود."); }
+      if (optionalErrors.length) setError(optionalErrors.join(" "));
     } else if (companyRes.status !== 404) throw new Error("دریافت اطلاعات شرکت ناموفق بود.");
-    else setCompanyDocuments([]);
+    else { setCompanyDocuments([]); setStats(null); }
     if (jobsRes.ok) setJobs(await jobsRes.json() as Job[]);
     if (skillsRes.ok) setSkills(await skillsRes.json() as Skill[]);
     if (categoriesRes.ok) setCategories(await categoriesRes.json() as Category[]);
@@ -179,6 +199,7 @@ export function EmployerDashboard({ token }: { token: string }) {
       const data = await response.json() as { message?: string };
       if (!response.ok) throw new Error(data.message ?? "به‌روزرسانی وضعیت ناموفق بود.");
       setMessage("وضعیت متقاضی به‌روزرسانی شد.");
+      await load();
       if (selectedJobId) await loadApplicants(selectedJobId);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "خطا."); }
     finally { setBusy(false); }
@@ -206,6 +227,20 @@ export function EmployerDashboard({ token }: { token: string }) {
         <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-extrabold">{company.name}</h2><p className="mt-1 text-xs text-[#647780]">شناسه شرکت: {company.slug}</p></div><span className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800">{company.verificationStatus === "verified" ? "شرکت تأییدشده" : company.verificationStatus === "rejected" ? "درخواست تأیید رد شده" : "در انتظار تأیید شرکت"}</span></div>
         {company.verificationStatus === "rejected" ? <p className="mt-4 text-sm leading-7 text-red-700">درخواست احراز شرکت رد شده است. برای ثبت اعتراض یا بررسی مجدد با پشتیبانی تماس بگیرید.</p> : company.verificationStatus !== "verified" && <p className="mt-4 text-sm leading-7 text-[#647780]">می‌توانید آگهی را ثبت کنید؛ اما انتشار عمومی آن تا تأیید شرکت انجام نمی‌شود.</p>}
       </div>
+      {stats && <section className="mt-6 rounded-2xl border border-[#e5edeb] bg-white p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-extrabold">آمار استخدام</h2><p className="mt-1 text-xs text-[#819096]">تجمیع آگهی‌ها، بازدیدها و درخواست‌های استخدام شرکت</p></div><span className="text-xs text-[#647780]">به‌روزرسانی با بارگذاری داشبورد</span></div>
+        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
+          {[
+            ["کل آگهی‌ها", stats.totalJobs], ["منتشرشده", stats.publishedJobs], ["در انتظار بازبینی", stats.pendingReviewJobs],
+            ["بازدید کل", stats.totalViews], ["کل درخواست‌ها", stats.totalApplications], ["در قیف استخدام", stats.pipelineApplications],
+          ].map(([label, value]) => <div key={String(label)} className="rounded-xl bg-[#f7faf9] p-4"><div className="text-xs text-[#647780]">{label}</div><div className="mt-2 text-2xl font-extrabold tabular-nums">{new Intl.NumberFormat("fa-IR").format(Number(value))}</div></div>)}
+        </div>
+        <div className="mt-5 flex flex-wrap gap-2">{Object.entries(stats.applicationStatusCounts).map(([status, count]) => <span key={status} className="rounded-lg bg-[#eef8f4] px-3 py-2 text-xs text-[#176c58]">{applicationStatusLabels[status] ?? status}: {new Intl.NumberFormat("fa-IR").format(count)}</span>)}</div>
+        <div className="mt-6 grid gap-5 lg:grid-cols-2">
+          <div><h3 className="text-sm font-bold">درخواست‌های اخیر</h3><div className="mt-3 space-y-2">{stats.recentApplications.map((item) => <div key={item.id} className="rounded-xl bg-[#f7faf9] p-3"><div className="flex flex-wrap items-center justify-between gap-2"><span className="text-sm font-semibold">{item.candidateName}</span><span className="text-xs text-[#647780]">{applicationStatusLabels[item.status] ?? item.status}</span></div><div className="mt-1 text-xs text-[#647780]">{item.jobTitle} · {item.city ?? "شهر نامشخص"}</div><div className="mt-1 text-[11px] text-[#819096]">{new Date(item.createdAt).toLocaleDateString("fa-IR")}</div></div>)}{stats.recentApplications.length === 0 && <p className="text-xs text-[#819096]">هنوز درخواستی ثبت نشده است.</p>}</div></div>
+          <div><h3 className="text-sm font-bold">آگهی‌های پربازدید</h3><div className="mt-3 space-y-2">{stats.topJobs.map((job) => <div key={job.id} className="rounded-xl bg-[#f7faf9] p-3"><div className="font-semibold text-sm">{job.title}</div><div className="mt-2 flex flex-wrap gap-3 text-xs text-[#647780]"><span>{new Intl.NumberFormat("fa-IR").format(job.viewCount)} بازدید</span><span>{new Intl.NumberFormat("fa-IR").format(job.applicationCount)} درخواست</span><span>{jobStatus[job.status] ?? job.status}</span></div></div>)}{stats.topJobs.length === 0 && <p className="text-xs text-[#819096]">هنوز آگهی‌ای برای نمایش وجود ندارد.</p>}</div></div>
+        </div>
+      </section>}
       <section className="mt-6 rounded-2xl border border-[#e5edeb] bg-white p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div><h2 className="text-lg font-extrabold">مدارک احراز شرکت</h2><p className="mt-1 text-xs leading-6 text-[#819096]">فایل PDF، JPG یا PNG تا ۱۰ مگابایت. مدارک خصوصی می‌مانند؛ پس از اسکن سالم، مدیر کاربان آن‌ها را بررسی می‌کند.</p></div>
