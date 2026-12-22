@@ -64,7 +64,9 @@ describe('RedisThrottlerStorage', () => {
 
 describe.skipIf(!process.env.REDIS_URL)('RedisThrottlerStorage Redis integration', () => {
   let redis: Redis | undefined;
+  let secondRedis: Redis | undefined;
   let storage: RedisThrottlerStorage;
+  let secondStorage: RedisThrottlerStorage;
   const keys: string[] = [];
 
   beforeAll(async () => {
@@ -76,6 +78,14 @@ describe.skipIf(!process.env.REDIS_URL)('RedisThrottlerStorage Redis integration
     await redis.connect();
     storage = new RedisThrottlerStorage(redis);
     await storage.onModuleInit();
+    secondRedis = new Redis(process.env.REDIS_URL!, {
+      lazyConnect: true,
+      enableOfflineQueue: false,
+      maxRetriesPerRequest: 1,
+    });
+    await secondRedis.connect();
+    secondStorage = new RedisThrottlerStorage(secondRedis);
+    await secondStorage.onModuleInit();
   });
 
   afterAll(async () => {
@@ -86,6 +96,7 @@ describe.skipIf(!process.env.REDIS_URL)('RedisThrottlerStorage Redis integration
       ]);
       await redis.del(...redisKeys);
     }
+    if (secondRedis) await secondRedis.quit();
     if (redis) await redis.quit();
   });
 
@@ -94,7 +105,8 @@ describe.skipIf(!process.env.REDIS_URL)('RedisThrottlerStorage Redis integration
     keys.push(key);
 
     const concurrent = await Promise.all(
-      Array.from({ length: 8 }, () => storage.increment(key, 1_000, 3, 250, 'integration')),
+      Array.from({ length: 8 }, (_, index) => (index % 2 === 0 ? storage : secondStorage)
+        .increment(key, 1_000, 3, 250, 'integration')),
     );
     expect(concurrent.filter((record) => !record.isBlocked)).toHaveLength(3);
     expect(concurrent.filter((record) => record.isBlocked)).toHaveLength(5);
