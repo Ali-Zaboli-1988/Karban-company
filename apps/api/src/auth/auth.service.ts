@@ -1,12 +1,12 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { JwtService, type JwtSignOptions } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { Inject } from '@nestjs/common';
-import { and, eq, gt, isNull } from 'drizzle-orm';
+import { and, eq, gt, isNotNull, isNull } from 'drizzle-orm';
 import { createHash, randomBytes } from 'node:crypto';
 import * as argon2 from 'argon2';
 import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
-import { users, candidateProfiles, refreshSessions, emailVerificationTokens, userRoles, auditLogs } from '../database/schema.js';
+import { users, candidateProfiles, refreshSessions, emailVerificationTokens, passwordResetTokens, userRoles, auditLogs } from '../database/schema.js';
 import type { RegisterDto } from './dto/register.dto.js';
 import type { LoginDto } from './dto/login.dto.js';
 import type { ResendVerificationDto } from './dto/resend-verification.dto.js';
@@ -15,6 +15,9 @@ import type { AppRole } from './roles.decorator.js';
 
 export const REFRESH_COOKIE = 'karban_refresh';
 const VERIFY_HOURS = 24;
+const RESET_MINUTES = 30;
+const RESET_REQUEST_COOLDOWN_MS = 60_000;
+const GENERIC_RESET_MESSAGE = 'اگر حساب فعالی با این ایمیل وجود داشته باشد، راهنمای بازیابی ارسال خواهد شد.';
 const DUMMY_PASSWORD_HASH = '$argon2id$v=19$m=65536,t=3,p=1$qT/AiR3YrRYJzHPhWI9CGQ$ABgQQh1Id1Lcy/uOusBeof6lzzkmKgh+aPvELabZl6Y';
 
 function sha256(value: string): string {
@@ -34,6 +37,8 @@ function normalizePhone(value?: string): string | undefined {
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     @Inject(DATABASE) private readonly db: KarbanDatabase,
     private readonly jwt: JwtService,
@@ -92,7 +97,7 @@ export class AuthService {
       throw error;
     }
 
-    if (this.config.get('NODE_ENV') !== 'production') {
+    if (this.isDevelopmentMode()) {
       return {
         message: 'حساب ایجاد شد. در محیط توسعه، از دکمه تأیید آزمایشی استفاده کنید.',
         devVerificationToken: created.rawToken,
@@ -126,7 +131,7 @@ export class AuthService {
       });
     });
 
-    if (this.config.get('NODE_ENV') !== 'production') {
+    if (this.isDevelopmentMode()) {
       return {
         message: 'پیوند آزمایشی جدید صادر شد.',
         devVerificationToken: rawToken,
@@ -156,6 +161,103 @@ export class AuthService {
         .where(eq(users.id, record.userId));
     });
     return { message: 'ایمیل با موفقیت تأیید شد. اکنون می‌توانید وارد شوید.' };
+  }
+
+  async requestPasswordReset(input: { email: string }): Promise<{ message: string; devResetToken?: string }> {
+    const email = normalizeEmail(input.email);
+    const [user] = await this.db.select({
+      id: users.id,
+      status: users.status,
+      emailVerifiedAt: users.emailVerifiedAt,
+    }).from(users).where(eq(users.email, email)).limit(1);
+
+    if (!user || user.status !== 'active' || !user.emailVerifiedAt) {
+      return { message: GENERIC_RESET_MESSAGE };
+    }
+
+    const cooldownSince = new Date(Date.now() - RESET_REQUEST_COOLDOWN_MS);
+    const [recentRequest] = await this.db.select({ id: passwordResetTokens.id })
+      .from(passwordResetTokens)
+      .where(and(eq(passwordResetTokens.userId, user.id), gt(passwordResetTokens.createdAt, cooldownSince)))
+      .limit(1);
+    if (recentRequest) return { message: GENERIC_RESET_MESSAGE };
+
+    const rawToken = randomBytes(32).toString('base64url');
+    await this.db.transaction(async (tx) => {
+      await tx.update(passwordResetTokens)
+        .set({ consumedAt: new Date() })
+        .where(and(eq(passwordResetTokens.userId, user.id), isNull(passwordResetTokens.consumedAt)));
+      await tx.insert(passwordResetTokens).values({
+        userId: user.id,
+        tokenHash: sha256(rawToken),
+        expiresAt: new Date(Date.now() + RESET_MINUTES * 60 * 1000),
+      });
+    });
+
+    if (this.isDevelopmentMode()) {
+      return { message: GENERIC_RESET_MESSAGE, devResetToken: rawToken };
+    }
+
+    try {
+      await this.email.sendPasswordReset(email, rawToken);
+    } catch {
+      this.logger.error('Password reset email delivery failed. Check SMTP configuration and provider health.');
+    }
+    return { message: GENERIC_RESET_MESSAGE };
+  }
+
+  async resetPassword(token: string, newPassword: string): Promise<{ message: string }> {
+    const [record] = await this.db.select({
+      id: passwordResetTokens.id,
+      userId: passwordResetTokens.userId,
+    }).from(passwordResetTokens)
+      .where(and(
+        eq(passwordResetTokens.tokenHash, sha256(token)),
+        isNull(passwordResetTokens.consumedAt),
+        gt(passwordResetTokens.expiresAt, new Date()),
+      )).limit(1);
+    if (!record) throw new UnauthorizedException('پیوند بازیابی نامعتبر یا منقضی شده است.');
+
+    const passwordHash = await argon2.hash(newPassword, {
+      type: argon2.argon2id,
+      memoryCost: 65_536,
+      timeCost: 3,
+      parallelism: 1,
+    });
+    const now = new Date();
+
+    await this.db.transaction(async (tx) => {
+      const [consumed] = await tx.update(passwordResetTokens)
+        .set({ consumedAt: now })
+        .where(and(
+          eq(passwordResetTokens.id, record.id),
+          isNull(passwordResetTokens.consumedAt),
+          gt(passwordResetTokens.expiresAt, now),
+        )).returning({ id: passwordResetTokens.id });
+      if (!consumed) throw new UnauthorizedException('پیوند بازیابی قبلاً استفاده شده یا منقضی شده است.');
+
+      const [updatedUser] = await tx.update(users)
+        .set({ passwordHash, updatedAt: now })
+        .where(and(
+          eq(users.id, record.userId),
+          eq(users.status, 'active'),
+          isNotNull(users.emailVerifiedAt),
+        )).returning({ id: users.id });
+      if (!updatedUser) throw new UnauthorizedException('حساب برای بازیابی در دسترس نیست.');
+
+      await tx.update(refreshSessions)
+        .set({ revokedAt: now })
+        .where(and(eq(refreshSessions.userId, record.userId), isNull(refreshSessions.revokedAt)));
+      await tx.insert(auditLogs).values({
+        actorUserId: record.userId,
+        action: 'auth.password_reset',
+        entityType: 'user',
+        entityId: record.userId,
+        metadata: { sessionsRevoked: true },
+      });
+    });
+
+    return { message: 'گذرواژه با موفقیت تغییر کرد. برای ادامه، دوباره وارد شوید.' };
   }
 
   async login(input: LoginDto, metadata: { userAgent?: string; ipAddress?: string }) {
@@ -342,6 +444,11 @@ export class AuthService {
       accessToken: await this.issueAccessToken(userId, role, sessionId),
       user: await this.getUser(userId, role),
     };
+  }
+
+  private isDevelopmentMode(): boolean {
+    const environment = this.config.get<string>('NODE_ENV');
+    return environment === 'development' || environment === 'test';
   }
 
   private issueAccessToken(userId: string, role: AppRole, sessionId: string): Promise<string> {

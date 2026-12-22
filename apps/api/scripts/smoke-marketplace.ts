@@ -200,6 +200,41 @@ async function main() {
     throw new Error('One or more expected records are missing after the flow.');
   }
 
+  const resetRequested = await request('/auth/request-password-reset', { body: { email: candidate.email } });
+  if (!resetRequested.data.devResetToken) throw new Error('Development password reset did not return its test token.');
+  const cooldownAttempt = await request('/auth/request-password-reset', { body: { email: candidate.email } });
+  const unknownAccountAttempt = await request('/auth/request-password-reset', {
+    body: { email: 'smoke-unknown-' + unique + '@example.test' },
+  });
+  if (cooldownAttempt.data.devResetToken || unknownAccountAttempt.data.devResetToken ||
+      cooldownAttempt.data.message !== resetRequested.data.message ||
+      unknownAccountAttempt.data.message !== resetRequested.data.message) {
+    throw new Error('Password reset response leaked account existence or ignored its cooldown.');
+  }
+  const replacementPassword = 'KarbanSecureReset2026!';
+  await request('/auth/reset-password', {
+    body: { token: resetRequested.data.devResetToken, password: replacementPassword },
+  });
+  const revokedCandidateAccess = await fetch(base + '/auth/me', {
+    headers: { authorization: 'Bearer ' + candidate.token },
+  });
+  const revokedSecondSession = await fetch(base + '/auth/me', {
+    headers: { authorization: 'Bearer ' + secondSessionLogin.data.accessToken },
+  });
+  if (revokedCandidateAccess.status !== 401 || revokedSecondSession.status !== 401) {
+    throw new Error('Password reset did not revoke every active session.');
+  }
+  const resetHash = await pool.query('SELECT password_hash FROM users WHERE email = $1', [candidate.email]);
+  if (!resetHash.rows[0] || !(await argon2.verify(resetHash.rows[0].password_hash, replacementPassword)) ||
+      await argon2.verify(resetHash.rows[0].password_hash, password)) {
+    throw new Error('Password reset did not replace the old password hash correctly.');
+  }
+  const reusedResetToken = await fetch(base + '/auth/reset-password', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ token: resetRequested.data.devResetToken, password }),
+  });
+  if (reusedResetToken.status !== 401) throw new Error('A password reset token was accepted more than once.');
+
   await pool.query("UPDATE users SET status = 'suspended' WHERE email = $1", [candidate.email]);
   const suspendedAccess = await fetch(base + '/candidates/me', { headers: { authorization: 'Bearer ' + candidate.token } });
   if (suspendedAccess.status !== 401) throw new Error('A suspended account retained access with an unexpired access token.');
@@ -212,6 +247,7 @@ async function main() {
     ok: true,
     completed: [
       'email verification resend and single-use token invalidation',
+      'password reset, one-time token enforcement, and global session revocation',
       'refresh token rotation and replay revocation',
       'candidate and employer registration',
       'multi-role activation, session-isolated switching, and denial of self-service privileged roles',

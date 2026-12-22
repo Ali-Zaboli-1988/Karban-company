@@ -71,6 +71,19 @@ export const emailVerificationTokens = pgTable('email_verification_tokens', {
   index('email_verification_user_expiry_idx').on(t.userId, t.expiresAt),
 ]);
 
+export const passwordResetTokens = pgTable('password_reset_tokens', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  tokenHash: text('token_hash').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  consumedAt: timestamp('consumed_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('password_reset_token_hash_uq').on(t.tokenHash),
+  index('password_reset_user_created_idx').on(t.userId, t.createdAt),
+  index('password_reset_expiry_idx').on(t.expiresAt),
+]);
+
 export const candidateProfiles = pgTable('candidate_profiles', {
   userId: uuid('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
   fullName: varchar('full_name', { length: 120 }).notNull(),

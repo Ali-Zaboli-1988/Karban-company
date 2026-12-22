@@ -23,6 +23,7 @@
 - اسکریپت‌های ساخت ادمین محلی و Production نقش `admin` را به‌صورت تراکنشی ثبت می‌کنند.
 - صفحات Terms/Privacy، لوگو SVG، PWA manifest و service worker پایه.
 - Dockerfile، Docker Compose، Nginx config و CI workflow نوشته شده‌اند.
+- بازیابی گذرواژه: توکن تصادفی یک‌بارمصرف با hash در DB، اعتبار ۳۰ دقیقه، cooldown درخواست، پاسخ ضد user-enumeration، ایمیل بازیابی و ابطال تمام نشست‌ها پس از تغییر گذرواژه؛ مسیرهای UI بازیابی و تنظیم گذرواژه اضافه شده‌اند.
 
 ## آخرین کنترل کیفیت
 
@@ -31,6 +32,7 @@
 | API lint | موفق؛ صفر خطا و هشدار |
 | Web lint | موفق |
 | Unit tests | موفق؛ ۱۱ تست |
+| Password reset smoke | موفق؛ token یک‌بارمصرف، جایگزینی hash، ابطال همه نشست‌ها و رد token تکراری |
 | API build | موفق |
 | Web production build | موفق |
 | npm audit | صفر آسیب‌پذیری گزارش‌شده |
@@ -38,8 +40,9 @@
 | Marketplace smoke test | موفق؛ شامل فعال‌سازی نقش دوم، جداسازی نشست‌ها، refresh replay و گردش کامل marketplace |
 | انتشار آگهی فقط برای شرکت تأییدشده | اصلاح شد؛ فهرست، جزئیات، پیشنهادها، ذخیره و ثبت درخواست همگی وضعیت شرکت را کنترل می‌کنند؛ آزمون HTTP موفق |
 | Migration 0005 | موفق؛ backfill تمام نقش‌های قبلی و active role نشست‌ها، بدون کاربر فاقد نقش |
+| Migration 0006 | موفق؛ جدول توکن‌های بازیابی گذرواژه |
 | DB backup | تهیه شد؛ فهرست محتویات با pg_restore --list بررسی شد؛ آزمون restore واقعی هنوز اجرا نشده |
-| Docker build/Compose up | اجرا نشده؛ Docker/Podman در Box نصب نیست |
+| Docker build/Compose config | هر دو Docker image و `docker compose config` در GitHub Actions موفق؛ اجرای Compose روی VPS و آزمون restore همچنان انجام نشده |
 
 ## در حال اجرا در محیط توسعه
 
@@ -63,7 +66,7 @@
 
 ### P0 — قبل از هر عرضه عمومی
 1. انتخاب SMTP provider، تنظیم DNS و تست ارسال/تحویل واقعی.
-2. پیاده‌سازی reset password و فرآیند بازیابی حساب.
+2. ~~پیاده‌سازی reset password~~ انجام شد؛ انتخاب SMTP provider و تست تحویل واقعی ایمیل همچنان لازم است.
 3. پیاده‌سازی S3-compatible private upload/download برای رزومه و مدارک شرکت؛ signed URL کوتاه‌عمر، محدودیت اندازه/MIME، بررسی فایل و دسترسی مالکیت.
 4. فعال‌سازی OTP موبایل با provider داخلی و محدودیت نرخ.
 5. TLS، secretهای Production، Docker build و استقرار staging.
@@ -98,6 +101,6 @@
 - S3، SMS و پرداخت هنوز به API متصل نیستند.
 - پنل ادمین اطلاعات کامل متن آگهی و جزئیات پروفایل شرکت را برای بازبینی نمایش می‌دهد؛ اما مدارک احراز شرکت، صف پروفایل عمومی، گزارش پیام/کاربر، مدیریت تعلیق و CRUD کامل taxonomy هنوز باقی است.
 - بکاپ‌های محیط توسعه در `.backups/` نگهداری می‌شوند و از Git/Docker build context مستثنا شده‌اند.
-- Docker/Compose در محیط فعلی اجرا نشده؛ قبل از VPS باید روی staging build و test شود.
+- Docker imageها در CI build شده‌اند و Compose config معتبر است؛ اجرای واقعی Compose، healthcheckها، اتصال volumeها و deployment روی staging هنوز انجام نشده است.
 - محیط فعلی Production نیست؛ تا تکمیل P0، آن را در اینترنت عمومی عرضه نکنید.
 - برای ادامه کار، ابتدا این سند و PRODUCT_BLUEPRINT.md را بخوانید و از وضعیت فعلی ادامه دهید؛ پروژه را از ابتدا نسازید.

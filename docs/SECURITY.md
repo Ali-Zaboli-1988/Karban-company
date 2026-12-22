@@ -21,6 +21,9 @@
 - Argon2id برای گذرواژه.
 - Access JWT کوتاه‌عمر و Refresh Cookie HttpOnly.
 - Refresh token به‌صورت hash در DB و rotation تک‌مصرف.
+- بازیابی گذرواژه با توکن تصادفی ۳۲ بایتی؛ فقط SHA-256 توکن در DB ذخیره می‌شود، اعتبار ۳۰ دقیقه و مصرف یک‌باره دارد؛ مقدار خام فقط در محیط‌های صریحاً `development` و `test` برای smoke test بازگردانده می‌شود.
+- درخواست بازیابی برای ایمیل‌های موجود و ناموجود پاسخ یکسان دارد؛ محدودیت نرخ IP و cooldown حساب اعمال می‌شود.
+- پس از تغییر گذرواژه، تمام refresh sessionها در همان تراکنش باطل و رویداد امنیتی ثبت می‌شود؛ access tokenهای قبلی نیز به‌واسطه بررسی session رد می‌شوند.
 - Replay detection و لغو نشست‌های فعال.
 - Role guards برای نقش‌ها.
 - DTO validation با whitelist و رد فیلدهای ناشناخته.
@@ -40,7 +43,7 @@
 ## کنترل‌های ضروری پیش از Production
 - HTTPS اجباری، HSTS پس از فعال‌سازی TLS و cookie Secure.
 - MFA برای مدیران.
-- Reset password با توکن یک‌بارمصرف hash‌شده.
+- تست تحویل واقعی SMTP و پایش خطاهای ارسال ایمیل بازیابی.
 - SMS OTP با محدودیت تلاش و resend.
 - S3 private bucket، signed URL، MIME/size validation و malware scan.
 - رمزنگاری backup و storage volume.

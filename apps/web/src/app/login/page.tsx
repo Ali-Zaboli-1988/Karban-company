@@ -34,6 +34,7 @@ export default function LoginPage() {
         <form onSubmit={submit} className="mt-6 space-y-4">
           <label className="block text-sm font-semibold">ایمیل<input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} dir="ltr" className="mt-2 w-full rounded-xl border border-[#dfe9e5] px-4 py-3 text-left outline-none focus:border-[#087e78]" placeholder="name@example.com" /></label>
           <label className="block text-sm font-semibold">گذرواژه<input required type="password" value={password} onChange={(e) => setPassword(e.target.value)} dir="ltr" className="mt-2 w-full rounded-xl border border-[#dfe9e5] px-4 py-3 text-left outline-none focus:border-[#087e78]" placeholder="گذرواژه حساب" /></label>
+          <div className="-mt-2 text-left text-sm"><Link href="/forgot-password" className="font-semibold text-[#087e78]">گذرواژه را فراموش کرده‌ای؟</Link></div>
           <button disabled={busy} className="btn btn-primary w-full py-3">{busy ? "در حال ورود..." : "ورود به کاربان"}</button>
         </form>
         <div className="mt-7 border-t border-[#edf1ef] pt-5 text-center text-sm text-[#647780]">حساب نداری؟ <Link href="/register" className="font-bold text-[#087e78]">ثبت‌نام رایگان</Link></div>
