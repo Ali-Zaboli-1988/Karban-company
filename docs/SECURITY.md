@@ -38,7 +38,7 @@
 - URLهای PUT/GET امضاشده کوتاه‌عمر هستند؛ Content-Length، Content-Type و metadataهای مالک/هدف در PUT signature امضا می‌شوند.
 - ClamAV با `zPING` و `zINSTREAM` روی شبکه داخلی استفاده می‌شود؛ نبود scanner یا خطای اسکن fail-closed است.
 - نگهداری دوره‌ای فایل خصوصی با batch محدود و update شرطی انجام می‌شود: scanهای stuck پس از grace period به `failed` برمی‌گردند و uploadهای منقضی پیش از حذف staging از حالت قابل‌تکمیل خارج می‌شوند. این job فایل سالم فعال یا مدرک در صف بازبینی را حذف نمی‌کند.
-- S3 reconciliation فقط‌خواندنی است؛ کلیدهای staging/private را صفحه‌به‌صفحه فهرست و با private file metadata، رزومه فعال و لوگوی شرکت تطبیق می‌دهد. فقط candidateهای قدیمی‌تر از ۲۴ ساعت شمرده می‌شوند؛ حذف خودکار object خصوصی در این مرحله وجود ندارد.
+- S3 reconciliation فقط‌خواندنی است؛ کلیدهای staging/private را صفحه‌به‌صفحه فهرست و با private file metadata، رزومه فعال و لوگوی شرکت تطبیق می‌دهد. cursor در PostgreSQL پایدار است، advisory transaction lock از پیشروی هم‌زمان چند replica روی یک prefix جلوگیری می‌کند و token نامعتبر به‌صورت کنترل‌شده از ابتدا بازیابی می‌شود. فقط candidateهای قدیمی‌تر از ۲۴ ساعت شمرده می‌شوند؛ حذف خودکار object خصوصی در این مرحله وجود ندارد.
 - وضعیت scanning اتمیک است؛ درخواست تکمیل هم‌زمان رد و scanهای قفل‌مانده پس از ۵ دقیقه قابل بازیابی می‌شوند.
 - file object key در DB به‌صورت یکتا و جدا از نام فایل نگهداری می‌شود؛ FKهای مالک و شرکت RESTRICT هستند تا حذف cascade رکورد را بدون پاک‌سازی object رها نکند.
 - نقش‌های قابل‌جمع در جدول مستقل `user_roles`؛ `users.role` برای سازگاری و نقش پیش‌فرض حفظ شده است.

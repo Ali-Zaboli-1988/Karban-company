@@ -88,20 +88,19 @@ Docker Compose از image رسمی `clamav/clamav:1.5_base` با volume پاید
 ## پاک‌سازی و نگهداری
 
 - `PrivateFilesMaintenanceService` در Production به‌صورت پیش‌فرض فعال است؛ در محیط‌های غیر Production غیرفعال می‌ماند مگر با `PRIVATE_FILE_MAINTENANCE_ENABLED=true` صریحاً فعال شود. فاصله پیش‌فرض اجرا ۱۵ دقیقه و از طریق `PRIVATE_FILE_MAINTENANCE_INTERVAL_MS` قابل تنظیم است (۱ دقیقه تا ۲۴ ساعت).
-- هر نوبت حداکثر ۵۰ رکورد را به‌صورت ترتیبی پردازش می‌کند تا فشار حافظه/شبکه کنترل شود. قفل اجرای درون‌پردازه‌ای و update شرطی در DB از اجرای هم‌زمان و حذف فایل در صورت ازدست‌رفتن race جلوگیری می‌کنند.
+- هر نوبت حداکثر ۵۰ رکورد منقضی و یک صفحهٔ حداکثر ۱۰۰تایی از هر prefix را به‌صورت ترتیبی پردازش می‌کند تا فشار حافظه/شبکه کنترل شود. updateهای شرطی DB از حذف فایل در صورت ازدست‌رفتن race جلوگیری می‌کنند. قفل `pg_try_advisory_xact_lock` برای هر prefix از اجرای هم‌زمان reconciliation در چند replica جلوگیری می‌کند؛ replica دیگر آن prefix را به چرخهٔ بعد واگذار می‌کند.
 - رکوردهای `scanning` که بیش از ۱۰ دقیقه بدون تغییر مانده‌اند به `failed` برمی‌گردند؛ object قرنطینه‌شده حذف یا فعال نمی‌شود و درخواست می‌تواند دوباره تکمیل/اسکن شود. این حاشیه از timeout حداکثر ۱۲۰ ثانیه‌ای scanner بیشتر است.
 - `upload_pending` منقضی پس از بررسی شرطی به `rejected`/`failed` تغییر می‌کند و حذف staging آن best-effort انجام می‌شود. شکست حذف فقط هشدار بدون افشای object key ثبت می‌کند؛ lifecycle rule در bucket باید `staging/` را حداکثر پس از یک روز پاک کند.
-- Reconciliation فقط‌خواندنی در هر نوبت یک صفحه حداکثر ۱۰۰تایی از هر prefix مدیریت‌شدهٔ `staging/` و `private/` فهرست می‌کند و continuation token را در حافظهٔ همان process نگه می‌دارد. با restart، پیمایش از ابتدای prefix شروع می‌شود؛ این کار فقط کامل‌شدن inventory را عقب می‌اندازد و هیچ داده‌ای را حذف نمی‌کند.
+- Reconciliation فقط‌خواندنی در هر نوبت یک صفحه حداکثر ۱۰۰تایی از هر prefix مدیریت‌شدهٔ `staging/` و `private/` فهرست می‌کند. cursor هر prefix در جدول `private_file_maintenance_state` ذخیره می‌شود؛ بنابراین بعد از restart از صفحهٔ ثبت‌شده ادامه پیدا می‌کند. cursor و نتیجهٔ همان صفحه در یک تراکنش DB ثبت می‌شوند تا در صورت شکست، صفحه دوباره بررسی شود. اگر provider token ذخیره‌شده را با خطای `InvalidToken` یا `InvalidArgument` رد کند، همان prefix یک‌بار از صفحهٔ اول شروع می‌شود و cursor تازه ذخیره خواهد شد.
 - کلیدهای موجود در `private_files.staging_object_key` و `private_files.object_key` مرجع محسوب می‌شوند؛ برای `private/` همچنین `candidate_profiles.resume_object_key` و `companies.logo_object_key` محافظت می‌شوند تا رزومه یا لوگوی legacy بدون رکورد فایل orphan تشخیص داده نشود.
 - فقط objectهایی که `LastModified` آن‌ها دست‌کم ۲۴ ساعت قدیمی است وارد شمارش candidate می‌شوند. تاریخ نامشخص و objectهای جدید صرفاً شمارش و کنار گذاشته می‌شوند. خروجی جداگانه orphan staging، staging باقی‌مانده برای رکوردهای تکمیل‌شده، orphan private، فایل‌های rejected/deleted نیازمند retention و legacy referenceهای محافظت‌شده را گزارش می‌کند.
 - **این نسخه هیچ objectی را در reconciliation حذف نمی‌کند.** candidateها فقط به‌صورت شمارش بدون ثبت key یا اطلاعات شخصی در log گزارش می‌شوند. حذف خودکار private object تنها پس از تصویب retention، inventory کامل و پایدار، بررسی دوبارهٔ DB درست قبل از حذف و آزمون restore/rollback قابل اضافه‌شدن است.
-- اسناد سالم در انتظار بازبینی و رزومه‌های فعال خودکار حذف نمی‌شوند. حذف حساب یا شرکت نیز تا زمان پیاده‌سازی و اثبات purge امن object storage نباید cascade شود.
-- حذف حساب یا شرکت تا زمانی که purge امن object storage پیاده‌سازی و اثبات نشده، نباید به‌صورت cascade دیتابیس باعث رهاشدن فایل بدون metadata شود؛ سیاست حذف حساب و چرخه نگهداری باید همراه با سرویس پاک‌سازی تکمیل شود.
+- اسناد سالم در انتظار بازبینی و رزومه‌های فعال خودکار حذف نمی‌شوند. حذف حساب یا شرکت تا زمان پیاده‌سازی و اثبات purge امن object storage نباید cascade شود؛ سیاست حذف حساب و چرخه نگهداری باید همراه با سرویس پاک‌سازی تکمیل شود.
 
 ## وضعیت آزمون فعلی
 
 - Unit tests مربوط به اعتبارسنجی پیکربندی S3، TTLها و امضای Content-Length/Content-Type/metadata اجرا شده‌اند.
 - Production readiness در صورت نبود S3 یا ClamAV یا عدم پاسخ‌گویی آن‌ها fail-closed می‌شود؛ در development این وابستگی‌ها اختیاری‌اند.
 - Unit tests مربوط به پروتکل ClamAV با یک سرور TCP آزمایشی (fake daemon) اجرا شده‌اند.
-- Migrationهای `0007_private_files.sql` تا `0010_private_file_owner_restrict.sql` در دیتابیس توسعه اعمال شده‌اند.
+- Migrationهای `0007_private_files.sql` تا `0010_private_file_owner_restrict.sql` در دیتابیس توسعه اعمال شده‌اند. Migration `0011_private_file_maintenance_state.sql` جدول پایدار cursorهای reconciliation را اضافه می‌کند؛ فایل migration و schema آماده‌اند، اما هنوز روی دیتابیس واقعی اجرا نشده و باید قبل از فعال‌شدن این نسخه در Production اعمال شود.
 - **اتصال به bucket واقعی، CORS واقعی مرورگر، انتقال end-to-end فایل و daemon واقعی ClamAV هنوز در این محیط آزمایش نشده‌اند.** پیش از استفاده عملی باید provider انتخاب، credentials محدود ساخته، CORS تنظیم و یک PDF آزمایشی غیرحساس از ابتدا تا انتها در staging بارگذاری، اسکن، دانلود و حذف شود.

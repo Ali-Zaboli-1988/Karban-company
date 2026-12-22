@@ -1,6 +1,11 @@
 import type { ConfigService } from '@nestjs/config';
 import type { KarbanDatabase } from '../database/database.module.js';
-import { candidateProfiles, companies, privateFiles } from '../database/schema.js';
+import {
+  candidateProfiles,
+  companies,
+  privateFileMaintenanceState,
+  privateFiles,
+} from '../database/schema.js';
 import { PrivateFilesMaintenanceService } from './private-files-maintenance.service.js';
 import { S3StorageService } from './s3-storage.service.js';
 
@@ -175,12 +180,40 @@ describe('PrivateFilesMaintenanceService', () => {
       ]],
       [companies, [{ objectKey: 'private/legacy-logo' }]],
     ]);
+    const persistentCursors = new Map<string, string | null>();
+    let activePrefix: 'staging/' | 'private/' = 'staging/';
     const db = {
-      select: vi.fn(() => ({
-        from: (table: unknown) => ({
-          where: async () => rowsByTable.get(table) ?? [],
-        }),
-      })),
+      transaction: vi.fn(async (callback: (tx: unknown) => Promise<unknown>) => {
+        const tx = {
+          execute: vi.fn(async (query: { params?: unknown[] }) => {
+            const lockKey = Number(query.params?.[0] ?? 1);
+            activePrefix = lockKey === 1 ? 'staging/' : 'private/';
+            return { rows: [{ locked: true }] };
+          }),
+          select: vi.fn(() => ({
+            from: (table: unknown) => table === privateFileMaintenanceState
+              ? {
+                where: () => ({
+                  limit: async () => {
+                    const token = persistentCursors.get(activePrefix);
+                    return token === undefined ? [] : [{ continuationToken: token }];
+                  },
+                }),
+              }
+              : {
+                where: async () => rowsByTable.get(table) ?? [],
+              },
+          })),
+          insert: vi.fn(() => ({
+            values: (values: { prefix: string; continuationToken: string | null }) => ({
+              onConflictDoUpdate: async () => {
+                persistentCursors.set(values.prefix, values.continuationToken);
+              },
+            }),
+          })),
+        };
+        return callback(tx);
+      }),
     };
 
     const listObjectsPage = vi.fn(async (input: {
@@ -213,10 +246,20 @@ describe('PrivateFilesMaintenanceService', () => {
       legacyProtectedObjects: 2,
       recentObjectsSkipped: 2,
       unknownAgeObjectsSkipped: 1,
+      prefixesSkippedBusy: 0,
     });
     expect(deleteObject).not.toHaveBeenCalled();
+    expect(persistentCursors.get('staging/')).toBe('staging-next-page');
+    expect(persistentCursors.get('private/')).toBeNull();
 
-    await service.reconcileObjectPageOnce();
+    // Simulate an API restart: the next service instance reads the saved
+    // continuation token from the durable state table.
+    const restartedService = new PrivateFilesMaintenanceService(
+      db as unknown as KarbanDatabase,
+      objectStorage,
+      config(),
+    );
+    await restartedService.reconcileObjectPageOnce();
     expect(listObjectsPage.mock.calls[2]?.[0]).toMatchObject({
       prefix: 'staging/',
       continuationToken: 'staging-next-page',

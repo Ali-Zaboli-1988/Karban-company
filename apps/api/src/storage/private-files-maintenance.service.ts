@@ -6,9 +6,14 @@ import {
   Inject,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { and, asc, eq, inArray, lt, ne, or } from 'drizzle-orm';
+import { and, asc, eq, inArray, lt, ne, or, sql } from 'drizzle-orm';
 import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
-import { candidateProfiles, companies, privateFiles } from '../database/schema.js';
+import {
+  candidateProfiles,
+  companies,
+  privateFileMaintenanceState,
+  privateFiles,
+} from '../database/schema.js';
 import { S3StorageService } from './s3-storage.service.js';
 
 const DEFAULT_INTERVAL_MS = 15 * 60 * 1000;
@@ -18,6 +23,7 @@ const STALE_SCAN_GRACE_MS = 10 * 60 * 1000;
 const ORPHAN_OBJECT_GRACE_MS = 24 * 60 * 60 * 1000;
 const BATCH_SIZE = 50;
 const RECONCILIATION_PAGE_SIZE = 100;
+const ADVISORY_LOCK_NAMESPACE = 1_312_902_467;
 const MANAGED_PREFIXES = ['staging/', 'private/'] as const;
 
 export type PrivateFileReconciliationResult = {
@@ -30,6 +36,7 @@ export type PrivateFileReconciliationResult = {
   legacyProtectedObjects: number;
   recentObjectsSkipped: number;
   unknownAgeObjectsSkipped: number;
+  prefixesSkippedBusy: number;
 };
 
 export type PrivateFileMaintenanceResult = {
@@ -47,7 +54,6 @@ export class PrivateFilesMaintenanceService implements OnApplicationBootstrap, O
   private timer?: ReturnType<typeof setTimeout>;
   private running = false;
   private reconciling = false;
-  private readonly reconciliationTokens = new Map<(typeof MANAGED_PREFIXES)[number], string>();
 
   constructor(
     @Inject(DATABASE) private readonly db: KarbanDatabase,
@@ -165,8 +171,8 @@ export class PrivateFilesMaintenanceService implements OnApplicationBootstrap, O
   }
 
   /**
-   * Read-only S3 reconciliation. It inspects one bounded page per managed
-   * prefix and never deletes or modifies an object.
+   * Read-only S3 reconciliation. Cursor updates and the page's DB snapshot
+   * are committed together under a PostgreSQL advisory transaction lock.
    */
   async reconcileObjectPageOnce(): Promise<PrivateFileReconciliationResult> {
     const result: PrivateFileReconciliationResult = {
@@ -179,6 +185,7 @@ export class PrivateFilesMaintenanceService implements OnApplicationBootstrap, O
       legacyProtectedObjects: 0,
       recentObjectsSkipped: 0,
       unknownAgeObjectsSkipped: 0,
+      prefixesSkippedBusy: 0,
     };
 
     if (!this.storage.isConfigured() || this.reconciling) return result;
@@ -188,92 +195,171 @@ export class PrivateFilesMaintenanceService implements OnApplicationBootstrap, O
       const orphanBefore = new Date(Date.now() - ORPHAN_OBJECT_GRACE_MS);
 
       for (const prefix of MANAGED_PREFIXES) {
-        const page = await this.storage.listObjectsPage({
-          prefix,
-          continuationToken: this.reconciliationTokens.get(prefix),
-          maxKeys: RECONCILIATION_PAGE_SIZE,
-        });
-        result.pagesScanned += 1;
+        const pageResult = await this.db.transaction(async (tx) => {
+          const lockKey = prefix === 'staging/' ? 1 : 2;
+          const lockResult = await tx.execute(
+            sql`SELECT pg_try_advisory_xact_lock(${ADVISORY_LOCK_NAMESPACE}, ${lockKey}) AS locked`,
+          );
+          const lockRow = lockResult.rows[0] as { locked?: boolean } | undefined;
+          if (!lockRow?.locked) return null;
 
-        if (page.isTruncated) {
-          if (!page.nextContinuationToken) throw new Error('S3 reconciliation page is missing its continuation token.');
-          this.reconciliationTokens.set(prefix, page.nextContinuationToken);
-        } else {
-          this.reconciliationTokens.delete(prefix);
-        }
+          const [cursor] = await tx.select({
+            continuationToken: privateFileMaintenanceState.continuationToken,
+          }).from(privateFileMaintenanceState)
+            .where(eq(privateFileMaintenanceState.prefix, prefix))
+            .limit(1);
 
-        if (page.objects.length === 0) continue;
-        result.objectsInspected += page.objects.length;
-
-        const keys = page.objects.map((object) => object.key);
-        const fileReferences = await this.db.select({
-          stagingObjectKey: privateFiles.stagingObjectKey,
-          objectKey: privateFiles.objectKey,
-          status: privateFiles.status,
-        }).from(privateFiles).where(or(
-          inArray(privateFiles.stagingObjectKey, keys),
-          inArray(privateFiles.objectKey, keys),
-        ));
-
-        const stagingStatuses = new Map<string, string>();
-        const privateStatuses = new Map<string, string>();
-        for (const file of fileReferences) {
-          stagingStatuses.set(file.stagingObjectKey, file.status);
-          if (file.objectKey) privateStatuses.set(file.objectKey, file.status);
-        }
-
-        let profileKeys = new Set<string>();
-        let companyLogoKeys = new Set<string>();
-        if (prefix === 'private/') {
-          const [profiles, companyLogos] = await Promise.all([
-            this.db.select({ objectKey: candidateProfiles.resumeObjectKey })
-              .from(candidateProfiles)
-              .where(inArray(candidateProfiles.resumeObjectKey, keys)),
-            this.db.select({ objectKey: companies.logoObjectKey })
-              .from(companies)
-              .where(inArray(companies.logoObjectKey, keys)),
-          ]);
-          profileKeys = new Set(profiles.flatMap((row) => row.objectKey ? [row.objectKey] : []));
-          companyLogoKeys = new Set(companyLogos.flatMap((row) => row.objectKey ? [row.objectKey] : []));
-        }
-
-        for (const object of page.objects) {
-          if (!object.lastModified) {
-            result.unknownAgeObjectsSkipped += 1;
-            continue;
-          }
-          if (object.lastModified > orphanBefore) {
-            result.recentObjectsSkipped += 1;
-            continue;
+          let page;
+          try {
+            page = await this.storage.listObjectsPage({
+              prefix,
+              continuationToken: cursor?.continuationToken ?? undefined,
+              maxKeys: RECONCILIATION_PAGE_SIZE,
+            });
+          } catch (error) {
+            if (!cursor?.continuationToken || !this.isInvalidContinuationToken(error)) throw error;
+            this.logger.warn(`S3 reconciliation cursor for ${prefix} was rejected; restarting that prefix from its first page.`);
+            page = await this.storage.listObjectsPage({
+              prefix,
+              maxKeys: RECONCILIATION_PAGE_SIZE,
+            });
           }
 
-          if (prefix === 'staging/') {
-            const status = stagingStatuses.get(object.key);
-            if (!status) {
-              result.orphanStagingCandidates += 1;
-            } else if (status !== 'upload_pending') {
-              result.staleStagingMetadataCandidates += 1;
+          const pageCounts = {
+            objectsInspected: page.objects.length,
+            orphanStagingCandidates: 0,
+            staleStagingMetadataCandidates: 0,
+            orphanPrivateCandidates: 0,
+            privateObjectsForRetention: 0,
+            legacyProtectedObjects: 0,
+            recentObjectsSkipped: 0,
+            unknownAgeObjectsSkipped: 0,
+          };
+
+          if (page.objects.length > 0) {
+            const keys = page.objects.map((object) => object.key);
+            const fileReferences = await tx.select({
+              stagingObjectKey: privateFiles.stagingObjectKey,
+              objectKey: privateFiles.objectKey,
+              status: privateFiles.status,
+            }).from(privateFiles).where(or(
+              inArray(privateFiles.stagingObjectKey, keys),
+              inArray(privateFiles.objectKey, keys),
+            ));
+
+            const stagingStatuses = new Map<string, string>();
+            const privateStatuses = new Map<string, string>();
+            for (const file of fileReferences) {
+              stagingStatuses.set(file.stagingObjectKey, file.status);
+              if (file.objectKey) privateStatuses.set(file.objectKey, file.status);
             }
-            continue;
+
+            let profileKeys = new Set<string>();
+            let companyLogoKeys = new Set<string>();
+            if (prefix === 'private/') {
+              const profiles = await tx.select({ objectKey: candidateProfiles.resumeObjectKey })
+                .from(candidateProfiles)
+                .where(inArray(candidateProfiles.resumeObjectKey, keys));
+              const companyLogos = await tx.select({ objectKey: companies.logoObjectKey })
+                .from(companies)
+                .where(inArray(companies.logoObjectKey, keys));
+              profileKeys = new Set(profiles.flatMap((row) => row.objectKey ? [row.objectKey] : []));
+              companyLogoKeys = new Set(companyLogos.flatMap((row) => row.objectKey ? [row.objectKey] : []));
+            }
+
+            for (const object of page.objects) {
+              if (!object.lastModified) {
+                pageCounts.unknownAgeObjectsSkipped += 1;
+                continue;
+              }
+              if (object.lastModified > orphanBefore) {
+                pageCounts.recentObjectsSkipped += 1;
+                continue;
+              }
+
+              if (prefix === 'staging/') {
+                const status = stagingStatuses.get(object.key);
+                if (!status) {
+                  pageCounts.orphanStagingCandidates += 1;
+                } else if (status !== 'upload_pending') {
+                  pageCounts.staleStagingMetadataCandidates += 1;
+                }
+                continue;
+              }
+
+              const status = privateStatuses.get(object.key);
+              const hasProfileOrCompanyReference = profileKeys.has(object.key) || companyLogoKeys.has(object.key);
+              if (hasProfileOrCompanyReference) {
+                // Explicit profile/company references always win over stale file metadata.
+                if (!status) pageCounts.legacyProtectedObjects += 1;
+              } else if (status === 'deleted' || status === 'rejected') {
+                pageCounts.privateObjectsForRetention += 1;
+              } else if (!status) {
+                pageCounts.orphanPrivateCandidates += 1;
+              }
+            }
           }
 
-          const status = privateStatuses.get(object.key);
-          const hasProfileOrCompanyReference = profileKeys.has(object.key) || companyLogoKeys.has(object.key);
-          if (hasProfileOrCompanyReference) {
-            // Explicit profile/company references always win over stale file metadata.
-            if (!status) result.legacyProtectedObjects += 1;
-          } else if (status === 'deleted' || status === 'rejected') {
-            result.privateObjectsForRetention += 1;
-          } else if (!status) {
-            result.orphanPrivateCandidates += 1;
+          if (page.isTruncated) {
+            if (!page.nextContinuationToken) {
+              throw new Error('S3 reconciliation page is missing its continuation token.');
+            }
+            await tx.insert(privateFileMaintenanceState).values({
+              prefix,
+              continuationToken: page.nextContinuationToken,
+              updatedAt: new Date(),
+            }).onConflictDoUpdate({
+              target: privateFileMaintenanceState.prefix,
+              set: {
+                continuationToken: page.nextContinuationToken,
+                updatedAt: new Date(),
+              },
+            });
+          } else {
+            await tx.insert(privateFileMaintenanceState).values({
+              prefix,
+              continuationToken: null,
+              updatedAt: new Date(),
+            }).onConflictDoUpdate({
+              target: privateFileMaintenanceState.prefix,
+              set: {
+                continuationToken: null,
+                updatedAt: new Date(),
+              },
+            });
           }
+
+          return pageCounts;
+        });
+
+        if (!pageResult) {
+          result.prefixesSkippedBusy += 1;
+          continue;
         }
+
+        result.pagesScanned += 1;
+        result.objectsInspected += pageResult.objectsInspected;
+        result.orphanStagingCandidates += pageResult.orphanStagingCandidates;
+        result.staleStagingMetadataCandidates += pageResult.staleStagingMetadataCandidates;
+        result.orphanPrivateCandidates += pageResult.orphanPrivateCandidates;
+        result.privateObjectsForRetention += pageResult.privateObjectsForRetention;
+        result.legacyProtectedObjects += pageResult.legacyProtectedObjects;
+        result.recentObjectsSkipped += pageResult.recentObjectsSkipped;
+        result.unknownAgeObjectsSkipped += pageResult.unknownAgeObjectsSkipped;
       }
     } finally {
       this.reconciling = false;
     }
 
     return result;
+  }
+
+  private isInvalidContinuationToken(error: unknown): boolean {
+    if (typeof error !== 'object' || error === null) return false;
+    const candidate = error as { name?: unknown; code?: unknown; Code?: unknown };
+    const rawCode = candidate.name ?? candidate.code ?? candidate.Code;
+    const code = typeof rawCode === 'string' ? rawCode : '';
+    return code === 'InvalidToken' || code === 'InvalidArgument';
   }
 
   private scheduleNextRun(): void {
@@ -296,7 +382,8 @@ export class PrivateFilesMaintenanceService implements OnApplicationBootstrap, O
         reconciliation.staleStagingMetadataCandidates ||
         reconciliation.orphanPrivateCandidates ||
         reconciliation.privateObjectsForRetention ||
-        reconciliation.legacyProtectedObjects
+        reconciliation.legacyProtectedObjects ||
+        reconciliation.prefixesSkippedBusy
       ) {
         this.logger.log(
           `Private-file maintenance completed: staleScansRecovered=${result.staleScansRecovered}, ` +
@@ -311,7 +398,8 @@ export class PrivateFilesMaintenanceService implements OnApplicationBootstrap, O
           `privateObjectsForRetention=${reconciliation.privateObjectsForRetention}, ` +
           `legacyProtectedObjects=${reconciliation.legacyProtectedObjects}, ` +
           `recentObjectsSkipped=${reconciliation.recentObjectsSkipped}, ` +
-          `unknownAgeObjectsSkipped=${reconciliation.unknownAgeObjectsSkipped}. ` +
+          `unknownAgeObjectsSkipped=${reconciliation.unknownAgeObjectsSkipped}, ` +
+          `prefixesSkippedBusy=${reconciliation.prefixesSkippedBusy}. ` +
           'Reconciliation is read-only; no listed objects were deleted.',
         );
       }

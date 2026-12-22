@@ -116,6 +116,12 @@ export const privateFiles = pgTable('private_files', {
   index('private_files_status_created_idx').on(t.status, t.createdAt),
 ]);
 
+export const privateFileMaintenanceState = pgTable('private_file_maintenance_state', {
+  prefix: varchar('prefix', { length: 32 }).primaryKey(),
+  continuationToken: text('continuation_token'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const candidateProfiles = pgTable('candidate_profiles', {
   userId: uuid('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
   fullName: varchar('full_name', { length: 120 }).notNull(),

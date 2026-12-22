@@ -36,7 +36,7 @@
 |---|---|
 | API lint | موفق؛ صفر خطا و هشدار |
 | Web lint | موفق |
-| Unit tests | موفق؛ ۳۹ تست در ۹ فایل (شامل presigned URL، ListObjectsV2، ClamAV protocol/config، readiness، DI اسکنر و reconciliation فایل خصوصی) |
+| Unit tests | موفق؛ ۴۱ تست در ۱۱ فایل (شامل presigned URL، ListObjectsV2، ClamAV protocol/config، readiness، DI اسکنر، cursor پایدار، بازیابی token نامعتبر و قفل چند replica) |
 | Password reset smoke | موفق؛ token یک‌بارمصرف، جایگزینی hash، ابطال همه نشست‌ها و رد token تکراری |
 | API build | موفق |
 | Web production build | موفق |
@@ -50,6 +50,7 @@
 | Migration 0008 | موفق؛ رضایت جداگانه برای اشتراک رزومه با کارفرما، پیش‌فرض خاموش |
 | Migration 0009 | موفق؛ قفل حالت scanning برای جلوگیری از اسکن هم‌زمان و بازیابی پردازش stale |
 | Migration 0010 | موفق؛ RESTRICT برای حذف کاربر/شرکت دارای فایل، جلوگیری از orphan object بدون metadata |
+| Migration 0011 | اضافه شد؛ جدول cursor پایدار برای ادامه S3 reconciliation پس از restart (هنوز باید در محیط مقصد migrate شود) |
 | DB backup | تهیه شد؛ فهرست محتویات با pg_restore --list بررسی شد؛ آزمون restore واقعی هنوز اجرا نشده |
 | Docker build/Compose config | Docker در Box نصب نیست؛ پس از push، GitHub Actions باید هر دو image و `docker compose config` را تأیید کند. اجرای Compose واقعی روی VPS و آزمون restore همچنان انجام نشده |
 
@@ -80,7 +81,7 @@
 4. فعال‌سازی OTP موبایل با provider داخلی و محدودیت نرخ.
 5. TLS، secretهای Production، اجرای Compose و استقرار staging.
 6. backup رمزنگاری‌شده خارج از VPS و تست restore واقعی.
-7. ~~job دوره‌ای پایه و S3 reconciliation فقط‌خواندنی~~ انجام شد: uploadهای منقضی رد، scanهای stale بازیابی و یک صفحهٔ محدود از prefixهای `staging/` و `private/` در هر نوبت با DB تطبیق داده می‌شود. باقی‌مانده: cursor پایدار برای inventory کامل، سیاست retention، حذف امن و قابل‌ممیزی objectهای orphan، و فرایند حذف حساب/شرکت.
+7. ~~job دوره‌ای پایه و S3 reconciliation فقط‌خواندنی با cursor پایدار~~ انجام شد: uploadهای منقضی رد، scanهای stale بازیابی و صفحه‌های محدود از prefixهای `staging/` و `private/` با cursor ذخیره‌شده در PostgreSQL، قفل advisory چند replica و بازیابی token نامعتبر با DB تطبیق داده می‌شوند. باقی‌مانده: سیاست retention، حذف امن و قابل‌ممیزی objectهای orphan، inventory نهایی/restore و فرایند حذف حساب/شرکت.
 8. بررسی امنیتی IDOR، RBAC، refresh rotation و upload.
 9. بازبینی حقوقی اسناد Terms/Privacy و انتقال داده برون‌مرزی.
 10. ~~اصلاح invariant انتشار~~ انجام شد؛ ۱۳ رکورد ناسازگار بدون حذف یا تغییر وضعیت از دسترس عمومی خارج شدند. بررسی و تأیید واقعی ۸ شرکت توسط ادمین همچنان لازم است.
