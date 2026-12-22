@@ -27,7 +27,7 @@
 - MFA اجباری برای admin/support در Production: TOTP، کلید رمزنگاری AES-256-GCM، challenge کوتاه‌عمر، replay prevention، recovery code یک‌بارمصرف، session binding و script بازیابی اضطراری با revoke تمام نشست‌ها. بازیابی گذرواژه challengeهای MFA استفاده‌نشده را نیز در همان تراکنش باطل می‌کند.
 - Refresh token rotation با تشخیص replay: استفادهٔ مجدد از توکن چرخش‌یافته باعث revoke نشست‌های فعال می‌شود؛ توکن‌های باطل‌شده بدون successor (مانند logout یا password reset) به‌تنهایی باعث revoke نشست‌های جدید نمی‌شوند.
 - Rate limiting توزیع‌شده با Redis و Lua اتمیک اضافه شد؛ شمارنده و block state بین replicaها مشترک است و در صورت اختلال Redis، درخواست fail-closed می‌شود. CI با Redis واقعی آزمون هم‌زمانی و انقضای block را اجرا می‌کند.
-- migration runner توسعه و Production با PostgreSQL advisory lock سریال شده‌اند؛ CI روی PostgreSQL واقعی دو runner هم‌زمان را آزمایش می‌کند و چهارده migration را دقیقاً یک‌بار ثبت می‌کند.
+- migration runner توسعه و Production با PostgreSQL advisory lock سریال شده‌اند؛ CI روی PostgreSQL واقعی دو runner هم‌زمان را آزمایش می‌کند و پانزده migration را دقیقاً یک‌بار ثبت می‌کند.
 - بازیابی گذرواژه: توکن تصادفی یک‌بارمصرف با hash در DB، اعتبار ۳۰ دقیقه، cooldown درخواست، پاسخ ضد user-enumeration، ایمیل بازیابی و ابطال تمام نشست‌ها پس از تغییر گذرواژه؛ مسیرهای UI بازیابی و تنظیم گذرواژه اضافه شده‌اند.
 - ذخیره‌سازی فایل خصوصی: APIهای upload intent/complete برای رزومه PDF و مدارک PDF/JPEG/PNG شرکت، URLهای امضاشده کوتاه‌عمر، کلیدهای تصادفی staging/private، بررسی اندازه/MIME/magic bytes/ETag، اسکن stream با ClamAV، hash SHA-256 و صف بازبینی مدارک شرکت.
 - قرارداد مستقل `FileScanner` با توکن `FILE_SCANNER` اضافه شد؛ سرویس فایل و readiness دیگر به کلاس ClamAV وابسته نیستند. ClamAV تنها adapter فعال است؛ coordinator با صف محدود و PostgreSQL advisory session lock فقط یک اسکن فعال در کل deployment اجازه می‌دهد و S3 stream را تا گرفتن نوبت باز نمی‌کند.
@@ -41,7 +41,7 @@
 |---|---|
 | API lint | موفق؛ صفر خطا و هشدار |
 | Web lint | موفق |
-| Unit tests | ۱۸۵ تست در ۳۲ فایل؛ اجرای کامل با Redis واقعی موفق شد |
+| Unit tests | ۱۹۸ تست در ۳۴ فایل؛ اجرای کامل با Redis واقعی موفق شد |
 | Password reset smoke | موفق؛ token یک‌بارمصرف، جایگزینی hash، ابطال همه نشست‌ها و رد token تکراری |
 | API build | موفق |
 | Web production build | موفق |
@@ -59,12 +59,14 @@
 | Migration 0012 | جدول و فیلدهای MFA privileged accounts؛ اجرای آن در CI تأیید می‌شود، اما روی VPS/Production اجرا نشده است |
 | Migration 0013 | تاریخچه پیام‌های تیکت، backfill پیام اولیه و index تخصیص؛ اجرای آن در CI تأیید می‌شود، اما روی VPS/Production اجرا نشده است |
 | Migration 0014 | indexهای expiry، انتقال شروع مهلت آگهی به زمان انتشار و آماده‌سازی cleanup token/session؛ اجرای آن در CI تأیید می‌شود، اما روی VPS/Production اجرا نشده است |
+| Migration 0015 | جدول جستجوهای ذخیره‌شده، فیلترهای JSONB، cursor اعلان و lease توزیع‌شده؛ اجرای آن در CI تأیید می‌شود، اما روی VPS/Production اجرا نشده است |
 
 
 ### زمان‌بندی نگهداری
 
 - `JobsMaintenanceService`: در Production به‌صورت پیش‌فرض فعال؛ هر ۱۵ دقیقه، batch پیش‌فرض ۵۰ و حداکثر ۵ batch در هر اجرا. فقط آگهی‌های منتشرشده و غیر-demo را با `FOR UPDATE SKIP LOCKED` منقضی می‌کند و notification/audit را در همان transaction ثبت می‌کند.
 - `AuthMaintenanceService`: در Production به‌صورت پیش‌فرض فعال؛ هر ۶ ساعت، batch پیش‌فرض ۵۰۰. refresh session، email verification، password reset و MFA login challenge را فقط ۳۰ روز پس از expiry پاک می‌کند؛ replay-detection retention حفظ می‌شود.
+- `SavedSearchesMaintenanceService`: در Production به‌صورت پیش‌فرض فعال؛ هر ۱ ساعت، حداکثر ۲۰ جستجو در هر اجرا و lease پانزده‌دقیقه‌ای. فقط حساب active با عضویت candidate و ایمیل تأییدشده اعلان می‌گیرد؛ ارسال ناموفق cursor را جلو نمی‌برد. SMTP واقعی هنوز در محیط Production پیکربندی/آزمایش نشده است.
 - هر دو scheduler در محیط development به‌صورت پیش‌فرض خاموش‌اند و با `*_MAINTENANCE_ENABLED` / `AUTH_TOKEN_CLEANUP_ENABLED` قابل توقف‌اند. هیچ‌کدام روی VPS اجرا یا deploy نشده‌اند.
 | DB backup | تهیه شد؛ فهرست محتویات با pg_restore --list بررسی شد؛ آزمون restore واقعی هنوز اجرا نشده |
 | Docker build/Compose config | CI run `51134840149` برای commit `230696f` موفق شد؛ lint، ۱۴۵ تست با Redis integration، build، Compose config، ساخت هر دو image و بررسی non-root/read-only موفق‌اند. اجرای واقعی Compose روی VPS/staging و smoke test هنوز انجام نشده |
@@ -108,7 +110,7 @@
 2. ~~داشبورد پشتیبانی با صف، تخصیص و پاسخ~~ پیاده‌سازی شد؛ self-claim اتمیک، جلوگیری از تصاحب تیکت همکار، گفت‌وگوی دوطرفه، اعلان و audit log.
 3. ~~مدیریت فایل رزومه و نمایش کنترل‌شده~~ مسیرهای پایه و پاک‌سازی دوره‌ای درخواست‌های منقضی/اسکن‌های stale اضافه شد؛ reconciliation کامل objectهای خصوصی و فرایند حذف حساب/شرکت هنوز لازم است.
 4. ~~داشبورد آمار کارفرما~~ پیاده‌سازی شد؛ شمار آگهی‌ها، بازدیدها، قیف وضعیت درخواست‌ها، درخواست‌های اخیر و آگهی‌های پربازدید با scope عضویت شرکت.
-5. جستجوی ذخیره‌شده و اعلان ایمیل.
+5. ~~جستجوی ذخیره‌شده و اعلان ایمیل~~ پیاده‌سازی شد؛ CRUD مالک‌محور، فیلترهای جستجو، digest دوره‌ای برای ایمیل تأییدشده، lease با `SKIP LOCKED` و cursor پایدار برای batchهای چندمرحله‌ای.
 6. ~~Job expiry scheduler و پاکسازی دوره‌ای توکن/نشست منقضی~~ پیاده‌سازی شد؛ مهلت ۳۰روزه از زمان انتشار، پردازش batch با `SKIP LOCKED` و اعلان/audit؛ cleanup نشست و token فقط ۳۰ روز پس از expiry.
 7. سیستم نوبت‌دهی و پذیرش حضوری.
 8. صفحه وضعیت و ابزار مانیتورینگ.

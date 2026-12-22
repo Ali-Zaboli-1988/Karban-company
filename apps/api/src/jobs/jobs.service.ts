@@ -2,7 +2,7 @@ import {
   BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException,
 } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
-import { and, count, desc, eq, gt, ilike, inArray, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, ilike, inArray, lte, or, sql } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
 import {
@@ -11,6 +11,8 @@ import {
 } from '../database/schema.js';
 import type { CreateJobDto } from './dto/create-job.dto.js';
 import type { ListJobsDto } from './dto/list-jobs.dto.js';
+
+export type JobSearchFilters = Pick<ListJobsDto, 'q' | 'city' | 'employmentType' | 'workplaceMode' | 'categoryId' | 'skillId'>;
 import { findSelectableSkills } from '../taxonomy/selectable-skills.js';
 import { normalizePersian } from '../common/normalize-persian.js';
 export { normalizePersian } from '../common/normalize-persian.js';
@@ -87,21 +89,7 @@ export class JobsService {
   }
 
   async list(query: ListJobsDto) {
-    const filters = [
-      eq(jobs.status, 'published'),
-      eq(companies.verificationStatus, 'verified'),
-      or(eq(jobs.isDemo, true), gt(jobs.expiresAt, new Date())),
-    ];
-    if (query.q?.trim()) filters.push(ilike(jobs.normalizedSearch, '%' + escapeLike(normalizePersian(query.q)) + '%'));
-    if (query.city?.trim()) filters.push(ilike(jobs.city, '%' + escapeLike(normalizePersian(query.city)) + '%'));
-    if (query.employmentType) filters.push(eq(jobs.employmentType, query.employmentType));
-    if (query.workplaceMode) filters.push(eq(jobs.workplaceMode, query.workplaceMode));
-    if (query.categoryId) filters.push(eq(jobs.categoryId, query.categoryId));
-    if (query.skillId) {
-      filters.push(inArray(jobs.id, this.db.select({ jobId: jobSkills.jobId }).from(jobSkills)
-        .where(eq(jobSkills.skillId, query.skillId))));
-    }
-    const where = and(...filters);
+    const where = and(...this.buildPublicFilters(query));
     const [total] = await this.db.select({ value: count() }).from(jobs)
       .innerJoin(companies, eq(jobs.companyId, companies.id)).where(where);
     const rows = await this.db.select({
@@ -127,6 +115,36 @@ export class JobsService {
       .limit(query.limit)
       .offset((query.page - 1) * query.limit);
     return { data: rows, pagination: { page: query.page, limit: query.limit, total: total.value, pages: Math.ceil(total.value / query.limit) } };
+  }
+
+  async findNewMatches(
+    filters: JobSearchFilters,
+    publishedAfter: Date,
+    publishedBefore: Date,
+    publishedAfterJobId?: string | null,
+    limit = 10,
+  ) {
+    return this.db.select({
+      id: jobs.id,
+      title: jobs.title,
+      slug: jobs.slug,
+      city: jobs.city,
+      companyName: companies.name,
+      publishedAt: jobs.publishedAt,
+    }).from(jobs)
+      .innerJoin(companies, eq(jobs.companyId, companies.id))
+      .where(and(
+        ...this.buildPublicFilters(filters, { includeDemo: false }),
+        publishedAfterJobId
+          ? or(
+            gt(jobs.publishedAt, publishedAfter),
+            and(eq(jobs.publishedAt, publishedAfter), gt(jobs.id, publishedAfterJobId)),
+          )!
+          : gt(jobs.publishedAt, publishedAfter),
+        lte(jobs.publishedAt, publishedBefore),
+      ))
+      .orderBy(asc(jobs.publishedAt), asc(jobs.id))
+      .limit(Math.max(1, Math.min(limit, 21)));
   }
 
   async saved(userId: string) {
@@ -299,4 +317,27 @@ export class JobsService {
     return { data: rows.map((row) => ({ ...row, matchingSkills: scores.get(row.id) ?? 0 }))
       .sort((a, b) => b.matchingSkills - a.matchingSkills) };
   }
+  private buildPublicFilters(
+    query: JobSearchFilters,
+    options: { includeDemo?: boolean } = {},
+  ) {
+    const filters = [
+      eq(jobs.status, 'published'),
+      eq(companies.verificationStatus, 'verified'),
+      options.includeDemo === false
+        ? and(eq(jobs.isDemo, false), gt(jobs.expiresAt, new Date()))!
+        : or(eq(jobs.isDemo, true), gt(jobs.expiresAt, new Date()))!,
+    ];
+    if (query.q?.trim()) filters.push(ilike(jobs.normalizedSearch, '%' + escapeLike(normalizePersian(query.q)) + '%'));
+    if (query.city?.trim()) filters.push(ilike(jobs.city, '%' + escapeLike(normalizePersian(query.city)) + '%'));
+    if (query.employmentType) filters.push(eq(jobs.employmentType, query.employmentType));
+    if (query.workplaceMode) filters.push(eq(jobs.workplaceMode, query.workplaceMode));
+    if (query.categoryId) filters.push(eq(jobs.categoryId, query.categoryId));
+    if (query.skillId) {
+      filters.push(inArray(jobs.id, this.db.select({ jobId: jobSkills.jobId }).from(jobSkills)
+        .where(eq(jobSkills.skillId, query.skillId))));
+    }
+    return filters;
+  }
+
 }

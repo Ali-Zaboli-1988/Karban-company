@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SaveSearchButton } from "./save-search-button";
 
 type Job = {
   id: string;
@@ -35,14 +36,15 @@ function salaryLabel(job: Job) {
   return (job.salaryMinRial ? "از " : "تا ") + money.format(value / 10) + " تومان";
 }
 
-export default async function JobsPage({ searchParams }: { searchParams: Promise<{ q?: string; city?: string; employmentType?: string; workplaceMode?: string; category?: string; page?: string }> }) {
+export default async function JobsPage({ searchParams }: { searchParams: Promise<{ q?: string; city?: string; employmentType?: string; workplaceMode?: string; category?: string; categoryId?: string; skillId?: string; page?: string }> }) {
   const params = await searchParams;
   const categoryResponse = await fetch(API + "/api/v1/categories", { cache: "no-store" }).catch(() => null);
   const categories = categoryResponse?.ok ? await categoryResponse.json() as { id: string; name: string }[] : [];
-  const selectedCategory = categories.find((category) => category.name === params.category);
+  const selectedCategory = categories.find((category) => category.id === params.categoryId) ?? categories.find((category) => category.name === params.category);
   const query = new URLSearchParams();
   if (selectedCategory) query.set("categoryId", selectedCategory.id);
-  for (const key of ["q", "city", "employmentType", "workplaceMode", "page"] as const) {
+  else if (params.categoryId) query.set("categoryId", params.categoryId);
+  for (const key of ["q", "city", "employmentType", "workplaceMode", "skillId", "page"] as const) {
     const value = params[key];
     if (value) query.set(key, value);
   }
@@ -71,12 +73,25 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
         <form action="/jobs" className="mb-6 grid gap-3 rounded-2xl border border-[#e5edeb] bg-white p-4 md:grid-cols-5">
           <input name="q" defaultValue={params.q} placeholder="عنوان شغلی یا مهارت" className="rounded-xl border border-[#e5edeb] px-4 py-3 text-sm outline-none focus:border-[#087e78]" />
           <input name="city" defaultValue={params.city} placeholder="شهر" className="rounded-xl border border-[#e5edeb] px-4 py-3 text-sm outline-none focus:border-[#087e78]" />
-          <select name="category" defaultValue={params.category ?? ""} className="rounded-xl border border-[#e5edeb] bg-white px-4 py-3 text-sm outline-none focus:border-[#087e78]"><option value="">همه دسته‌ها</option>{categories.map((category) => <option key={category.id} value={category.name}>{category.name}</option>)}</select>
+          {params.skillId && <input type="hidden" name="skillId" value={params.skillId} />}
+          <select name="category" defaultValue={selectedCategory?.name ?? params.category ?? ""} className="rounded-xl border border-[#e5edeb] bg-white px-4 py-3 text-sm outline-none focus:border-[#087e78]"><option value="">همه دسته‌ها</option>{categories.map((category) => <option key={category.id} value={category.name}>{category.name}</option>)}</select>
           <select name="employmentType" defaultValue={params.employmentType ?? ""} className="rounded-xl border border-[#e5edeb] bg-white px-4 py-3 text-sm outline-none focus:border-[#087e78]">
             <option value="">همه نوع همکاری</option><option value="full_time">تمام‌وقت</option><option value="part_time">پاره‌وقت</option><option value="contract">قراردادی</option><option value="freelance">فریلنسری</option><option value="internship">کارآموزی</option>
           </select>
           <div className="flex gap-2"><select name="workplaceMode" defaultValue={params.workplaceMode ?? ""} className="min-w-0 flex-1 rounded-xl border border-[#e5edeb] bg-white px-3 py-3 text-sm outline-none focus:border-[#087e78]"><option value="">همه شیوه‌ها</option><option value="onsite">حضوری</option><option value="hybrid">ترکیبی</option><option value="remote">دورکاری</option></select><button className="btn btn-primary" type="submit">جستجو</button></div>
         </form>
+        <SaveSearchButton
+          key={[params.q, selectedCategory?.name ?? params.category, params.city].filter(Boolean).join(" · ") || "جستجوی جدید"}
+          filters={{
+            q: params.q,
+            city: params.city,
+            employmentType: params.employmentType,
+            workplaceMode: params.workplaceMode,
+            categoryId: selectedCategory?.id ?? params.categoryId,
+            skillId: params.skillId,
+          }}
+          nameSuggestion={[params.q, selectedCategory?.name ?? params.category, params.city].filter(Boolean).join(" · ") || "جستجوی جدید"}
+        />
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3"><span className="text-sm font-bold">{money.format(total)} فرصت شغلی</span><span className="text-xs text-[#829297]">آگهی‌های نمونه با برچسب مشخص شده‌اند.</span></div>
         {failed ? <div className="rounded-2xl border border-red-200 bg-red-50 p-8 text-center text-sm text-red-700">در دریافت فرصت‌های شغلی خطایی رخ داد. لطفاً کمی بعد دوباره تلاش کنید.</div> : (
           <div className="job-grid">

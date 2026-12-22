@@ -1,35 +1,21 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import nodemailer from 'nodemailer';
+import type { SavedSearchFilters } from '../database/schema.js';
+
+type SavedSearchEmailJob = { title: string; slug: string; city: string | null; companyName: string };
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character] ?? character);
+}
 
 @Injectable()
 export class EmailService {
   constructor(private readonly config: ConfigService) {}
 
   async sendPasswordReset(to: string, token: string): Promise<void> {
-    const host = this.config.get<string>('SMTP_HOST');
-    const from = this.config.get<string>('MAIL_FROM');
-    if (!host || !from) {
-      throw new ServiceUnavailableException('سرویس ارسال ایمیل هنوز پیکربندی نشده است.');
-    }
-
-    const port = Number(this.config.get('SMTP_PORT', 587));
-    const secure = this.config.get('SMTP_SECURE', 'false') === 'true';
-    const user = this.config.get<string>('SMTP_USER');
-    const pass = this.config.get<string>('SMTP_PASSWORD');
-    const transporter = nodemailer.createTransport({
-      host,
-      port,
-      secure,
-      requireTLS: !secure,
-      tls: { minVersion: 'TLSv1.2' },
-      ...(user && pass ? { auth: { user, pass } } : {}),
-      connectionTimeout: 8_000,
-      greetingTimeout: 8_000,
-      socketTimeout: 12_000,
-    });
-
-    const baseUrl = this.config.get<string>('WEB_PUBLIC_URL', this.config.get<string>('WEB_ORIGIN', 'https://karban.example'));
+    const { from, transporter } = this.createTransporter();
+    const baseUrl = this.baseUrl();
     const resetUrl = baseUrl.replace(/\/$/, '') + '/reset-password#token=' + encodeURIComponent(token);
     await transporter.sendMail({
       from,
@@ -52,29 +38,8 @@ export class EmailService {
   }
 
   async sendVerification(to: string, token: string): Promise<void> {
-    const host = this.config.get<string>('SMTP_HOST');
-    const from = this.config.get<string>('MAIL_FROM');
-    if (!host || !from) {
-      throw new ServiceUnavailableException('سرویس ارسال ایمیل هنوز پیکربندی نشده است.');
-    }
-
-    const port = Number(this.config.get('SMTP_PORT', 587));
-    const secure = this.config.get('SMTP_SECURE', 'false') === 'true';
-    const user = this.config.get<string>('SMTP_USER');
-    const pass = this.config.get<string>('SMTP_PASSWORD');
-    const transporter = nodemailer.createTransport({
-      host,
-      port,
-      secure,
-      requireTLS: !secure,
-      tls: { minVersion: 'TLSv1.2' },
-      ...(user && pass ? { auth: { user, pass } } : {}),
-      connectionTimeout: 8_000,
-      greetingTimeout: 8_000,
-      socketTimeout: 12_000,
-    });
-
-    const baseUrl = this.config.get<string>('WEB_PUBLIC_URL', this.config.get<string>('WEB_ORIGIN', 'https://karban.example'));
+    const { from, transporter } = this.createTransporter();
+    const baseUrl = this.baseUrl();
     const verificationUrl = baseUrl.replace(/\/$/, '') + '/verify-email?token=' + encodeURIComponent(token);
     await transporter.sendMail({
       from,
@@ -94,5 +59,71 @@ export class EmailService {
         '<p>این پیوند یک‌بارمصرف و دارای اعتبار ۲۴ ساعته است.</p>' +
         '<p>اگر این درخواست را شما ثبت نکرده‌اید، پیام را نادیده بگیرید.</p></div>',
     });
+  }
+  async sendSavedSearchMatches(
+    to: string,
+    searchName: string,
+    filters: SavedSearchFilters,
+    matches: SavedSearchEmailJob[],
+  ): Promise<void> {
+    if (matches.length === 0) return;
+    const { from, transporter } = this.createTransporter();
+    const baseUrl = this.baseUrl();
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(filters)) {
+      if (typeof value === 'string' && value.trim()) params.set(key, value);
+    }
+    const searchUrl = `${baseUrl}/jobs?${params.toString()}`;
+    const textRows = matches.map((job) => `• ${job.title} — ${job.companyName}، ${job.city ?? 'شهر نامشخص'}: ${baseUrl}/jobs/${encodeURIComponent(job.slug)}`);
+    const htmlRows = matches.map((job) => {
+      const title = escapeHtml(job.title);
+      const company = escapeHtml(job.companyName);
+      const city = escapeHtml(job.city ?? 'شهر نامشخص');
+      const url = escapeHtml(`${baseUrl}/jobs/${encodeURIComponent(job.slug)}`);
+      return `<li style="margin:0 0 12px"><a href="${url}">${title}</a><br><span>${company} · ${city}</span></li>`;
+    }).join('');
+    const safeName = escapeHtml(searchName);
+    await transporter.sendMail({
+      from,
+      to,
+      subject: `فرصت‌های شغلی تازه برای «${searchName}» در کاربان`,
+      text: [
+        `برای جستجوی ذخیره‌شده «${searchName}» فرصت‌های تازه‌ای پیدا شد:`,
+        '',
+        ...textRows,
+        '',
+        `مشاهده همه نتایج: ${searchUrl}`,
+        'برای توقف این اعلان‌ها، تنظیمات جستجوی ذخیره‌شده را در داشبورد کارجو تغییر دهید.',
+      ].join('\n'),
+      html: `<div dir="rtl" style="font-family:Tahoma,sans-serif;line-height:2;color:#142c36"><h2>فرصت‌های تازه برای «${safeName}»</h2><p>آگهی‌های جدیدی با معیارهای جستجوی ذخیره‌شده شما پیدا شد:</p><ul>${htmlRows}</ul><p><a href="${escapeHtml(searchUrl)}" style="display:inline-block;padding:12px 20px;background:#087e78;color:#fff;text-decoration:none;border-radius:8px">مشاهده همه نتایج</a></p><p>برای توقف اعلان‌ها، تنظیمات جستجوی ذخیره‌شده را در داشبورد کارجو تغییر دهید.</p></div>`,
+    });
+  }
+
+  private createTransporter() {
+    const host = this.config.get<string>('SMTP_HOST');
+    const from = this.config.get<string>('MAIL_FROM');
+    if (!host || !from) {
+      throw new ServiceUnavailableException('سرویس ارسال ایمیل هنوز پیکربندی نشده است.');
+    }
+    const port = Number(this.config.get('SMTP_PORT', 587));
+    const secure = this.config.get('SMTP_SECURE', 'false') === 'true';
+    const user = this.config.get<string>('SMTP_USER');
+    const pass = this.config.get<string>('SMTP_PASSWORD');
+    const transporter = nodemailer.createTransport({
+      host,
+      port,
+      secure,
+      requireTLS: !secure,
+      tls: { minVersion: 'TLSv1.2' },
+      ...(user && pass ? { auth: { user, pass } } : {}),
+      connectionTimeout: 8_000,
+      greetingTimeout: 8_000,
+      socketTimeout: 12_000,
+    });
+    return { from, transporter };
+  }
+
+  private baseUrl(): string {
+    return this.config.get<string>('WEB_PUBLIC_URL', this.config.get<string>('WEB_ORIGIN', 'https://karban.example')).replace(/\/$/, '');
   }
 }

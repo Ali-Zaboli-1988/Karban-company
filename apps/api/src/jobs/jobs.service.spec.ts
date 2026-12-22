@@ -112,3 +112,22 @@ describe('JobsService taxonomy validation', () => {
     expect(harness.txInsert).not.toHaveBeenCalled();
   });
 });
+
+describe('JobsService saved-search matching', () => {
+  it('returns only a bounded chronological window for non-demo published matches', async () => {
+    const rows = [{ id: 'job-1', title: 'React', slug: 'react', city: 'تهران', companyName: 'شرکت نمونه', publishedAt: new Date() }];
+    const limit = vi.fn(async () => rows);
+    const orderBy = vi.fn(() => ({ limit }));
+    const where = vi.fn(() => ({ orderBy }));
+    const innerJoin = vi.fn(() => ({ where }));
+    const from = vi.fn(() => ({ innerJoin }));
+    const select = vi.fn(() => ({ from }));
+    const service = new JobsService({ select } as unknown as KarbanDatabase);
+
+    await expect(service.findNewMatches({ q: 'React' }, new Date('2026-01-01'), new Date('2026-01-02'), null, 100))
+      .resolves.toEqual(rows);
+    expect(select).toHaveBeenCalledOnce();
+    expect(where).toHaveBeenCalledOnce();
+    expect(limit).toHaveBeenCalledWith(21);
+  });
+});

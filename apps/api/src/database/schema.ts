@@ -264,6 +264,32 @@ export const savedJobs = pgTable('saved_jobs', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [primaryKey({ columns: [t.candidateId, t.jobId] })]);
 
+export type SavedSearchFilters = {
+  q?: string;
+  city?: string;
+  employmentType?: 'full_time' | 'part_time' | 'contract' | 'freelance' | 'internship';
+  workplaceMode?: 'onsite' | 'hybrid' | 'remote';
+  categoryId?: string;
+  skillId?: string;
+};
+
+export const savedSearches = pgTable('saved_searches', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  name: varchar('name', { length: 100 }).notNull(),
+  filters: jsonb('filters').$type<SavedSearchFilters>().notNull(),
+  emailEnabled: boolean('email_enabled').notNull().default(true),
+  lastNotifiedAt: timestamp('last_notified_at', { withTimezone: true }).notNull().defaultNow(),
+  lastNotifiedJobId: uuid('last_notified_job_id'),
+  notificationLeaseUntil: timestamp('notification_lease_until', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('saved_searches_user_name_uq').on(t.userId, t.name),
+  index('saved_searches_user_created_idx').on(t.userId, t.createdAt),
+  index('saved_searches_notification_due_idx').on(t.emailEnabled, t.notificationLeaseUntil, t.lastNotifiedAt),
+]);
+
 export const conversations = pgTable('conversations', {
   id: uuid('id').defaultRandom().primaryKey(),
   applicationId: uuid('application_id').references(() => applications.id, { onDelete: 'set null' }),

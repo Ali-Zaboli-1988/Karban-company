@@ -26,6 +26,6 @@ import { AuthMaintenanceService } from './auth-maintenance.service.js';
   ],
   controllers: [AuthController],
   providers: [AuthService, AuthMaintenanceService, JwtAuthGuard, RolesGuard, EmailService],
-  exports: [AuthService, JwtAuthGuard, RolesGuard, JwtModule],
+  exports: [AuthService, JwtAuthGuard, RolesGuard, EmailService, JwtModule],
 })
 export class AuthModule {}

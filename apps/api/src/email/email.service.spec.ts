@@ -74,3 +74,29 @@ describe('EmailService SMTP transport security', () => {
     expect(transportMocks.sendMail).toHaveBeenCalledOnce();
   });
 });
+
+
+describe('EmailService saved-search digest', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    transportMocks.createTransport.mockReturnValue({ sendMail: transportMocks.sendMail });
+  });
+
+  it('escapes untrusted job/search text and builds a filtered results link', async () => {
+    const service = new EmailService(config());
+    await service.sendSavedSearchMatches(
+      'candidate@recipient.com',
+      '<script>alert(1)</script>',
+      { q: 'C++', city: 'تهران', employmentType: 'full_time' },
+      [{ title: '<img src=x onerror=alert(1)>', slug: 'react-role', companyName: 'A&B', city: null }],
+    );
+
+    const message = transportMocks.sendMail.mock.calls[0]?.[0] as { html: string; text: string };
+    expect(message.html).toContain('&lt;script&gt;');
+    expect(message.html).toContain('&lt;img src=x onerror=alert(1)&gt;');
+    expect(message.html).toContain('A&amp;B');
+    expect(message.html).not.toContain('<script>');
+    expect(message.text).toContain('q=C%2B%2B');
+    expect(message.text).toContain('/jobs/react-role');
+  });
+});

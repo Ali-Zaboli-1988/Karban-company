@@ -16,6 +16,7 @@ import { NotificationsModule } from './notifications/notifications.module.js';
 import { ReportsModule } from './reports/reports.module.js';
 import { SupportModule } from './support/support.module.js';
 import { StorageModule } from './storage/storage.module.js';
+import { SavedSearchesModule } from './saved-searches/saved-searches.module.js';
 import { RedisRateLimitModule } from './rate-limit/redis.module.js';
 import { RedisThrottlerStorage } from './rate-limit/redis-throttler.storage.js';
 import { validateEnvironment } from './config/validate-environment.js';
@@ -50,6 +51,7 @@ import { validateEnvironment } from './config/validate-environment.js';
     ReportsModule,
     SupportModule,
     StorageModule,
+    SavedSearchesModule,
   ],
   controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],

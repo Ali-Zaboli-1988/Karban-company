@@ -9,6 +9,13 @@ type Profile = { fullName: string; headline: string | null; bio: string | null; 
 type Job = { id: string; title: string; slug: string; companyName: string; city: string | null; matchingSkills?: number };
 type Application = { id: string; status: string; jobTitle: string; jobSlug: string; companyName: string; createdAt: string };
 type SavedJob = { id: string; title: string; slug: string; companyName: string; city: string | null };
+type SavedSearch = {
+  id: string;
+  name: string;
+  filters: { q?: string; city?: string; employmentType?: string; workplaceMode?: string; categoryId?: string; skillId?: string };
+  emailEnabled: boolean;
+  createdAt: string;
+};
 type PrivateResume = { id: string; originalFilename: string; contentType: string; sizeBytes: number; createdAt: string };
 
 const statusLabels: Record<string, string> = { submitted: "ارسال‌شده", viewed: "مشاهده‌شده", shortlisted: "در فهرست بررسی", interview: "مصاحبه", offered: "پیشنهاد همکاری", hired: "استخدام‌شده", rejected: "ردشده", withdrawn: "انصراف‌داده" };
@@ -20,6 +27,7 @@ export function CandidateDashboard({ token }: { token: string }) {
   const [recommendations, setRecommendations] = useState<Job[]>([]);
   const [applications, setApplications] = useState<Application[]>([]);
   const [savedJobs, setSavedJobs] = useState<SavedJob[]>([]);
+  const [savedSearches, setSavedSearches] = useState<SavedSearch[]>([]);
   const [resume, setResume] = useState<PrivateResume | null>(null);
   const [resumeFile, setResumeFile] = useState<File | null>(null);
   const [resumeBusy, setResumeBusy] = useState(false);
@@ -29,12 +37,13 @@ export function CandidateDashboard({ token }: { token: string }) {
 
   const headers = useMemo(() => ({ Authorization: "Bearer " + token, "Content-Type": "application/json" }), [token]);
   const load = useCallback(async () => {
-    const [profileRes, skillsRes, recRes, appRes, savedRes, resumeRes] = await Promise.all([
+    const [profileRes, skillsRes, recRes, appRes, savedRes, savedSearchRes, resumeRes] = await Promise.all([
       fetch(API + "/candidates/me", { headers }),
       fetch(API + "/skills"),
       fetch(API + "/jobs/recommended", { headers }),
       fetch(API + "/applications/me", { headers }),
       fetch(API + "/jobs/saved", { headers }),
+      fetch(API + "/saved-searches", { headers }),
       fetch(API + "/candidates/me/resume", { headers }),
     ]);
     if (profileRes.ok) {
@@ -46,6 +55,7 @@ export function CandidateDashboard({ token }: { token: string }) {
     if (recRes.ok) setRecommendations((await recRes.json() as { data: Job[] }).data ?? []);
     if (appRes.ok) setApplications(await appRes.json() as Application[]);
     if (savedRes.ok) setSavedJobs(await savedRes.json() as SavedJob[]);
+    if (savedSearchRes.ok) setSavedSearches(await savedSearchRes.json() as SavedSearch[]);
     if (resumeRes.ok) setResume(await resumeRes.json() as PrivateResume | null);
   }, [headers]);
 
@@ -128,6 +138,32 @@ export function CandidateDashboard({ token }: { token: string }) {
     }
   }
 
+  async function updateSavedSearch(searchId: string, emailEnabled: boolean) {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const response = await fetch(API + "/saved-searches/" + searchId, {
+        method: "PATCH", headers, body: JSON.stringify({ emailEnabled }),
+      });
+      const data = await response.json() as SavedSearch & { message?: string };
+      if (!response.ok) throw new Error(data.message ?? "به‌روزرسانی جستجوی ذخیره‌شده ناموفق بود.");
+      setSavedSearches((old) => old.map((search) => search.id === searchId ? { ...search, emailEnabled: data.emailEnabled } : search));
+      setMessage("تنظیم اعلان جستجو به‌روزرسانی شد.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "خطا در تنظیم اعلان."); }
+    finally { setBusy(false); }
+  }
+
+  async function deleteSavedSearch(searchId: string) {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const response = await fetch(API + "/saved-searches/" + searchId, { method: "DELETE", headers });
+      const data = await response.json().catch(() => ({})) as { message?: string };
+      if (!response.ok) throw new Error(data.message ?? "حذف جستجوی ذخیره‌شده ناموفق بود.");
+      setSavedSearches((old) => old.filter((search) => search.id !== searchId));
+      setMessage("جستجوی ذخیره‌شده حذف شد.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "خطا در حذف جستجو."); }
+    finally { setBusy(false); }
+  }
+
   async function withdraw(applicationId: string) {
     setBusy(true); setError(""); setMessage("");
     try {
@@ -188,6 +224,18 @@ export function CandidateDashboard({ token }: { token: string }) {
     <section className="mt-8 rounded-2xl border border-[#e5edeb] bg-white p-6">
       <h2 className="text-lg font-extrabold">آگهی‌های ذخیره‌شده</h2>
       <div className="mt-4 grid gap-3 md:grid-cols-2">{savedJobs.map((job) => <Link key={job.id} href={"/jobs/" + encodeURIComponent(job.slug)} className="rounded-xl border border-[#e5edeb] p-4 hover:border-[#a7d8c9]"><div className="font-bold">{job.title}</div><div className="mt-2 text-xs text-[#647780]">{job.companyName} · {job.city ?? "شهر نامشخص"}</div></Link>)}{savedJobs.length === 0 && <p className="text-sm text-[#819096]">هنوز آگهی‌ای ذخیره نکرده‌ای.</p>}</div>
+    </section>
+    <section className="mt-8 rounded-2xl border border-[#e5edeb] bg-white p-6">
+      <div><h2 className="text-lg font-extrabold">جستجوهای ذخیره‌شده</h2><p className="mt-2 text-xs leading-6 text-[#819096]">اعلان ایمیلی فقط برای نشانی ایمیل تأییدشده ارسال می‌شود. تنظیمات هر جستجو مستقل است.</p></div>
+      <div className="mt-4 space-y-3">{savedSearches.map((search) => {
+        const params = new URLSearchParams();
+        for (const [key, value] of Object.entries(search.filters)) if (value) params.set(key, value);
+        const summary = [search.filters.q, search.filters.city, search.filters.employmentType, search.filters.workplaceMode, search.filters.categoryId ? "دسته‌بندی" : "", search.filters.skillId ? "مهارت" : ""].filter(Boolean).join(" · ") || "فیلترهای ذخیره‌شده";
+        return <div key={search.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#f7faf9] p-4">
+          <div className="min-w-0"><div className="font-bold">{search.name}</div><div className="mt-1 text-xs text-[#647780]">{summary}</div><Link href={"/jobs?" + params.toString()} className="mt-2 inline-flex text-xs font-bold text-[#087e78]">اجرای دوباره جستجو ←</Link></div>
+          <div className="flex items-center gap-3"><label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={search.emailEnabled} disabled={busy} onChange={(event) => void updateSavedSearch(search.id, event.target.checked)} /> اعلان ایمیلی</label><button type="button" disabled={busy} onClick={() => void deleteSavedSearch(search.id)} className="text-xs font-semibold text-red-600 disabled:opacity-40">حذف</button></div>
+        </div>;
+      })}{savedSearches.length === 0 && <p className="text-sm text-[#819096]">هنوز جستجویی ذخیره نکرده‌ای. از صفحه فرصت‌های شغلی می‌توانی فیلترهای فعلی را ذخیره کنی.</p>}</div>
     </section>
     <section className="mt-8 rounded-2xl border border-[#e5edeb] bg-white p-6">
       <h2 className="text-lg font-extrabold">درخواست‌های استخدام من</h2>
