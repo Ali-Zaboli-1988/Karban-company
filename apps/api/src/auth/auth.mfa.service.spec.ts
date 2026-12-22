@@ -8,6 +8,7 @@ import {
   auditLogs,
   mfaLoginChallenges,
   mfaRecoveryCodes,
+  passwordResetTokens,
   refreshSessions,
   userMfa,
   userRoles,
@@ -39,6 +40,8 @@ function createHarness(options: {
   roles: Array<{ role: UserRecord['role'] }>;
   mfa?: Record<string, unknown>;
   sessions?: Array<Record<string, unknown>>;
+  challenges?: Array<Record<string, unknown>>;
+  resetTokens?: Array<Record<string, unknown>>;
 }): {
   db: KarbanDatabase;
   state: {
@@ -46,6 +49,7 @@ function createHarness(options: {
     roles: Array<{ role: UserRecord['role'] }>;
     mfa?: Record<string, unknown>;
     challenges: Array<Record<string, unknown>>;
+    resetTokens: Array<Record<string, unknown>>;
     recoveryCodes: Array<Record<string, unknown>>;
     sessions: Array<Record<string, unknown>>;
     audit: Array<Record<string, unknown>>;
@@ -55,7 +59,8 @@ function createHarness(options: {
     user: options.user,
     roles: options.roles,
     mfa: options.mfa,
-    challenges: [] as Array<Record<string, unknown>>,
+    challenges: options.challenges ?? [],
+    resetTokens: options.resetTokens ?? [],
     recoveryCodes: [] as Array<Record<string, unknown>>,
     sessions: options.sessions ?? [],
     audit: [] as Array<Record<string, unknown>>,
@@ -70,6 +75,9 @@ function createHarness(options: {
     }
     if (table === mfaRecoveryCodes) {
       return state.recoveryCodes.filter((row) => !row.usedAt) as Array<Record<string, unknown>>;
+    }
+    if (table === passwordResetTokens) {
+      return state.resetTokens.filter((row) => !row.consumedAt);
     }
     if (table === refreshSessions) return state.sessions;
     return [];
@@ -169,6 +177,12 @@ function createHarness(options: {
           }
         } else if (table === mfaRecoveryCodes) {
           const row = state.recoveryCodes.find((item) => !item.usedAt);
+          if (row) {
+            Object.assign(row, values);
+            changed = [row];
+          }
+        } else if (table === passwordResetTokens) {
+          const row = state.resetTokens.find((item) => !item.consumedAt);
           if (row) {
             Object.assign(row, values);
             changed = [row];
@@ -465,6 +479,45 @@ describe('AuthService privileged MFA flow', () => {
 
     expect(harness.state.sessions[0]?.revokedAt).toBeInstanceOf(Date);
     expect(harness.state.sessions).toHaveLength(1);
+  });
+
+  it('invalidates outstanding MFA challenges when a password is reset', async () => {
+    const resetToken = 'password-reset-token';
+    const harness = createHarness({
+      user: adminUser(),
+      roles: [{ role: 'admin' }],
+      resetTokens: [{
+        id: 'reset-1',
+        userId: 'admin-1',
+        tokenHash: createHash('sha256').update(resetToken).digest('hex'),
+        expiresAt: new Date(Date.now() + 60_000),
+        consumedAt: null,
+      }],
+      challenges: [{
+        id: 'challenge-before-reset',
+        userId: 'admin-1',
+        activeRole: 'admin',
+        purpose: 'login',
+        tokenHash: createHash('sha256').update('old-mfa-challenge').digest('hex'),
+        expiresAt: new Date(Date.now() + 60_000),
+        attempts: 0,
+        consumedAt: null,
+      }],
+      sessions: [{
+        id: 'existing-session',
+        userId: 'admin-1',
+        activeRole: 'admin',
+        expiresAt: new Date(Date.now() + 60_000),
+        revokedAt: null,
+      }],
+    });
+
+    await service(harness.db).resetPassword(resetToken, 'New-Strong-Password-42');
+
+    expect(harness.state.resetTokens[0]?.consumedAt).toBeInstanceOf(Date);
+    expect(harness.state.challenges[0]?.consumedAt).toBeInstanceOf(Date);
+    expect(harness.state.sessions[0]?.revokedAt).toBeInstanceOf(Date);
+    expect(harness.state.audit.some((row) => row.action === 'auth.password_reset')).toBe(true);
   });
 
   it('locks an enrollment challenge after five invalid TOTP attempts', async () => {

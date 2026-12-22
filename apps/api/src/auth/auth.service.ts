@@ -294,6 +294,12 @@ export class AuthService {
       await tx.update(refreshSessions)
         .set({ revokedAt: now })
         .where(and(eq(refreshSessions.userId, record.userId), isNull(refreshSessions.revokedAt)));
+      await tx.update(mfaLoginChallenges)
+        .set({ consumedAt: now })
+        .where(and(
+          eq(mfaLoginChallenges.userId, record.userId),
+          isNull(mfaLoginChallenges.consumedAt),
+        ));
       await tx.insert(auditLogs).values({
         actorUserId: record.userId,
         action: 'auth.password_reset',
