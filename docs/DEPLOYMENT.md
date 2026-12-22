@@ -172,4 +172,4 @@ free -h
 - SMTP adapter آماده است؛ credentials و ارسال واقعی باید تست شوند.
 - اتصال S3-compatible هنوز انجام نشده است.
 - backup زمان‌بندی‌شده و metrics/alerting هنوز باید روی VPS نصب شوند.
-- Docker build در محیط توسعه فعلی اجرا نشده؛ قبل از استقرار واقعی، build و smoke test روی سرور staging الزامی است.
+- Docker build و `docker compose config` در GitHub Actions اجرا می‌شوند؛ اجرای کامل Compose، بررسی runtime، TLS واقعی و smoke test روی سرور staging هنوز الزامی است.

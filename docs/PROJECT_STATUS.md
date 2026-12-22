@@ -22,7 +22,9 @@
 - access token جدید به refresh session متصل است و نقش فعال آن در هر درخواست از نظر عضویت و وضعیت نشست بررسی می‌شود.
 - اسکریپت‌های ساخت ادمین محلی و Production نقش `admin` را به‌صورت تراکنشی ثبت می‌کنند.
 - صفحات Terms/Privacy، لوگو SVG، PWA manifest و service worker پایه.
-- Dockerfile، Docker Compose، Nginx config و CI workflow نوشته شده‌اند.
+- Dockerfile، Docker Compose، Nginx config و CI workflow نوشته شده‌اند؛ API و migration با UID غیر-root، root filesystem read-only و `/tmp` محدود اجرا می‌شوند، Web نیز non-root است.
+- Production environment validation در startup فعال است؛ secretهای ضعیف/placeholder، DB password ناسازگار، loopback و origin/SMTP نامعتبر رد می‌شوند. SMTP در حالت STARTTLS، TLS 1.2+ را اجباری می‌کند.
+- migration runner توسعه و Production با PostgreSQL advisory lock سریال شده‌اند؛ CI روی PostgreSQL واقعی دو runner هم‌زمان را آزمایش می‌کند و یازده migration را دقیقاً یک‌بار ثبت می‌کند.
 - بازیابی گذرواژه: توکن تصادفی یک‌بارمصرف با hash در DB، اعتبار ۳۰ دقیقه، cooldown درخواست، پاسخ ضد user-enumeration، ایمیل بازیابی و ابطال تمام نشست‌ها پس از تغییر گذرواژه؛ مسیرهای UI بازیابی و تنظیم گذرواژه اضافه شده‌اند.
 - ذخیره‌سازی فایل خصوصی: APIهای upload intent/complete برای رزومه PDF و مدارک PDF/JPEG/PNG شرکت، URLهای امضاشده کوتاه‌عمر، کلیدهای تصادفی staging/private، بررسی اندازه/MIME/magic bytes/ETag، اسکن stream با ClamAV، hash SHA-256 و صف بازبینی مدارک شرکت.
 - قرارداد مستقل `FileScanner` با توکن `FILE_SCANNER` اضافه شد؛ سرویس فایل و readiness دیگر به کلاس ClamAV وابسته نیستند. ClamAV تنها adapter فعال است؛ coordinator با صف محدود و PostgreSQL advisory session lock فقط یک اسکن فعال در کل deployment اجازه می‌دهد و S3 stream را تا گرفتن نوبت باز نمی‌کند.
@@ -52,7 +54,7 @@
 | Migration 0010 | موفق؛ RESTRICT برای حذف کاربر/شرکت دارای فایل، جلوگیری از orphan object بدون metadata |
 | Migration 0011 | اضافه شد؛ جدول cursor پایدار برای ادامه S3 reconciliation پس از restart (هنوز باید در محیط مقصد migrate شود) |
 | DB backup | تهیه شد؛ فهرست محتویات با pg_restore --list بررسی شد؛ آزمون restore واقعی هنوز اجرا نشده |
-| Docker build/Compose config | Docker در Box نصب نیست؛ پس از push، GitHub Actions باید هر دو image و `docker compose config` را تأیید کند. اجرای Compose واقعی روی VPS و آزمون restore همچنان انجام نشده |
+| Docker build/Compose config | موفق در GitHub Actions برای commit `65c8e8c`؛ Compose config و هر دو image ساخته شدند. CI commit `4678f24` برای اجرای non-root و read-only در حال بررسی است؛ اجرای واقعی Compose روی VPS/staging و smoke test هنوز انجام نشده |
 
 ## در حال اجرا در محیط توسعه
 
@@ -79,10 +81,10 @@
 2. MFA برای مدیران و بازبینی سیاست بازیابی امن حساب‌های privileged.
 3. ~~پیاده‌سازی مسیرهای private upload/download~~ انجام شد؛ انتخاب و پیکربندی provider واقعی S3، CORS، bucket policy خصوصی، ClamAV واقعی و آزمون end-to-end در staging همچنان P0 است.
 4. فعال‌سازی OTP موبایل با provider داخلی و محدودیت نرخ.
-5. TLS، secretهای Production، اجرای Compose و استقرار staging.
+5. ~~اعتبارسنجی startup secretهای Production و SMTP TLS در کد~~ انجام شد؛ TLS واقعی Nginx، تنظیم `.env` دامنهٔ واقعی، اجرای Compose و استقرار staging باقی است.
 6. backup رمزنگاری‌شده خارج از VPS و تست restore واقعی.
 7. ~~job دوره‌ای پایه و S3 reconciliation فقط‌خواندنی با cursor پایدار~~ انجام شد: uploadهای منقضی رد، scanهای stale بازیابی و صفحه‌های محدود از prefixهای `staging/` و `private/` با cursor ذخیره‌شده در PostgreSQL، قفل advisory چند replica و بازیابی token نامعتبر با DB تطبیق داده می‌شوند. باقی‌مانده: سیاست retention، حذف امن و قابل‌ممیزی objectهای orphan، inventory نهایی/restore و فرایند حذف حساب/شرکت.
-8. بررسی امنیتی IDOR، RBAC، refresh rotation و upload.
+8. ~~بازبینی code-level IDOR، RBAC، session/refresh و private upload~~ انجام شد و مسیرهای اصلی تست دارند؛ تست نفوذ مستقل/شخص ثالث و بازبینی امنیتی پیش از عرضه همچنان الزامی است.
 9. بازبینی حقوقی اسناد Terms/Privacy و انتقال داده برون‌مرزی.
 10. ~~اصلاح invariant انتشار~~ انجام شد؛ ۱۳ رکورد ناسازگار بدون حذف یا تغییر وضعیت از دسترس عمومی خارج شدند. بررسی و تأیید واقعی ۸ شرکت توسط ادمین همچنان لازم است.
 11. تکمیل moderation: صف بازبینی پروفایل عمومی و تغییرات شرکت، گزارش پیام/کاربر، مخفی‌سازی محتوا، تعلیق حساب، دلیل تصمیم و مسیر اعتراض.

@@ -135,3 +135,5 @@ jobs:
         run: |
           test "$(docker run --rm --entrypoint id karban-api:ci -u)" = "1000"
           test "$(docker run --rm --entrypoint id karban-web:ci -u)" = "1000"
+          docker run --rm --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m,uid=1000,gid=1000 --entrypoint sh karban-api:ci -c 'test ! -w /app && touch /tmp/karban-write-test'
+          docker run --rm --entrypoint sh karban-web:ci -c 'test -w /app/apps/web/.next'
