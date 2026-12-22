@@ -24,6 +24,10 @@
 - صفحات Terms/Privacy، لوگو SVG، PWA manifest و service worker پایه.
 - Dockerfile، Docker Compose، Nginx config و CI workflow نوشته شده‌اند.
 - بازیابی گذرواژه: توکن تصادفی یک‌بارمصرف با hash در DB، اعتبار ۳۰ دقیقه، cooldown درخواست، پاسخ ضد user-enumeration، ایمیل بازیابی و ابطال تمام نشست‌ها پس از تغییر گذرواژه؛ مسیرهای UI بازیابی و تنظیم گذرواژه اضافه شده‌اند.
+- ذخیره‌سازی فایل خصوصی: APIهای upload intent/complete برای رزومه PDF و مدارک PDF/JPEG/PNG شرکت، URLهای امضاشده کوتاه‌عمر، کلیدهای تصادفی staging/private، بررسی اندازه/MIME/magic bytes/ETag، اسکن stream با ClamAV، hash SHA-256 و صف بازبینی مدارک شرکت.
+- حریم رزومه: اشتراک رزومه با کارفرما به‌طور پیش‌فرض خاموش است؛ فقط با رضایت جداگانه کارجو و فقط برای کارفرمای همان درخواست، لینک دانلود کوتاه‌عمر صادر می‌شود (پیش‌فرض ۱۲۰ ثانیه و قابل تنظیم). عمومی‌بودن پروفایل به‌تنهایی مجوز دریافت رزومه نیست.
+- Docker Compose سرویس ClamAV را روی شبکه داخلی اسکن و شبکه خروجی اختصاصی FreshClam بالا می‌آورد؛ پورت اسکنر public نیست و API قبل از آماده‌شدن اسکنر شروع نمی‌شود.
+- حذف مستقیم حساب/شرکت دارای private file در DB به `RESTRICT` تبدیل شد تا حذف cascade باعث باقی‌ماندن object بدون metadata نشود.
 
 ## آخرین کنترل کیفیت
 
@@ -31,18 +35,22 @@
 |---|---|
 | API lint | موفق؛ صفر خطا و هشدار |
 | Web lint | موفق |
-| Unit tests | موفق؛ ۱۱ تست |
+| Unit tests | موفق؛ ۲۹ تست در ۷ فایل (شامل presigned URL، ClamAV protocol/config و production readiness) |
 | Password reset smoke | موفق؛ token یک‌بارمصرف، جایگزینی hash، ابطال همه نشست‌ها و رد token تکراری |
 | API build | موفق |
 | Web production build | موفق |
 | npm audit | صفر آسیب‌پذیری گزارش‌شده |
-| API readiness | PostgreSQL پاسخ می‌دهد |
+| API readiness | در توسعه PostgreSQL؛ در Production سلامت PostgreSQL، S3 و ClamAV را کنترل می‌کند |
 | Marketplace smoke test | موفق؛ شامل فعال‌سازی نقش دوم، جداسازی نشست‌ها، refresh replay و گردش کامل marketplace |
 | انتشار آگهی فقط برای شرکت تأییدشده | اصلاح شد؛ فهرست، جزئیات، پیشنهادها، ذخیره و ثبت درخواست همگی وضعیت شرکت را کنترل می‌کنند؛ آزمون HTTP موفق |
 | Migration 0005 | موفق؛ backfill تمام نقش‌های قبلی و active role نشست‌ها، بدون کاربر فاقد نقش |
 | Migration 0006 | موفق؛ جدول توکن‌های بازیابی گذرواژه |
+| Migration 0007 | موفق؛ جدول فایل خصوصی و وضعیت‌های upload/scan/review |
+| Migration 0008 | موفق؛ رضایت جداگانه برای اشتراک رزومه با کارفرما، پیش‌فرض خاموش |
+| Migration 0009 | موفق؛ قفل حالت scanning برای جلوگیری از اسکن هم‌زمان و بازیابی پردازش stale |
+| Migration 0010 | موفق؛ RESTRICT برای حذف کاربر/شرکت دارای فایل، جلوگیری از orphan object بدون metadata |
 | DB backup | تهیه شد؛ فهرست محتویات با pg_restore --list بررسی شد؛ آزمون restore واقعی هنوز اجرا نشده |
-| Docker build/Compose config | هر دو Docker image و `docker compose config` در GitHub Actions موفق؛ اجرای Compose روی VPS و آزمون restore همچنان انجام نشده |
+| Docker build/Compose config | Docker در Box نصب نیست؛ پس از push، GitHub Actions باید هر دو image و `docker compose config` را تأیید کند. اجرای Compose واقعی روی VPS و آزمون restore همچنان انجام نشده |
 
 ## در حال اجرا در محیط توسعه
 
@@ -65,22 +73,23 @@
 ## کارهای باز — به ترتیب اولویت
 
 ### P0 — قبل از هر عرضه عمومی
-1. انتخاب SMTP provider، تنظیم DNS و تست ارسال/تحویل واقعی.
-2. ~~پیاده‌سازی reset password~~ انجام شد؛ انتخاب SMTP provider و تست تحویل واقعی ایمیل همچنان لازم است.
-3. پیاده‌سازی S3-compatible private upload/download برای رزومه و مدارک شرکت؛ signed URL کوتاه‌عمر، محدودیت اندازه/MIME، بررسی فایل و دسترسی مالکیت.
+1. انتخاب SMTP provider، تنظیم DNS و تست ارسال/تحویل واقعی؛ مسیر reset password آماده است اما تحویل ایمیل واقعی هنوز آزمایش نشده است.
+2. MFA برای مدیران و بازبینی سیاست بازیابی امن حساب‌های privileged.
+3. ~~پیاده‌سازی مسیرهای private upload/download~~ انجام شد؛ انتخاب و پیکربندی provider واقعی S3، CORS، bucket policy خصوصی، ClamAV واقعی و آزمون end-to-end در staging همچنان P0 است.
 4. فعال‌سازی OTP موبایل با provider داخلی و محدودیت نرخ.
-5. TLS، secretهای Production، Docker build و استقرار staging.
-6. backup رمزنگاری‌شده خارج از VPS و تست restore.
-7. بررسی امنیتی IDOR، RBAC، refresh rotation و upload.
-8. بازبینی حقوقی اسناد Terms/Privacy و انتقال داده برون‌مرزی.
-9. ~~اصلاح invariant انتشار~~ انجام شد؛ ۱۳ رکورد ناسازگار بدون حذف یا تغییر وضعیت از دسترس عمومی خارج شدند. بررسی و تأیید واقعی ۸ شرکت توسط ادمین همچنان لازم است.
-10. تکمیل moderation: صف بازبینی پروفایل عمومی و تغییرات شرکت، گزارش پیام/کاربر، مخفی‌سازی محتوا، تعلیق حساب، دلیل تصمیم و مسیر اعتراض.
-11. تدوین و بازبینی حقوقی فرایند notice/takedown، پاسخ به درخواست معتبر و retention سوابق.
+5. TLS، secretهای Production، اجرای Compose و استقرار staging.
+6. backup رمزنگاری‌شده خارج از VPS و تست restore واقعی.
+7. پیاده‌سازی job دوره‌ای برای پاک‌سازی uploadهای منقضی، scanهای `failed`/`scanning` stale، staging orphan و objectهای بدون reference؛ به‌همراه سیاست retention و حذف حساب/شرکت.
+8. بررسی امنیتی IDOR، RBAC، refresh rotation و upload.
+9. بازبینی حقوقی اسناد Terms/Privacy و انتقال داده برون‌مرزی.
+10. ~~اصلاح invariant انتشار~~ انجام شد؛ ۱۳ رکورد ناسازگار بدون حذف یا تغییر وضعیت از دسترس عمومی خارج شدند. بررسی و تأیید واقعی ۸ شرکت توسط ادمین همچنان لازم است.
+11. تکمیل moderation: صف بازبینی پروفایل عمومی و تغییرات شرکت، گزارش پیام/کاربر، مخفی‌سازی محتوا، تعلیق حساب، دلیل تصمیم و مسیر اعتراض.
+12. تدوین و بازبینی حقوقی فرایند notice/takedown، پاسخ به درخواست معتبر و retention سوابق.
 
 ### P1 — تکمیل MVP
 1. CRUD مدیریت دسته‌بندی و مهارت در پنل ادمین.
 2. داشبورد پشتیبانی با صف، تخصیص و پاسخ.
-3. مدیریت فایل رزومه در پروفایل و نمایش کنترل‌شده به کارفرمای درخواست مربوط.
+3. ~~مدیریت فایل رزومه و نمایش کنترل‌شده~~ مسیرهای پایه اضافه شد؛ purge/reconciliation زمان‌بندی‌شده و فرایند حذف حساب/شرکت هنوز لازم است.
 4. داشبورد آمار کارفرما.
 5. جستجوی ذخیره‌شده و اعلان ایمیل.
 6. Job expiry scheduler و پاکسازی دوره‌ای توکن/نشست منقضی.
@@ -98,9 +107,9 @@
 ## محدودیت‌ها و هشدارها
 
 - Redis در Docker Compose تعریف شده، اما در مسیر برنامه cache/queue فعال نیست.
-- S3، SMS و پرداخت هنوز به API متصل نیستند.
-- پنل ادمین اطلاعات کامل متن آگهی و جزئیات پروفایل شرکت را برای بازبینی نمایش می‌دهد؛ اما مدارک احراز شرکت، صف پروفایل عمومی، گزارش پیام/کاربر، مدیریت تعلیق و CRUD کامل taxonomy هنوز باقی است.
+- کد اتصال S3-compatible و ClamAV به API اضافه شده است؛ ولی bucket/credentials/CORS واقعی و daemon واقعی در محیط فعلی پیکربندی/آزمون نشده‌اند، بنابراین آپلود تا زمان تنظیم آن‌ها عمداً 503 می‌دهد. `.env.example` برای توسعه، تنظیمات S3 را خالی می‌گذارد؛ Production بدون S3 معتبر و HTTPS بالا نمی‌آید. SMS و پرداخت هنوز متصل نیستند.
+- پنل ادمین اطلاعات آگهی و شرکت را نمایش می‌دهد و صف مدارک اسکن‌شده شرکت را نیز دارد؛ اما صف پروفایل عمومی، گزارش پیام/کاربر، مدیریت تعلیق و CRUD کامل taxonomy هنوز باقی است.
 - بکاپ‌های محیط توسعه در `.backups/` نگهداری می‌شوند و از Git/Docker build context مستثنا شده‌اند.
-- Docker imageها در CI build شده‌اند و Compose config معتبر است؛ اجرای واقعی Compose، healthcheckها، اتصال volumeها و deployment روی staging هنوز انجام نشده است.
+- سرویس ClamAV، شبکه egress اختصاصی FreshClam، healthcheck و readiness وابسته به S3/ClamAV در Compose/API تعریف شده‌اند. اجرای واقعی Compose، دریافت signatureها و deployment روی staging هنوز انجام نشده است.
 - محیط فعلی Production نیست؛ تا تکمیل P0، آن را در اینترنت عمومی عرضه نکنید.
 - برای ادامه کار، ابتدا این سند و PRODUCT_BLUEPRINT.md را بخوانید و از وضعیت فعلی ادامه دهید؛ پروژه را از ابتدا نسازید.

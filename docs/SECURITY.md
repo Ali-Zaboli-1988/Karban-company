@@ -33,6 +33,12 @@
 - SQL parameterization از طریق Drizzle.
 - Audit log برای اقدامات مدیریتی.
 - Candidate profile private by default.
+- رزومه private جدا از پروفایل عمومی است؛ رضایت اشتراک با کارفرمایان پیش‌فرض false و مستقل از `isPublic` است؛ فقط برای درخواست همان شرکت لینک امضاشده کوتاه‌عمر صادر می‌شود.
+- فایل‌ها با کلید staging/private تصادفی، محدودیت ۱۰ MiB، allowlist، بررسی Content-Length/Content-Type/metadata/ETag و magic bytes پردازش می‌شوند.
+- URLهای PUT/GET امضاشده کوتاه‌عمر هستند؛ Content-Length، Content-Type و metadataهای مالک/هدف در PUT signature امضا می‌شوند.
+- ClamAV با `zPING` و `zINSTREAM` روی شبکه داخلی استفاده می‌شود؛ نبود scanner یا خطای اسکن fail-closed است.
+- وضعیت scanning اتمیک است؛ درخواست تکمیل هم‌زمان رد و scanهای قفل‌مانده پس از ۵ دقیقه قابل بازیابی می‌شوند.
+- file object key در DB به‌صورت یکتا و جدا از نام فایل نگهداری می‌شود؛ FKهای مالک و شرکت RESTRICT هستند تا حذف cascade رکورد را بدون پاک‌سازی object رها نکند.
 - نقش‌های قابل‌جمع در جدول مستقل `user_roles`؛ `users.role` برای سازگاری و نقش پیش‌فرض حفظ شده است.
 - نقش فعال در هر refresh session نگهداری می‌شود؛ access JWT جدید دارای `sid` است و در هر درخواست با نشست و عضویت نقش در DB تطبیق داده می‌شود.
 - فعال‌سازی عمومی فقط برای `candidate` و `employer` مجاز است؛ `admin` و `support` از مسیر عمومی قابل‌دریافت نیستند.
@@ -45,8 +51,9 @@
 - MFA برای مدیران.
 - تست تحویل واقعی SMTP و پایش خطاهای ارسال ایمیل بازیابی.
 - SMS OTP با محدودیت تلاش و resend.
-- S3 private bucket، signed URL، MIME/size validation و malware scan.
+- Provision واقعی S3: private bucket، CORS دقیق، Block Public Access، کمترین privilege، TLS، encryption-at-rest و staging lifecycle؛ سپس آزمون end-to-end واقعی.
 - رمزنگاری backup و storage volume.
+- job reconciliation برای uploadهای منقضی/stale، scanهای stuck و objectهای orphan؛ سیاست retention و حذف حساب/شرکت.
 - secret rotation و مدیریت دسترسی سرور.
 - central logs/metrics/alerts با redaction.
 - تست IDOR برای هر resource با مالکیت.
@@ -64,8 +71,8 @@
 | Credential stuffing | rate limit، MFA، هشدار ورود غیرعادی |
 | Refresh token theft/replay | rotation، hash-at-rest، replay revocation |
 | IDOR در درخواست/پیام | ownership checks در هر endpoint و integration tests |
-| فایل مخرب | allowlist، size limit، scan، private bucket |
-| افشای رزومه | signed URL کوتاه‌عمر، فقط employer مربوط به application |
+| فایل مخرب | allowlist، size limit، signature check، ClamAV، quarantine و private bucket |
+| افشای رزومه | signed URL کوتاه‌عمر، رضایت جداگانه، فقط employer همان application و `Cache-Control: private, no-store` |
 | جعل شرکت | مدارک، تماس/استعلام، audit و بازبینی دو مرحله‌ای |
 | Spam و آگهی جعلی | rate limit، صف محتوا، گزارش و suspension |
 | SQL/NoSQL injection | query parameterization و DTO validation |

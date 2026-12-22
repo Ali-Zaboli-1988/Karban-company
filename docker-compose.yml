@@ -31,6 +31,23 @@ services:
     networks: [internal]
     # Deliberately not exposed to the public host.
 
+  clamav:
+    image: clamav/clamav:1.5_base
+    restart: unless-stopped
+    volumes:
+      - clamav_data:/var/lib/clamav
+    healthcheck:
+      test: ["CMD-SHELL", "clamdcheck.sh"]
+      interval: 20s
+      timeout: 10s
+      retries: 6
+      start_period: 180s
+    networks:
+      internal: {}
+      clamav-egress:
+        gw_priority: 1
+    # Dedicated outbound-only network permits FreshClam updates; port 3310 is never published to the host.
+
   migrate:
     build:
       context: .
@@ -56,16 +73,22 @@ services:
       PORT: 4000
       DATABASE_URL: postgresql://karban:${POSTGRES_PASSWORD}@postgres:5432/karban
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      CLAMAV_HOST: clamav
+      CLAMAV_PORT: 3310
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
+      clamav: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/v1/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
-      interval: 20s
-      timeout: 5s
+      interval: 30s
+      timeout: 15s
       retries: 5
-      start_period: 15s
-    networks: [internal, edge]
+      start_period: 30s
+    networks:
+      internal: {}
+      edge:
+        gw_priority: 1
 
   web:
     build:
@@ -114,8 +137,10 @@ services:
 volumes:
   postgres_data:
   redis_data:
+  clamav_data:
 
 networks:
   internal:
     internal: true
   edge:
+  clamav-egress:

@@ -15,8 +15,9 @@ type PendingJob = {
 };
 type PendingCompany = {
   id: string; name: string; description: string | null; website: string | null;
-  industry: string | null; sizeRange: string | null; city: string | null; province: string | null; createdAt: string;
+  industry: string | null; sizeRange: string | null; city: string | null; province: string | null; createdAt: string; verificationDocumentCount: number;
 };
+type CompanyDocument = { id: string; originalFilename: string; contentType: string; sizeBytes: number; status: string; scanStatus: string; createdAt: string; ownerUserId: string };
 type AdminReport = { id: string; reason: string; details: string | null; reporterEmail: string; jobTitle: string | null; companyName: string | null; createdAt: string };
 type AdminTicket = { id: string; subject: string; body: string; status: string; priority: string; userEmail: string; createdAt: string };
 
@@ -27,6 +28,8 @@ export function AdminDashboard({ token }: { token: string }) {
   const [companies, setCompanies] = useState<PendingCompany[]>([]);
   const [reports, setReports] = useState<AdminReport[]>([]);
   const [tickets, setTickets] = useState<AdminTicket[]>([]);
+  const [companyDocuments, setCompanyDocuments] = useState<Record<string, CompanyDocument[]>>({});
+  const [documentsBusyId, setDocumentsBusyId] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [busyId, setBusyId] = useState("");
@@ -53,8 +56,39 @@ export function AdminDashboard({ token }: { token: string }) {
 
   useEffect(() => { void Promise.resolve().then(load).catch((cause) => setError(cause instanceof Error ? cause.message : "خطا در بارگذاری.")); }, [load]);
 
+  async function loadCompanyDocuments(companyId: string) {
+    setDocumentsBusyId(companyId); setError("");
+    try {
+      const response = await fetch(API + "/admin/companies/" + companyId + "/documents", { headers });
+      const data = await response.json() as CompanyDocument[] & { message?: string };
+      if (!response.ok) throw new Error(data.message ?? "دریافت مدارک شرکت ناموفق بود.");
+      setCompanyDocuments((current) => ({ ...current, [companyId]: data }));
+      const cleanPendingCount = data.filter((document) => document.status === 'quarantined' && document.scanStatus === 'clean').length;
+      setCompanies((current) => current.map((company) => company.id === companyId
+        ? { ...company, verificationDocumentCount: cleanPendingCount }
+        : company));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "دریافت مدارک شرکت ناموفق بود.");
+    } finally {
+      setDocumentsBusyId("");
+    }
+  }
+
+  async function downloadCompanyDocument(fileId: string) {
+    setError("");
+    try {
+      const response = await fetch(API + "/admin/company-documents/" + fileId + "/download", { headers });
+      const data = await response.json() as { url?: string; message?: string };
+      if (!response.ok || !data.url) throw new Error(data.message ?? "دریافت لینک مدرک ناموفق بود.");
+      window.location.assign(data.url);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "دریافت مدرک ناموفق بود.");
+    }
+  }
+
   async function reviewCompany(id: string, status: "verified" | "rejected") {
     const note = companyNotes[id]?.trim() ?? "";
+    if (status === "verified" && (!companyDocuments[id] || companyDocuments[id].filter((document) => document.status === "quarantined" && document.scanStatus === "clean").length === 0)) { setError("ابتدا مدارک سالم شرکت را باز کنید و بررسی کنید؛ سپس امکان تأیید فعال می‌شود."); return; }
     if (note.length < 5) { setError("برای ثبت نتیجه بررسی شرکت، دلیل حداقل ۵ کاراکتری وارد کنید."); return; }
     setBusyId(id); setError(""); setMessage("");
     try {
@@ -113,7 +147,7 @@ export function AdminDashboard({ token }: { token: string }) {
     </div>
     <section className="mt-8 rounded-2xl border border-[#e5edeb] bg-white p-6">
       <div className="flex items-center justify-between"><h2 className="text-lg font-extrabold">تأیید شرکت‌ها</h2><span className="text-xs text-[#819096]">{companies.length} مورد</span></div>
-      <div className="mt-4 space-y-3">{companies.map((company) => <article key={company.id} className="rounded-xl bg-[#f7faf9] p-4"><div className="font-bold">{company.name}</div><div className="mt-1 text-xs text-[#647780]">{company.industry ?? "حوزه نامشخص"} · {company.sizeRange ?? "اندازه نامشخص"} · {[company.city, company.province].filter(Boolean).join("، ") || "مکان نامشخص"}</div>{company.description && <p className="mt-3 whitespace-pre-wrap text-sm leading-7 text-[#526970]">{company.description}</p>}{company.website && <a href={company.website} target="_blank" rel="noreferrer" className="mt-2 inline-block text-xs text-[#087e78]">وب‌سایت شرکت: {company.website}</a>}<input value={companyNotes[company.id] ?? ""} onChange={(event) => setCompanyNotes((current) => ({ ...current, [company.id]: event.target.value }))} maxLength={2000} placeholder="نتیجه بررسی، روش احراز و مستندات (حداقل ۵ نویسه)" className="mt-3 w-full rounded-lg border border-[#dfe9e5] bg-white px-3 py-2 text-xs outline-none focus:border-[#087e78]" /><div className="mt-3 flex gap-2"><button disabled={!!busyId || (companyNotes[company.id] ?? "").trim().length < 5} onClick={() => reviewCompany(company.id, "verified")} className="btn btn-primary !px-3 !py-2 !text-xs disabled:opacity-40">تأیید شرکت</button><button disabled={!!busyId || (companyNotes[company.id] ?? "").trim().length < 5} onClick={() => reviewCompany(company.id, "rejected")} className="btn btn-quiet !px-3 !py-2 !text-xs disabled:opacity-40">رد شرکت</button></div></article>)}{companies.length === 0 && <p className="text-sm text-[#819096]">شرکتی در صف بازبینی نیست.</p>}</div>
+      <div className="mt-4 space-y-3">{companies.map((company) => <article key={company.id} className="rounded-xl bg-[#f7faf9] p-4"><div className="font-bold">{company.name}</div><div className="mt-1 text-xs text-[#647780]">{company.industry ?? "حوزه نامشخص"} · {company.sizeRange ?? "اندازه نامشخص"} · {[company.city, company.province].filter(Boolean).join("، ") || "مکان نامشخص"}</div><div className="mt-2 flex flex-wrap items-center gap-3"><span className="text-xs text-[#647780]">{company.verificationDocumentCount} مدرک سالم و آماده بررسی</span><button type="button" disabled={documentsBusyId === company.id} onClick={() => void loadCompanyDocuments(company.id)} className="text-xs font-bold text-[#087e78]">{documentsBusyId === company.id ? "در حال دریافت..." : "مشاهده مدارک"}</button></div>{companyDocuments[company.id] && <div className="mt-3 space-y-2 rounded-lg border border-[#e5edeb] bg-white p-3">{companyDocuments[company.id].map((document) => <div key={document.id} className="flex flex-wrap items-center justify-between gap-2 text-xs"><span>{document.originalFilename} · {document.scanStatus === "clean" ? "اسکن سالم" : document.scanStatus === "infected" ? "ناسالم" : "در انتظار اسکن"} · {document.status}</span>{document.scanStatus === "clean" && document.status !== "rejected" && <button type="button" onClick={() => void downloadCompanyDocument(document.id)} className="font-bold text-[#087e78]">دریافت</button>}</div>)}{companyDocuments[company.id].length === 0 && <p className="text-xs text-[#819096]">مدرکی ثبت نشده است.</p>}</div>}{company.description && <p className="mt-3 whitespace-pre-wrap text-sm leading-7 text-[#526970]">{company.description}</p>}{company.website && <a href={company.website} target="_blank" rel="noreferrer" className="mt-2 inline-block text-xs text-[#087e78]">وب‌سایت شرکت: {company.website}</a>}<input value={companyNotes[company.id] ?? ""} onChange={(event) => setCompanyNotes((current) => ({ ...current, [company.id]: event.target.value }))} maxLength={2000} placeholder="نتیجه بررسی، روش احراز و مستندات (حداقل ۵ نویسه)" className="mt-3 w-full rounded-lg border border-[#dfe9e5] bg-white px-3 py-2 text-xs outline-none focus:border-[#087e78]" /><div className="mt-3 flex gap-2"><button disabled={!!busyId || !companyDocuments[company.id] || !companyDocuments[company.id].some((document) => document.status === "quarantined" && document.scanStatus === "clean") || (companyNotes[company.id] ?? "").trim().length < 5} onClick={() => reviewCompany(company.id, "verified")} className="btn btn-primary !px-3 !py-2 !text-xs disabled:opacity-40">تأیید شرکت</button><button disabled={!!busyId || (companyNotes[company.id] ?? "").trim().length < 5} onClick={() => reviewCompany(company.id, "rejected")} className="btn btn-quiet !px-3 !py-2 !text-xs disabled:opacity-40">رد شرکت</button></div></article>)}{companies.length === 0 && <p className="text-sm text-[#819096]">شرکتی در صف بازبینی نیست.</p>}</div>
     </section>
     <section className="mt-8 rounded-2xl border border-[#e5edeb] bg-white p-6">
       <div className="flex items-center justify-between"><h2 className="text-lg font-extrabold">بازبینی آگهی‌ها</h2><span className="text-xs text-[#819096]">{jobs.length} مورد</span></div>

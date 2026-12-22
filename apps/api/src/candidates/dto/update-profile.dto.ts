@@ -22,6 +22,9 @@ export class UpdateProfileDto {
   @IsOptional() @IsBoolean()
   isPublic?: boolean;
 
+  @IsOptional() @IsBoolean()
+  shareResumeWithEmployers?: boolean;
+
   @IsOptional() @IsInt() @Min(0)
   expectedSalaryMinRial?: number;
 

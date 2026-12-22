@@ -30,6 +30,19 @@ export class AdminController {
   @Get('companies/pending')
   pendingCompanies() { return this.admin.pendingCompanies(); }
 
+  @Get('companies/:id/documents')
+  companyDocuments(@Param('id', new ParseUUIDPipe({ version: '4' })) id: string) {
+    return this.admin.listCompanyDocuments(id);
+  }
+
+  @Get('company-documents/:id/download')
+  companyDocumentDownload(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+  ) {
+    return this.admin.companyDocumentDownload(user.id, id);
+  }
+
   @Patch('companies/:id/review')
   reviewCompany(@CurrentUser() user: AuthenticatedUser, @Param('id', new ParseUUIDPipe({ version: '4' })) id: string, @Body() dto: ReviewCompanyDto, @Req() request: Request) {
     return this.admin.reviewCompany(user.id, id, dto, request.ip);

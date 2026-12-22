@@ -10,8 +10,21 @@ export class CandidatesService {
   constructor(@Inject(DATABASE) private readonly db: KarbanDatabase) {}
 
   async getProfile(userId: string) {
-    const [profile] = await this.db.select().from(candidateProfiles)
-      .where(eq(candidateProfiles.userId, userId)).limit(1);
+    const [profile] = await this.db.select({
+      userId: candidateProfiles.userId,
+      fullName: candidateProfiles.fullName,
+      headline: candidateProfiles.headline,
+      bio: candidateProfiles.bio,
+      city: candidateProfiles.city,
+      province: candidateProfiles.province,
+      experienceYears: candidateProfiles.experienceYears,
+      expectedSalaryMinRial: candidateProfiles.expectedSalaryMinRial,
+      expectedSalaryMaxRial: candidateProfiles.expectedSalaryMaxRial,
+      shareResumeWithEmployers: candidateProfiles.shareResumeWithEmployers,
+      isPublic: candidateProfiles.isPublic,
+      createdAt: candidateProfiles.createdAt,
+      updatedAt: candidateProfiles.updatedAt,
+    }).from(candidateProfiles).where(eq(candidateProfiles.userId, userId)).limit(1);
     if (!profile) throw new NotFoundException('پروفایل کارجو پیدا نشد.');
     const skillRows = await this.db.select({
       id: skills.id,
@@ -43,6 +56,7 @@ export class CandidatesService {
       ...(input.province !== undefined ? { province: input.province.trim() } : {}),
       ...(input.experienceYears !== undefined ? { experienceYears: input.experienceYears } : {}),
       ...(input.isPublic !== undefined ? { isPublic: input.isPublic } : {}),
+      ...(input.shareResumeWithEmployers !== undefined ? { shareResumeWithEmployers: input.shareResumeWithEmployers } : {}),
       ...(input.expectedSalaryMinRial !== undefined ? { expectedSalaryMinRial: input.expectedSalaryMinRial } : {}),
       ...(input.expectedSalaryMaxRial !== undefined ? { expectedSalaryMaxRial: input.expectedSalaryMaxRial } : {}),
       updatedAt: new Date(),

@@ -6,6 +6,7 @@ import { Roles } from '../auth/roles.decorator.js';
 import { RolesGuard } from '../auth/roles.guard.js';
 import { UpdateApplicationStatusDto } from './dto/update-application-status.dto.js';
 import { ApplicationsService } from './applications.service.js';
+import { PrivateFilesService } from '../storage/private-files.service.js';
 
 class JobApplicationsQuery {
   @IsUUID('4')
@@ -15,7 +16,10 @@ class JobApplicationsQuery {
 @Controller()
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class ApplicationsController {
-  constructor(private readonly applications: ApplicationsService) {}
+  constructor(
+    private readonly applications: ApplicationsService,
+    private readonly privateFiles: PrivateFilesService,
+  ) {}
 
   @Get('applications/me')
   @Roles('candidate')
@@ -27,6 +31,15 @@ export class ApplicationsController {
   @Roles('employer')
   forJob(@CurrentUser() user: AuthenticatedUser, @Query() query: JobApplicationsQuery) {
     return this.applications.forJob(user.id, query.jobId);
+  }
+
+  @Get('employer/applications/:id/resume')
+  @Roles('employer')
+  resumeForApplication(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+  ) {
+    return this.privateFiles.createEmployerResumeDownload(user.id, id);
   }
 
   @Patch('applications/:id/status')

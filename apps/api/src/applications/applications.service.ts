@@ -1,6 +1,6 @@
 import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
-import { desc, eq } from 'drizzle-orm';
+import { desc, eq, sql } from 'drizzle-orm';
 import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
 import {
   applications, candidateProfiles, companies, companyMembers, conversations, jobs, notifications,
@@ -58,8 +58,11 @@ export class ApplicationsService {
       headline: candidateProfiles.headline,
       city: candidateProfiles.city,
       experienceYears: candidateProfiles.experienceYears,
+      canDownloadResume: sql<boolean>`(${candidateProfiles.shareResumeWithEmployers} = true AND ${companies.verificationStatus} = 'verified' AND EXISTS (SELECT 1 FROM private_files pf WHERE pf.owner_user_id = ${candidateProfiles.userId} AND pf.object_key = ${candidateProfiles.resumeObjectKey} AND pf.purpose = 'candidate_resume' AND pf.status = 'approved' AND pf.scan_status = 'clean'))`,
       conversationId: conversations.id,
     }).from(applications)
+      .innerJoin(jobs, eq(applications.jobId, jobs.id))
+      .innerJoin(companies, eq(companies.id, jobs.companyId))
       .innerJoin(candidateProfiles, eq(applications.candidateId, candidateProfiles.userId))
       .leftJoin(conversations, eq(conversations.applicationId, applications.id))
       .where(eq(applications.jobId, jobId))

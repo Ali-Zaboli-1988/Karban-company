@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { Pool } from 'pg';
 import * as argon2 from 'argon2';
@@ -74,6 +74,22 @@ async function main() {
   if (replayNewResponse.status !== 401) throw new Error('Replay detection did not revoke the rotated session.');
 
   const candidate = await registerAndLogin('candidate', 'کاربر تست کاربان');
+  const privateStorageConfigured = Boolean(
+    process.env.S3_ENDPOINT && process.env.S3_BUCKET && process.env.S3_ACCESS_KEY_ID &&
+    process.env.S3_SECRET_ACCESS_KEY && process.env.CLAMAV_HOST &&
+    !process.env.S3_ACCESS_KEY_ID.startsWith('REPLACE_WITH_') &&
+    !process.env.S3_SECRET_ACCESS_KEY.startsWith('REPLACE_WITH_'),
+  );
+  if (!privateStorageConfigured) {
+    const resumeUploadUnavailable = await fetch(base + '/candidates/me/resume/upload-intent', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + candidate.token },
+      body: JSON.stringify({ filename: 'resume.pdf', contentType: 'application/pdf', sizeBytes: 123 }),
+    });
+    if (resumeUploadUnavailable.status !== 503) {
+      throw new Error('Resume upload did not fail closed while private storage or malware scanning is unconfigured.');
+    }
+  }
   const secondSessionLogin = await request('/auth/login', { body: { email: candidate.email, password } });
   const secondSessionCookieLine = secondSessionLogin.response.headers.getSetCookie().find((value) => value.startsWith('karban_refresh='));
   if (!secondSessionCookieLine) throw new Error('second refresh cookie missing for candidate multi-role test');
@@ -125,6 +141,17 @@ async function main() {
     token: employer.token,
     body: { name: 'شرکت آزمایشی کاربان ' + unique, industry: 'فناوری اطلاعات', city: 'تهران', province: 'تهران' },
   });
+  if (!privateStorageConfigured) {
+    const companyDocumentUploadUnavailable = await fetch(base + '/companies/me/documents/upload-intent', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + employer.token },
+      body: JSON.stringify({ filename: 'verification.pdf', contentType: 'application/pdf', sizeBytes: 123 }),
+    });
+    if (companyDocumentUploadUnavailable.status !== 503) {
+      throw new Error('Company document upload did not fail closed while private storage or malware scanning is unconfigured.');
+    }
+  }
+
   const job = await request('/jobs', {
     token: employer.token,
     body: {
@@ -152,6 +179,24 @@ async function main() {
   );
   await pool.query("INSERT INTO user_roles (user_id, role) VALUES ($1, 'admin')", [adminInsert.rows[0].id]);
   const adminToken = adminJwt(adminInsert.rows[0].id);
+
+  const employerOwner = await pool.query('SELECT id FROM users WHERE email = $1', [employer.email]);
+  const verificationFileId = randomUUID();
+  await pool.query(
+    `INSERT INTO private_files (
+      id, owner_user_id, company_id, purpose, staging_object_key, object_key,
+      original_filename, content_type, size_bytes, sha256, status, scan_status,
+      scan_completed_at, upload_expires_at
+    ) VALUES ($1, $2, $3, 'company_verification', $4, $5, $6, 'application/pdf',
+      1024, $7, 'quarantined', 'clean', now(), now() + interval '5 minutes')`,
+    [verificationFileId, employerOwner.rows[0].id, company.data.id,
+      'smoke/staging/' + verificationFileId, 'smoke/private/' + verificationFileId,
+      'verification.pdf', 'a'.repeat(64)],
+  );
+  const adminCompanyDocuments = await request('/admin/companies/' + company.data.id + '/documents', { token: adminToken });
+  if (!adminCompanyDocuments.data.some((item: { id: string }) => item.id === verificationFileId)) {
+    throw new Error('Admin company verification document queue did not include the clean document.');
+  }
 
   await request('/admin/companies/' + company.data.id + '/review', {
     method: 'PATCH', token: adminToken, body: { status: 'verified', note: 'Smoke test verification' },
@@ -255,7 +300,8 @@ async function main() {
       'candidate profile and skill update',
       'company creation',
       'job submission to moderation queue',
-      'admin company verification',
+      'private file endpoints fail closed when S3 or malware scanning is not configured',
+      'company verification document queue and approval of a clean scanned document',
       'admin job approval',
       'public job search',
       'candidate application',
@@ -294,6 +340,7 @@ async function cleanupSmokeData() {
     await pool.query("DELETE FROM audit_logs WHERE actor_user_id IN (" + smokeUsers + ") OR entity_id IN (" + smokeJobs + ") OR entity_id IN (" + smokeCompanies + ")");
     await pool.query("DELETE FROM reports WHERE reporter_id IN (" + smokeUsers + ") OR job_id IN (" + smokeJobs + ") OR company_id IN (" + smokeCompanies + ")");
     await pool.query("DELETE FROM support_tickets WHERE user_id IN (" + smokeUsers + ")");
+    await pool.query("DELETE FROM private_files WHERE owner_user_id IN (" + smokeUsers + ") OR company_id IN (" + smokeCompanies + ")");
     await pool.query("DELETE FROM conversations WHERE id IN (" + smokeConversations + ")");
     await pool.query("DELETE FROM applications WHERE id IN (" + smokeApplications + ")");
     await pool.query("DELETE FROM jobs WHERE id IN (" + smokeJobs + ")");

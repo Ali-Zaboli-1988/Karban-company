@@ -5,10 +5,11 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 
 const API = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000/api/v1";
 type Company = { id: string; name: string; verificationStatus: string; slug: string };
+type CompanyDocument = { id: string; originalFilename: string; contentType: string; sizeBytes: number; status: string; scanStatus: string; createdAt: string };
 type Skill = { id: string; name: string };
 type Category = { id: string; name: string };
 type Job = { id: string; title: string; slug: string; status: string; city: string | null; createdAt: string };
-type Applicant = { id: string; status: string; coverLetter: string | null; candidateId: string; candidateName: string; headline: string | null; city: string | null; experienceYears: number; conversationId: string | null };
+type Applicant = { id: string; status: string; coverLetter: string | null; candidateId: string; candidateName: string; headline: string | null; city: string | null; experienceYears: number; canDownloadResume: boolean; conversationId: string | null };
 const jobStatus: Record<string, string> = { draft: "پیش‌نویس", pending_review: "در انتظار بازبینی", published: "منتشرشده", paused: "متوقف", closed: "بسته", rejected: "ردشده", expired: "منقضی" };
 const applicationStatusLabels: Record<string, string> = { submitted: "ارسال‌شده", viewed: "مشاهده‌شده", shortlisted: "انتخاب اولیه", interview: "مصاحبه", offered: "پیشنهاد همکاری", hired: "استخدام‌شده", rejected: "ردشده", withdrawn: "انصراف" };
 
@@ -16,6 +17,9 @@ export function EmployerDashboard({ token }: { token: string }) {
   const headers = useMemo(() => ({ Authorization: "Bearer " + token, "Content-Type": "application/json" }), [token]);
   const [company, setCompany] = useState<Company | null>(null);
   const [companyLoading, setCompanyLoading] = useState(true);
+  const [companyDocuments, setCompanyDocuments] = useState<CompanyDocument[]>([]);
+  const [documentFile, setDocumentFile] = useState<File | null>(null);
+  const [documentBusy, setDocumentBusy] = useState(false);
   const [companyName, setCompanyName] = useState("");
   const [industry, setIndustry] = useState("");
   const [city, setCity] = useState("");
@@ -47,8 +51,13 @@ export function EmployerDashboard({ token }: { token: string }) {
       fetch(API + "/skills"),
       fetch(API + "/categories"),
     ]);
-    if (companyRes.ok) setCompany(await companyRes.json() as Company);
-    else if (companyRes.status !== 404) throw new Error("دریافت اطلاعات شرکت ناموفق بود.");
+    if (companyRes.ok) {
+      setCompany(await companyRes.json() as Company);
+      const documentsRes = await fetch(API + "/companies/me/documents", { headers });
+      if (documentsRes.ok) setCompanyDocuments(await documentsRes.json() as CompanyDocument[]);
+      else throw new Error("دریافت مدارک شرکت ناموفق بود.");
+    } else if (companyRes.status !== 404) throw new Error("دریافت اطلاعات شرکت ناموفق بود.");
+    else setCompanyDocuments([]);
     if (jobsRes.ok) setJobs(await jobsRes.json() as Job[]);
     if (skillsRes.ok) setSkills(await skillsRes.json() as Skill[]);
     if (categoriesRes.ok) setCategories(await categoriesRes.json() as Category[]);
@@ -67,6 +76,56 @@ export function EmployerDashboard({ token }: { token: string }) {
       await load();
     } catch (cause) { setError(cause instanceof Error ? cause.message : "خطا در ثبت شرکت."); }
     finally { setBusy(false); }
+  }
+
+  async function uploadCompanyDocument(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!documentFile) { setError("ابتدا فایل مدرک شرکت را انتخاب کنید."); return; }
+    setDocumentBusy(true); setError(""); setMessage("");
+    try {
+      const contentType = documentFile.type || "application/pdf";
+      const intentResponse = await fetch(API + "/companies/me/documents/upload-intent", {
+        method: "POST", headers, body: JSON.stringify({
+          filename: documentFile.name, contentType, sizeBytes: documentFile.size,
+        }),
+      });
+      const intent = await intentResponse.json() as {
+        id?: string; uploadUrl?: string; headers?: Record<string, string>; message?: string;
+      };
+      if (!intentResponse.ok || !intent.id || !intent.uploadUrl || !intent.headers) {
+        throw new Error(intent.message ?? "ایجاد درخواست بارگذاری مدرک ناموفق بود.");
+      }
+      const uploadResponse = await fetch(intent.uploadUrl, {
+        method: "PUT", headers: intent.headers, body: documentFile,
+      });
+      if (!uploadResponse.ok) throw new Error("ارسال مدرک به فضای خصوصی انجام نشد؛ تنظیمات CORS فضای ذخیره‌سازی را بررسی کنید.");
+      const completeResponse = await fetch(API + "/companies/me/documents/" + intent.id + "/complete", {
+        method: "POST", headers,
+      });
+      const complete = await completeResponse.json() as { message?: string };
+      if (!completeResponse.ok) throw new Error(complete.message ?? "بررسی امنیتی مدرک کامل نشد.");
+      setMessage(complete.message ?? "مدرک شرکت بارگذاری و اسکن شد.");
+      setDocumentFile(null);
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "بارگذاری مدرک شرکت ناموفق بود.");
+    } finally {
+      setDocumentBusy(false);
+    }
+  }
+
+  async function downloadCompanyDocument(fileId: string) {
+    setDocumentBusy(true); setError("");
+    try {
+      const response = await fetch(API + "/companies/me/documents/" + fileId + "/download", { headers });
+      const data = await response.json() as { url?: string; message?: string };
+      if (!response.ok || !data.url) throw new Error(data.message ?? "دریافت لینک مدرک ناموفق بود.");
+      window.location.assign(data.url);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "دریافت مدرک ناموفق بود.");
+    } finally {
+      setDocumentBusy(false);
+    }
   }
 
   async function createJob(event: FormEvent<HTMLFormElement>) {
@@ -97,6 +156,18 @@ export function EmployerDashboard({ token }: { token: string }) {
       if (!response.ok) throw new Error(data.message ?? "دریافت متقاضیان ناموفق بود.");
       setApplicants(data);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "خطا در دریافت متقاضیان."); }
+  }
+
+  async function downloadApplicantResume(applicationId: string) {
+    setError("");
+    try {
+      const response = await fetch(API + "/employer/applications/" + applicationId + "/resume", { headers });
+      const data = await response.json() as { url?: string; message?: string };
+      if (!response.ok || !data.url) throw new Error(data.message ?? "رزومه برای این درخواست در دسترس نیست.");
+      window.location.assign(data.url);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "دریافت رزومه ناموفق بود.");
+    }
   }
 
   async function updateApplicant(applicationId: string, status: string) {
@@ -132,9 +203,20 @@ export function EmployerDashboard({ token }: { token: string }) {
       </form>
     </section> : <>
       <div className="mt-8 rounded-2xl border border-[#e5edeb] bg-white p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-extrabold">{company.name}</h2><p className="mt-1 text-xs text-[#647780]">شناسه شرکت: {company.slug}</p></div><span className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800">{company.verificationStatus === "verified" ? "شرکت تأییدشده" : "در انتظار تأیید شرکت"}</span></div>
-        {company.verificationStatus !== "verified" && <p className="mt-4 text-sm leading-7 text-[#647780]">می‌توانید آگهی را ثبت کنید؛ اما انتشار عمومی آن تا تأیید شرکت انجام نمی‌شود.</p>}
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-extrabold">{company.name}</h2><p className="mt-1 text-xs text-[#647780]">شناسه شرکت: {company.slug}</p></div><span className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800">{company.verificationStatus === "verified" ? "شرکت تأییدشده" : company.verificationStatus === "rejected" ? "درخواست تأیید رد شده" : "در انتظار تأیید شرکت"}</span></div>
+        {company.verificationStatus === "rejected" ? <p className="mt-4 text-sm leading-7 text-red-700">درخواست احراز شرکت رد شده است. برای ثبت اعتراض یا بررسی مجدد با پشتیبانی تماس بگیرید.</p> : company.verificationStatus !== "verified" && <p className="mt-4 text-sm leading-7 text-[#647780]">می‌توانید آگهی را ثبت کنید؛ اما انتشار عمومی آن تا تأیید شرکت انجام نمی‌شود.</p>}
       </div>
+      <section className="mt-6 rounded-2xl border border-[#e5edeb] bg-white p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div><h2 className="text-lg font-extrabold">مدارک احراز شرکت</h2><p className="mt-1 text-xs leading-6 text-[#819096]">فایل PDF، JPG یا PNG تا ۱۰ مگابایت. مدارک خصوصی می‌مانند؛ پس از اسکن سالم، مدیر کاربان آن‌ها را بررسی می‌کند.</p></div>
+          <span className="text-xs text-[#647780]">{companyDocuments.length} مدرک</span>
+        </div>
+        <form onSubmit={uploadCompanyDocument} className="mt-4 flex flex-wrap items-center gap-3">
+          <input type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" onChange={(event) => setDocumentFile(event.target.files?.[0] ?? null)} className="min-w-0 flex-1 text-sm file:ml-3 file:rounded-lg file:border-0 file:bg-[#eef8f4] file:px-3 file:py-2 file:font-semibold file:text-[#087e78]" />
+          <button type="submit" disabled={documentBusy || !documentFile || company.verificationStatus === "verified" || company.verificationStatus === "rejected"} className="btn btn-primary disabled:opacity-40">{documentBusy ? "در حال بارگذاری و بررسی..." : "بارگذاری مدرک"}</button>
+        </form>
+        <div className="mt-4 space-y-2">{companyDocuments.map((document) => <div key={document.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#f7faf9] p-3"><div><div className="text-sm font-semibold">{document.originalFilename}</div><div className="mt-1 text-xs text-[#647780]">{(document.sizeBytes / 1024 / 1024).toFixed(2)} مگابایت · {document.scanStatus === "clean" ? "اسکن سالم" : document.scanStatus === "infected" ? "فایل ناسالم" : "در انتظار اسکن"} · {document.status === "approved" ? "تأییدشده" : document.status === "rejected" ? "ردشده" : document.status === "quarantined" ? "در انتظار بازبینی مدیر" : document.status}</div></div>{document.scanStatus === "clean" && document.status !== "rejected" && <button type="button" disabled={documentBusy} onClick={() => void downloadCompanyDocument(document.id)} className="text-xs font-bold text-[#087e78]">دریافت فایل</button>}</div>)}{companyDocuments.length === 0 && <p className="text-sm text-[#819096]">هنوز مدرکی برای بررسی ثبت نشده است.</p>}</div>
+      </section>
       <div className="mt-8 grid gap-6 lg:grid-cols-[1fr_1fr]">
         <section className="rounded-2xl border border-[#e5edeb] bg-white p-6">
           <h2 className="text-lg font-extrabold">ثبت آگهی جدید</h2>
@@ -171,6 +253,7 @@ export function EmployerDashboard({ token }: { token: string }) {
             <div className="flex flex-wrap items-start justify-between gap-3"><div><div className="font-bold">{applicant.candidateName}</div><div className="mt-1 text-xs text-[#647780]">{applicant.headline ?? "عنوان حرفه‌ای ثبت نشده"} · {applicant.city ?? "شهر نامشخص"} · {applicant.experienceYears} سال سابقه</div></div><span className="rounded-lg bg-white px-3 py-2 text-xs">{applicationStatusLabels[applicant.status] ?? applicant.status}</span></div>
             {applicant.coverLetter && <p className="mt-3 text-sm leading-7 text-[#53666e]">{applicant.coverLetter}</p>}
             {applicant.conversationId && <Link href={"/messages?conversation=" + applicant.conversationId} className="mt-3 inline-flex text-xs font-bold text-[#087e78]">باز کردن گفت‌وگو ←</Link>}
+            {applicant.canDownloadResume && <button type="button" onClick={() => void downloadApplicantResume(applicant.id)} className="mr-4 mt-3 inline-flex text-xs font-bold text-[#087e78]">دریافت رزومه با اجازه کارجو ↓</button>}
             <div className="mt-3 flex flex-wrap gap-2">{actions.map((action) => <button key={action.status} disabled={busy} onClick={() => updateApplicant(applicant.id, action.status)} className={"rounded-lg px-3 py-2 text-xs font-semibold " + (action.status === "rejected" ? "bg-red-50 text-red-700" : "bg-[#eaf6f1] text-[#087e78]")}>{action.label}</button>)}</div>
           </article>;
         })}{applicants.length === 0 && <p className="text-sm text-[#819096]">برای این آگهی هنوز درخواستی ثبت نشده است.</p>}</div>

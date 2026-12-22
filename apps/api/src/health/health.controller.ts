@@ -1,10 +1,18 @@
-import { Controller, Get, Inject } from '@nestjs/common';
+import { Controller, Get, Inject, ServiceUnavailableException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
+import { ConfigService } from '@nestjs/config';
+import { S3StorageService } from '../storage/s3-storage.service.js';
+import { ClamAvScannerService } from '../storage/clamav-scanner.service.js';
 
 @Controller('health')
 export class HealthController {
-  constructor(@Inject(DATABASE) private readonly db: KarbanDatabase) {}
+  constructor(
+    @Inject(DATABASE) private readonly db: KarbanDatabase,
+    private readonly config: ConfigService,
+    private readonly storage: S3StorageService,
+    private readonly scanner: ClamAvScannerService,
+  ) {}
 
   @Get()
   getHealth(): { status: string; service: string } {
@@ -12,8 +20,20 @@ export class HealthController {
   }
 
   @Get('ready')
-  async getReadiness(): Promise<{ status: string; database: string }> {
+  async getReadiness(): Promise<{ status: string; database: string; privateStorage?: string; malwareScanner?: string }> {
     await this.db.execute(sql`SELECT 1`);
-    return { status: 'ready', database: 'ok' };
+    if (this.config.get<string>('NODE_ENV') !== 'production') {
+      return { status: 'ready', database: 'ok' };
+    }
+    if (!this.storage.isConfigured() || !this.scanner.isConfigured()) {
+      throw new ServiceUnavailableException('Private storage or malware scanner is not configured.');
+    }
+    try {
+      await this.storage.checkConnection();
+      await this.scanner.checkConnection();
+    } catch {
+      throw new ServiceUnavailableException('Private storage or malware scanner is unavailable.');
+    }
+    return { status: 'ready', database: 'ok', privateStorage: 'ok', malwareScanner: 'ok' };
   }
 }

@@ -2,13 +2,17 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { Inject } from '@nestjs/common';
 import { and, asc, count, eq, inArray, sql } from 'drizzle-orm';
 import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
-import { auditLogs, companies, jobs, reports, supportTickets, users } from '../database/schema.js';
+import { auditLogs, companies, jobs, privateFiles, reports, supportTickets, users } from '../database/schema.js';
+import { PrivateFilesService } from '../storage/private-files.service.js';
 import type { ReviewJobDto } from './dto/review-job.dto.js';
 import type { ReviewCompanyDto } from './dto/review-company.dto.js';
 
 @Injectable()
 export class AdminService {
-  constructor(@Inject(DATABASE) private readonly db: KarbanDatabase) {}
+  constructor(
+    @Inject(DATABASE) private readonly db: KarbanDatabase,
+    private readonly privateFilesService: PrivateFilesService,
+  ) {}
 
   async overview() {
     const usersCount = await this.db.execute<{ count: string }>(sql`SELECT count(*)::text AS count FROM users WHERE status <> 'deleted'`);
@@ -98,8 +102,20 @@ export class AdminService {
       city: companies.city,
       province: companies.province,
       createdAt: companies.createdAt,
+      verificationDocumentCount: sql<number>`(SELECT count(*)::int FROM private_files pf WHERE pf.company_id = ${companies.id} AND pf.purpose = 'company_verification' AND pf.status = 'quarantined' AND pf.scan_status = 'clean')`,
     }).from(companies).where(inArray(companies.verificationStatus, ['pending', 'unverified']))
       .orderBy(asc(companies.createdAt));
+  }
+
+  async listCompanyDocuments(companyId: string) {
+    const [company] = await this.db.select({ id: companies.id }).from(companies)
+      .where(eq(companies.id, companyId)).limit(1);
+    if (!company) throw new NotFoundException('شرکت پیدا نشد.');
+    return this.privateFilesService.listCompanyDocumentsForAdmin(companyId);
+  }
+
+  async companyDocumentDownload(adminId: string, fileId: string) {
+    return this.privateFilesService.createAdminCompanyDocumentDownload(adminId, fileId);
   }
 
   async reviewCompany(adminId: string, companyId: string, input: ReviewCompanyDto, ipAddress?: string) {
@@ -113,17 +129,59 @@ export class AdminService {
       throw new ConflictException('وضعیت این شرکت قابل بازبینی نیست.');
     }
     await this.db.transaction(async (tx) => {
-      await tx.update(companies).set({
+      const [lockedCompany] = await tx.select({ verificationStatus: companies.verificationStatus })
+        .from(companies).where(and(
+          eq(companies.id, companyId),
+          inArray(companies.verificationStatus, ['pending', 'unverified']),
+        )).for('update').limit(1);
+      if (!lockedCompany) throw new ConflictException('وضعیت شرکت در حین بازبینی توسط مدیر دیگری تغییر کرده است.');
+
+      const reviewableDocuments = await tx.select({ id: privateFiles.id }).from(privateFiles).where(and(
+        eq(privateFiles.companyId, companyId),
+        eq(privateFiles.purpose, 'company_verification'),
+        eq(privateFiles.status, 'quarantined'),
+        eq(privateFiles.scanStatus, 'clean'),
+      ));
+      if (input.status === 'verified' && reviewableDocuments.length === 0) {
+        throw new ConflictException('برای تأیید شرکت، دست‌کم یک مدرک بارگذاری‌شده و اسکن‌شده لازم است.');
+      }
+
+      const [updatedCompany] = await tx.update(companies).set({
         verificationStatus: input.status,
         verifiedAt: input.status === 'verified' ? new Date() : null,
         updatedAt: new Date(),
-      }).where(eq(companies.id, companyId));
+      }).where(and(
+        eq(companies.id, companyId),
+        eq(companies.verificationStatus, lockedCompany.verificationStatus),
+      )).returning({ id: companies.id });
+      if (!updatedCompany) throw new ConflictException('وضعیت شرکت در حین بازبینی توسط مدیر دیگری تغییر کرده است.');
+
+      if (reviewableDocuments.length) {
+        await tx.update(privateFiles).set({
+          status: input.status === 'verified' ? 'approved' : 'rejected',
+          reviewedByUserId: adminId,
+          reviewedAt: new Date(),
+          reviewNote: input.note,
+          updatedAt: new Date(),
+        }).where(and(
+          eq(privateFiles.companyId, companyId),
+          eq(privateFiles.purpose, 'company_verification'),
+          eq(privateFiles.status, 'quarantined'),
+          eq(privateFiles.scanStatus, 'clean'),
+        ));
+      }
+
       await tx.insert(auditLogs).values({
         actorUserId: adminId,
         action: input.status === 'verified' ? 'company.verified' : 'company.rejected',
         entityType: 'company',
         entityId: companyId,
-        metadata: { note: input.note ?? null, previousStatus: company.verificationStatus, nextStatus: input.status },
+        metadata: {
+          note: input.note ?? null,
+          previousStatus: lockedCompany.verificationStatus,
+          nextStatus: input.status,
+          reviewedDocuments: reviewableDocuments.length,
+        },
         ipAddress,
       });
     });

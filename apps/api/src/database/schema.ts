@@ -15,6 +15,9 @@ export const workplaceMode = pgEnum('workplace_mode', ['onsite', 'hybrid', 'remo
 export const jobStatus = pgEnum('job_status', ['draft', 'pending_review', 'published', 'paused', 'closed', 'rejected', 'expired']);
 export const applicationStatus = pgEnum('application_status', ['submitted', 'viewed', 'shortlisted', 'interview', 'offered', 'hired', 'rejected', 'withdrawn']);
 export const verificationStatus = pgEnum('verification_status', ['unverified', 'pending', 'verified', 'rejected']);
+export const privateFilePurpose = pgEnum('private_file_purpose', ['candidate_resume', 'company_verification']);
+export const privateFileStatus = pgEnum('private_file_status', ['upload_pending', 'quarantined', 'approved', 'rejected', 'deleted']);
+export const privateFileScanStatus = pgEnum('private_file_scan_status', ['pending', 'scanning', 'clean', 'infected', 'failed']);
 
 export const users = pgTable('users', {
   id: uuid('id').defaultRandom().primaryKey(),
@@ -84,6 +87,35 @@ export const passwordResetTokens = pgTable('password_reset_tokens', {
   index('password_reset_expiry_idx').on(t.expiresAt),
 ]);
 
+export const privateFiles = pgTable('private_files', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  ownerUserId: uuid('owner_user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  companyId: uuid('company_id').references(() => companies.id, { onDelete: 'restrict' }),
+  purpose: privateFilePurpose('purpose').notNull(),
+  stagingObjectKey: text('staging_object_key').notNull(),
+  objectKey: text('object_key'),
+  originalFilename: varchar('original_filename', { length: 255 }).notNull(),
+  contentType: varchar('content_type', { length: 100 }).notNull(),
+  sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
+  sha256: varchar('sha256', { length: 64 }),
+  status: privateFileStatus('status').notNull().default('upload_pending'),
+  scanStatus: privateFileScanStatus('scan_status').notNull().default('pending'),
+  scanCompletedAt: timestamp('scan_completed_at', { withTimezone: true }),
+  reviewedByUserId: uuid('reviewed_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+  reviewNote: varchar('review_note', { length: 1000 }),
+  uploadExpiresAt: timestamp('upload_expires_at', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('private_files_staging_key_uq').on(t.stagingObjectKey),
+  uniqueIndex('private_files_object_key_uq').on(t.objectKey),
+  index('private_files_owner_purpose_created_idx').on(t.ownerUserId, t.purpose, t.createdAt),
+  index('private_files_company_status_created_idx').on(t.companyId, t.status, t.createdAt),
+  index('private_files_scan_queue_idx').on(t.scanStatus, t.createdAt),
+  index('private_files_status_created_idx').on(t.status, t.createdAt),
+]);
+
 export const candidateProfiles = pgTable('candidate_profiles', {
   userId: uuid('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
   fullName: varchar('full_name', { length: 120 }).notNull(),
@@ -95,6 +127,7 @@ export const candidateProfiles = pgTable('candidate_profiles', {
   expectedSalaryMinRial: bigint('expected_salary_min_rial', { mode: 'number' }),
   expectedSalaryMaxRial: bigint('expected_salary_max_rial', { mode: 'number' }),
   resumeObjectKey: text('resume_object_key'),
+  shareResumeWithEmployers: boolean('share_resume_with_employers').notNull().default(false),
   isPublic: boolean('is_public').notNull().default(false),
   ...timestamps,
 }, (t) => [index('candidate_profiles_city_idx').on(t.city)]);
