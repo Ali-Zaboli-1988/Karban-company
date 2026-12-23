@@ -114,6 +114,7 @@ services:
       PORT: 3000
       API_INTERNAL_URL: http://api:4000
       NEXT_PUBLIC_API_BASE_URL: /api/v1
+      WEB_CSP_CONNECT_ORIGINS: ${WEB_CSP_CONNECT_ORIGINS:-}
     depends_on:
       api: { condition: service_healthy }
     security_opt:

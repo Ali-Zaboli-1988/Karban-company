@@ -320,13 +320,19 @@ jobs:
           CLAMAV_PORT: 3310
           CLAMAV_TIMEOUT_MS: 45000
         run: npm exec --workspace=apps/api -- tsx scripts/test-clamav-integration.ts
-      - run: npm run build
+      - name: Build application with production Web API base
+        env:
+          NEXT_PUBLIC_API_BASE_URL: /api/v1
+          API_INTERNAL_URL: http://api:4000
+        run: npm run build
+      - run: npm run verify:csp-hashes -w apps/web
+      - run: npm run verify:service-worker-cache -w apps/web
       - run: cp .env.example .env
       - run: docker compose config
       - name: Verify Web container receives only required non-secret environment
         run: |
           set -eu
-          docker compose config --format json | node -e "const config = JSON.parse(require('node:fs').readFileSync(0, 'utf8')); const environment = config.services?.web?.environment ?? {}; const allowed = new Set(['NODE_ENV', 'PORT', 'API_INTERNAL_URL', 'NEXT_PUBLIC_API_BASE_URL']); const unexpected = Object.keys(environment).filter((key) => !allowed.has(key)); const missing = [...allowed].filter((key) => !(key in environment)); if (unexpected.length || missing.length) throw new Error('Web environment allowlist mismatch. Unexpected: ' + (unexpected.join(', ') || 'none') + '; missing: ' + (missing.join(', ') || 'none')); if (config.services?.web?.env_file) throw new Error('Web service must not load the full .env file.'); process.stdout.write('Web environment allowlist verified.\n');"
+          docker compose config --format json | node -e "const config = JSON.parse(require('node:fs').readFileSync(0, 'utf8')); const environment = config.services?.web?.environment ?? {}; const allowed = new Set(['NODE_ENV', 'PORT', 'API_INTERNAL_URL', 'NEXT_PUBLIC_API_BASE_URL', 'WEB_CSP_CONNECT_ORIGINS']); const unexpected = Object.keys(environment).filter((key) => !allowed.has(key)); const missing = [...allowed].filter((key) => !(key in environment)); if (unexpected.length || missing.length) throw new Error('Web environment allowlist mismatch. Unexpected: ' + (unexpected.join(', ') || 'none') + '; missing: ' + (missing.join(', ') || 'none')); if (config.services?.web?.env_file) throw new Error('Web service must not load the full .env file.'); process.stdout.write('Web environment allowlist verified.\n');"
       - name: Verify Nginx HTTP and TLS configurations
         run: |
           set -eu

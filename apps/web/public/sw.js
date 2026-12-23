@@ -1,5 +1,5 @@
-const CACHE_NAME = "karban-public-v1";
-const PUBLIC_ROUTES = ["/", "/jobs", "/icon.svg"];
+const CACHE_NAME = "karban-public-v2";
+const PUBLIC_ROUTES = ["/", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(PUBLIC_ROUTES)));
@@ -30,7 +30,7 @@ self.addEventListener("fetch", (event) => {
   if (request.mode === "navigate") {
     event.respondWith(
       fetch(request).then((response) => {
-        if (response.ok && (url.pathname === "/" || url.pathname === "/jobs")) {
+        if (response.ok && url.pathname === "/") {
           const copy = response.clone();
           void caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
         }

@@ -4,9 +4,11 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "next build && node scripts/generate-csp-hashes.mjs",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "verify:csp-hashes": "node scripts/generate-csp-hashes.mjs --check",
+    "verify:service-worker-cache": "node scripts/verify-service-worker-cache.mjs"
   },
   "dependencies": {
     "@fontsource/vazirmatn": "^5.3.1",
