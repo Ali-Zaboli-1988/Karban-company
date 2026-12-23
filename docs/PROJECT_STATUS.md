@@ -71,7 +71,7 @@
 - `AuthMaintenanceService`: در Production به‌صورت پیش‌فرض فعال؛ هر ۶ ساعت، batch پیش‌فرض ۵۰۰. refresh session، email verification، password reset و MFA login challenge را فقط ۳۰ روز پس از expiry پاک می‌کند؛ replay-detection retention حفظ می‌شود.
 - `SavedSearchesMaintenanceService`: در Production به‌صورت پیش‌فرض فعال؛ هر ۱ ساعت، حداکثر ۲۰ جستجو در هر اجرا و lease پانزده‌دقیقه‌ای. فقط حساب active با عضویت candidate و ایمیل تأییدشده اعلان می‌گیرد؛ ارسال ناموفق cursor را جلو نمی‌برد. SMTP واقعی هنوز در محیط Production پیکربندی/آزمایش نشده است.
 - هر دو scheduler در محیط development به‌صورت پیش‌فرض خاموش‌اند و با `*_MAINTENANCE_ENABLED` / `AUTH_TOKEN_CLEANUP_ENABLED` قابل توقف‌اند. هیچ‌کدام روی VPS اجرا یا deploy نشده‌اند.
-| DB backup | تهیه شد؛ فهرست محتویات با pg_restore --list بررسی شد؛ آزمون restore واقعی هنوز اجرا نشده |
+| DB backup | dump توسعهٔ تاریخی `karban-db-pre-multirole-20261222.dump` با موفقیت در دیتابیس ایزوله `karban_restore_validation` بازیابی شد؛ ۲۱ جدول، extensionهای `pgcrypto`/`pg_trgm` و داده‌های نمونه قابل خواندن بودند. این dump فقط شامل migrationهای 0001 تا 0004 و پیش از multi-role است؛ backup جدیدِ schema فعلی، رمزنگاری/off-site و restore دوره‌ای Production هنوز لازم‌اند. |
 | Docker build/Compose config | CI run `51134840149` برای commit `230696f` موفق شد؛ lint، ۱۴۵ تست با Redis integration، build، Compose config، ساخت هر دو image و بررسی non-root/read-only موفق‌اند. اجرای واقعی Compose روی VPS/staging و smoke test هنوز انجام نشده |
 
 ## وضعیت moderation و CI
