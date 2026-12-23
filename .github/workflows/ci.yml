@@ -148,16 +148,15 @@ jobs:
           DATABASE_URL: postgresql://karban:KarbanCI_Password_2026_OnlyForTests@127.0.0.1:5432/karban_ci
         run: |
           set -eu
+          umask 077
           backup_dir="$RUNNER_TEMP/karban-backup-ci"
           mkdir -m 700 -p "$backup_dir"
+          trap 'unset KARBAN_CI_BACKUP_KEY; rm -f "$backup_dir/karban-ci.dump" "$backup_dir/karban-ci.dump.enc" "$backup_dir/karban-ci-restored.dump"; rmdir "$backup_dir"' EXIT
           backup_key="$(openssl rand -hex 32)"
           export KARBAN_CI_BACKUP_KEY="$backup_key"
-          docker run --rm --network host -v "$backup_dir:/backup" -e DATABASE_URL="$DATABASE_URL" postgres:17-alpine sh -s <<'SCRIPT'
-          set -eu
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE TABLE public.ci_backup_restore_probe (id integer PRIMARY KEY, payload text NOT NULL)"
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "INSERT INTO public.ci_backup_restore_probe (id, payload) VALUES (1, 'backup-restore-ok')"
-          pg_dump --format=custom --no-owner --no-acl --file=/backup/karban-ci.dump "$DATABASE_URL"
-          SCRIPT
+          docker run --rm --network host -e DATABASE_URL="$DATABASE_URL" postgres:17-alpine psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE TABLE public.ci_backup_restore_probe (id integer PRIMARY KEY, payload text NOT NULL)"
+          docker run --rm --network host -e DATABASE_URL="$DATABASE_URL" postgres:17-alpine psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "INSERT INTO public.ci_backup_restore_probe (id, payload) VALUES (1, 'backup-restore-ok')"
+          docker run --rm --network host -e DATABASE_URL="$DATABASE_URL" postgres:17-alpine pg_dump --format=custom --no-owner --no-acl "$DATABASE_URL" > "$backup_dir/karban-ci.dump"
           node <<'NODE'
           const { createCipheriv, randomBytes } = require('node:crypto');
           const { readFileSync, writeFileSync } = require('node:fs');
@@ -188,10 +187,10 @@ jobs:
           writeFileSync(process.env.RUNNER_TEMP + '/karban-backup-ci/karban-ci-restored.dump', restored, { mode: 0o600 });
           NODE
           target_url="postgresql://karban:KarbanCI_Password_2026_OnlyForTests@127.0.0.1:5432/karban_restore_ci"
-          docker run --rm --network host -v "$backup_dir:/backup:ro" -e SOURCE_DATABASE_URL="$DATABASE_URL" -e DATABASE_URL="$target_url" postgres:17-alpine sh -s <<'SCRIPT'
+          docker run --rm --network host -e SOURCE_DATABASE_URL="$DATABASE_URL" postgres:17-alpine psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE karban_restore_ci"
+          docker run --rm -i --network host -e DATABASE_URL="$target_url" postgres:17-alpine sh -ec 'pg_restore --no-owner --no-acl --exit-on-error --dbname="$DATABASE_URL" -' < "$backup_dir/karban-ci-restored.dump"
+          docker run --rm --network host -e SOURCE_DATABASE_URL="$DATABASE_URL" -e DATABASE_URL="$target_url" postgres:17-alpine sh -s <<'SCRIPT'
           set -eu
-          psql "$SOURCE_DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE karban_restore_ci"
-          pg_restore --no-owner --no-acl --exit-on-error --dbname="$DATABASE_URL" /backup/karban-ci-restored.dump
           restored_probe=$(psql "$DATABASE_URL" -XAt -v ON_ERROR_STOP=1 -c "SELECT payload FROM public.ci_backup_restore_probe WHERE id = 1")
           test "$restored_probe" = "backup-restore-ok"
           source_migrations=$(psql "$SOURCE_DATABASE_URL" -XAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM public.schema_migrations")
@@ -202,8 +201,6 @@ jobs:
           test "$source_tables" = "$restored_tables"
           echo "Encrypted PostgreSQL backup/restore passed: AES-256-GCM authentication, probe data, $restored_migrations migrations, and table inventory verified."
           SCRIPT
-          unset KARBAN_CI_BACKUP_KEY
-          rm -rf "$backup_dir"
       - name: Verify polymorphic moderation reports migration
         env:
           DATABASE_URL: postgresql://karban:KarbanCI_Password_2026_OnlyForTests@127.0.0.1:5432/karban_ci
