@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { RefreshCookieCsrfGuard } from './refresh-cookie-csrf.guard.js';
+import { JwtAuthGuard } from './jwt-auth.guard.js';
 import { REFRESH_COOKIE, AuthService } from './auth.service.js';
 import { AuthController } from './auth.controller.js';
 
@@ -84,6 +85,50 @@ describe('AuthController MFA login cookie handling', () => {
   });
 });
 
+
+describe('AuthController account deletion endpoints', () => {
+  it('requires a JWT session and applies strict throttles to deletion actions', () => {
+    for (const method of ['accountDeletionStatus', 'requestAccountDeletion', 'cancelAccountDeletion']) {
+      const handler = (AuthController.prototype as unknown as Record<string, unknown>)[method];
+      expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toContain(JwtAuthGuard);
+    }
+    expect(throttleFor('requestAccountDeletion', 'THROTTLER:LIMITdefault')).toBe(3);
+    expect(throttleFor('cancelAccountDeletion', 'THROTTLER:LIMITdefault')).toBe(3);
+    const handlers = AuthController.prototype as unknown as Record<string, unknown>;
+    const statusHandler = handlers['accountDeletionStatus'];
+    const cancelHandler = handlers['cancelAccountDeletion'];
+    const requestHandler = handlers['requestAccountDeletion'];
+    expect(Reflect.getMetadata('allowDeletionPending', statusHandler)).toBe(true);
+    expect(Reflect.getMetadata('allowDeletionPending', cancelHandler)).toBe(true);
+    expect(Reflect.getMetadata('allowDeletionPending', requestHandler)).toBeUndefined();
+  });
+
+  it('passes the authenticated subject, session and fresh-auth proof to the service', async () => {
+    const proof = { password: 'StrongPassword123!', code: '123456' };
+    const requestAccountDeletion = vi.fn(async () => ({ id: 'request-1', status: 'requested' }));
+    const cancelAccountDeletion = vi.fn(async () => ({ id: 'request-1', status: 'cancelled' }));
+    const getAccountDeletionRequest = vi.fn(async () => null);
+    const auth = {
+      requestAccountDeletion,
+      cancelAccountDeletion,
+      getAccountDeletionRequest,
+    } as unknown as AuthService;
+    const controller = new AuthController(auth);
+    const user = { id: 'user-1', role: 'candidate', roles: ['candidate'], sessionId: 'session-1' };
+
+    await expect(controller.requestAccountDeletion(user, proof)).resolves.toEqual({
+      id: 'request-1',
+      status: 'requested',
+    });
+    expect(requestAccountDeletion).toHaveBeenCalledWith('user-1', 'session-1', proof);
+    await expect(controller.cancelAccountDeletion(user, proof)).resolves.toEqual({
+      id: 'request-1',
+      status: 'cancelled',
+    });
+    expect(cancelAccountDeletion).toHaveBeenCalledWith('user-1', proof);
+    await expect(controller.accountDeletionStatus(user)).resolves.toBeNull();
+  });
+});
 
 describe('AuthController refresh-cookie CSRF protection', () => {
   it('protects every endpoint that sets, rotates, or clears the refresh cookie', () => {

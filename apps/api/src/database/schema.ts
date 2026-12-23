@@ -10,7 +10,7 @@ const timestamps = {
 };
 
 export const userRole = pgEnum('user_role', ['candidate', 'employer', 'admin', 'support']);
-export const userStatus = pgEnum('user_status', ['pending', 'active', 'suspended', 'deleted']);
+export const userStatus = pgEnum('user_status', ['pending', 'active', 'suspended', 'deletion_pending', 'deleted']);
 export const employmentType = pgEnum('employment_type', ['full_time', 'part_time', 'contract', 'freelance', 'internship']);
 export const workplaceMode = pgEnum('workplace_mode', ['onsite', 'hybrid', 'remote']);
 export const jobStatus = pgEnum('job_status', ['draft', 'pending_review', 'published', 'paused', 'closed', 'rejected', 'expired']);

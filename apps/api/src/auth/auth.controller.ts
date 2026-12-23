@@ -16,6 +16,8 @@ import { CurrentUser, type AuthenticatedUser } from './current-user.decorator.js
 import { Throttle } from '@nestjs/throttler';
 import { AllowSuspended } from './allow-suspended.decorator.js';
 import { RefreshCookieCsrfGuard } from './refresh-cookie-csrf.guard.js';
+import { AccountDeletionProofDto } from './dto/account-deletion-proof.dto.js';
+import { AllowDeletionPending } from './allow-deletion-pending.decorator.js';
 
 @Controller('auth')
 export class AuthController {
@@ -153,6 +155,38 @@ export class AuthController {
   async logout(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
     await this.auth.logout(request.cookies?.[REFRESH_COOKIE] as string | undefined);
     response.clearCookie(REFRESH_COOKIE, this.cookieOptions());
+  }
+
+  @Get('account-deletion')
+  @AllowDeletionPending()
+  @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  accountDeletionStatus(@CurrentUser() user: AuthenticatedUser) {
+    return this.auth.getAccountDeletionRequest(user.id);
+  }
+
+  @Post('account-deletion')
+  @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @HttpCode(HttpStatus.CREATED)
+  requestAccountDeletion(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: AccountDeletionProofDto,
+  ) {
+    if (!user.sessionId) throw new UnauthorizedException('نشست معتبر نیست؛ دوباره وارد شوید.');
+    return this.auth.requestAccountDeletion(user.id, user.sessionId, dto);
+  }
+
+  @Post('account-deletion/cancel')
+  @AllowDeletionPending()
+  @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  cancelAccountDeletion(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: AccountDeletionProofDto,
+  ) {
+    return this.auth.cancelAccountDeletion(user.id, dto);
   }
 
   @Get('appeal-me')

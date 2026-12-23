@@ -56,7 +56,7 @@ describe('JwtAuthGuard session binding', () => {
 
     await expect(guard.canActivate(context(request))).resolves.toBe(true);
 
-    expect(auth.getUser).toHaveBeenCalledWith('user-1', 'candidate');
+    expect(auth.getUser).toHaveBeenCalledWith('user-1', 'candidate', false, false);
     expect(auth.assertAccessSession).toHaveBeenCalledWith('user-1', 'session-1', 'candidate');
     expect(request.user).toEqual(currentUser);
     expect(request.user?.sessionId).toBe('session-1');
@@ -68,13 +68,27 @@ describe('JwtAuthGuard session binding', () => {
       getUser: vi.fn(async () => currentUser),
       assertAccessSession: vi.fn(async () => undefined),
     };
-    const reflector = { getAllAndOverride: vi.fn(() => true) };
+    const reflector = { getAllAndOverride: vi.fn((key: string) => key === 'karban:allow-suspended') };
     const request = { headers: { authorization: 'Bearer token' } };
     const guard = new JwtAuthGuard(jwt as unknown as JwtService, auth as unknown as AuthService, reflector as unknown as Reflector);
 
     await expect(guard.canActivate(context(request))).resolves.toBe(true);
-    expect(auth.getUser).toHaveBeenCalledWith('user-1', 'candidate', true);
+    expect(auth.getUser).toHaveBeenCalledWith('user-1', 'candidate', true, false);
     expect(auth.assertAccessSession).toHaveBeenCalledWith('user-1', 'session-1', 'candidate');
+  });
+
+  it('allows a deletion-pending account only when the route explicitly opts into deletion access', async () => {
+    const jwt = { verifyAsync: vi.fn(async () => payload) };
+    const auth = {
+      getUser: vi.fn(async () => currentUser),
+      assertAccessSession: vi.fn(async () => undefined),
+    };
+    const reflector = { getAllAndOverride: vi.fn((key: string) => key === 'allowDeletionPending') };
+    const request = { headers: { authorization: 'Bearer token' } };
+    const guard = new JwtAuthGuard(jwt as unknown as JwtService, auth as unknown as AuthService, reflector as unknown as Reflector);
+
+    await expect(guard.canActivate(context(request))).resolves.toBe(true);
+    expect(auth.getUser).toHaveBeenCalledWith('user-1', 'candidate', false, true);
   });
 
   it('rejects access tokens whose session has been revoked or switched to another role', async () => {

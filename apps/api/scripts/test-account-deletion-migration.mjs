@@ -26,6 +26,25 @@ async function main() {
     const userId = user.rows[0]?.id;
     if (typeof userId !== "string") throw new Error("Could not create deletion-migration user.");
 
+    await client.query(
+      "INSERT INTO candidate_profiles (user_id, full_name, is_public) VALUES ($1, 'CI Deletion Fixture', true)",
+      [userId],
+    );
+    await client.query("UPDATE users SET status = 'deletion_pending' WHERE id = $1", [userId]);
+    await client.query("UPDATE candidate_profiles SET is_public = false WHERE user_id = $1", [userId]);
+    const pendingAccount = await client.query(
+      "SELECT u.status, p.is_public FROM users u JOIN candidate_profiles p ON p.user_id = u.id WHERE u.id = $1",
+      [userId],
+    );
+    if (pendingAccount.rows[0]?.status !== "deletion_pending" || pendingAccount.rows[0]?.is_public !== false) {
+      throw new Error("The deletion_pending account state or candidate privacy gate failed.");
+    }
+    await client.query("UPDATE users SET status = 'active' WHERE id = $1", [userId]);
+    const cancelledAccount = await client.query("SELECT is_public FROM candidate_profiles WHERE user_id = $1", [userId]);
+    if (cancelledAccount.rows[0]?.is_public !== false) {
+      throw new Error("Restoring an account must not automatically republish its candidate profile.");
+    }
+
     const request = await client.query(
       `INSERT INTO deletion_requests (subject_type, subject_id, requested_by_user_id, status, reason_code, scheduled_for)
        VALUES ('user', $1, $1, 'cooling_off', 'user_requested', now())
@@ -67,7 +86,7 @@ async function main() {
     );
     if (invalidSchedule.rowCount !== 1) throw new Error("Deletion schedule constraint is missing.");
 
-    process.stdout.write("Account deletion migration integration test passed: request persistence, active-request uniqueness, cancellation consistency, and schedule constraint verified.\n");
+    process.stdout.write("Account deletion migration integration test passed: pending-account status, candidate privacy/no-auto-republish, request persistence, active-request uniqueness, cancellation consistency, and schedule constraint verified.\n");
   } finally {
     if (transactionOpen) await client.query("ROLLBACK").catch(() => undefined);
     client.release();

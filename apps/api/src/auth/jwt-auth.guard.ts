@@ -1,6 +1,7 @@
 import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { ALLOW_SUSPENDED_KEY } from './allow-suspended.decorator.js';
+import { ALLOW_DELETION_PENDING_KEY } from './allow-deletion-pending.decorator.js';
 import { JwtService } from '@nestjs/jwt';
 import type { Request } from 'express';
 import { AuthService } from './auth.service.js';
@@ -39,10 +40,10 @@ export class JwtAuthGuard implements CanActivate {
         throw new Error('Invalid access claims');
       }
 
-      const allowSuspended = this.reflector.getAllAndOverride<boolean>(ALLOW_SUSPENDED_KEY, [context.getHandler(), context.getClass()]) ?? false;
-      const currentUser = allowSuspended
-        ? await this.auth.getUser(payload.sub, payload.role, true)
-        : await this.auth.getUser(payload.sub, payload.role);
+      const targets = [context.getHandler(), context.getClass()];
+      const allowSuspended = this.reflector.getAllAndOverride<boolean>(ALLOW_SUSPENDED_KEY, targets) ?? false;
+      const allowDeletionPending = this.reflector.getAllAndOverride<boolean>(ALLOW_DELETION_PENDING_KEY, targets) ?? false;
+      const currentUser = await this.auth.getUser(payload.sub, payload.role, allowSuspended, allowDeletionPending);
       await this.auth.assertAccessSession(payload.sub, payload.sid, payload.role);
 
       request.user = {

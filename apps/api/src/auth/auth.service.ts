@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { JwtService, type JwtSignOptions } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { Inject } from '@nestjs/common';
-import { and, eq, gt, isNotNull, isNull, lt, or } from 'drizzle-orm';
+import { and, desc, eq, gt, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { createHash, randomBytes } from 'node:crypto';
 import * as argon2 from 'argon2';
 import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
@@ -17,6 +17,7 @@ import {
   userMfa,
   mfaLoginChallenges,
   mfaRecoveryCodes,
+  deletionRequests,
 } from '../database/schema.js';
 import {
   decryptTotpSecret,
@@ -32,6 +33,7 @@ import type { LoginDto } from './dto/login.dto.js';
 import type { ResendVerificationDto } from './dto/resend-verification.dto.js';
 import { EmailService } from '../email/email.service.js';
 import type { AppRole } from './roles.decorator.js';
+import type { AccountDeletionProofDto } from './dto/account-deletion-proof.dto.js';
 
 export const REFRESH_COOKIE = 'karban_refresh';
 const VERIFY_HOURS = 24;
@@ -359,6 +361,207 @@ export class AuthService {
     });
 
     return { message: 'گذرواژه با موفقیت تغییر کرد. برای ادامه، دوباره وارد شوید.' };
+  }
+
+  async getAccountDeletionRequest(userId: string) {
+    const [request] = await this.db.select({
+      id: deletionRequests.id,
+      status: deletionRequests.status,
+      requestedAt: deletionRequests.requestedAt,
+      scheduledFor: deletionRequests.scheduledFor,
+      cancelledAt: deletionRequests.cancelledAt,
+    }).from(deletionRequests)
+      .where(and(
+        eq(deletionRequests.subjectType, 'user'),
+        eq(deletionRequests.subjectId, userId),
+      ))
+      .orderBy(desc(deletionRequests.createdAt))
+      .limit(1);
+    return request ?? null;
+  }
+
+  async requestAccountDeletion(userId: string, sessionId: string, proof: AccountDeletionProofDto) {
+    const now = new Date();
+    try {
+      return await this.db.transaction(async (tx) => {
+        await this.verifyAccountDeletionProof(tx, userId, proof, now);
+        const [existing] = await tx.select({ id: deletionRequests.id })
+          .from(deletionRequests)
+          .where(and(
+            eq(deletionRequests.subjectType, 'user'),
+            eq(deletionRequests.subjectId, userId),
+            or(
+              eq(deletionRequests.status, 'requested'),
+              eq(deletionRequests.status, 'cooling_off'),
+              eq(deletionRequests.status, 'queued'),
+              eq(deletionRequests.status, 'purging'),
+              eq(deletionRequests.status, 'on_hold'),
+              eq(deletionRequests.status, 'retryable_failure'),
+            ),
+          ))
+          .limit(1);
+        if (existing) throw new ConflictException('برای این حساب درخواست حذف فعال وجود دارد.');
+
+        const [created] = await tx.insert(deletionRequests).values({
+          subjectType: 'user',
+          subjectId: userId,
+          requestedByUserId: userId,
+          status: 'requested',
+          reasonCode: 'user_requested',
+          requestedAt: now,
+          scheduledFor: now,
+        }).returning({
+          id: deletionRequests.id,
+          status: deletionRequests.status,
+          requestedAt: deletionRequests.requestedAt,
+          scheduledFor: deletionRequests.scheduledFor,
+        });
+        await tx.update(refreshSessions).set({ revokedAt: now })
+          .where(and(
+            eq(refreshSessions.userId, userId),
+            ne(refreshSessions.id, sessionId),
+            isNull(refreshSessions.revokedAt),
+          ));
+        const [pendingAccount] = await tx.update(users)
+          .set({ status: 'deletion_pending', updatedAt: now })
+          .where(and(eq(users.id, userId), eq(users.status, 'active')))
+          .returning({ id: users.id });
+        if (!pendingAccount) throw new ConflictException('وضعیت حساب هم‌زمان تغییر کرده است؛ دوباره تلاش کنید.');
+        await tx.update(candidateProfiles).set({ isPublic: false, updatedAt: now })
+          .where(eq(candidateProfiles.userId, userId));
+        await this.consumeMfaChallengesForUser(tx, userId, now);
+        await tx.insert(auditLogs).values({
+          actorUserId: userId,
+          action: 'account.deletion_requested',
+          entityType: 'user',
+          entityId: userId,
+          metadata: { requestId: created.id, status: created.status },
+        });
+        return created;
+      });
+    } catch (error) {
+      if (
+        typeof error === 'object' && error !== null &&
+        'code' in error && error.code === '23505'
+      ) {
+        throw new ConflictException('برای این حساب درخواست حذف فعال وجود دارد.');
+      }
+      throw error;
+    }
+  }
+
+  async cancelAccountDeletion(userId: string, proof: AccountDeletionProofDto) {
+    const now = new Date();
+    return this.db.transaction(async (tx) => {
+      await this.verifyAccountDeletionProof(tx, userId, proof, now, true);
+      const [request] = await tx.select({ id: deletionRequests.id, status: deletionRequests.status })
+        .from(deletionRequests)
+        .where(and(
+          eq(deletionRequests.subjectType, 'user'),
+          eq(deletionRequests.subjectId, userId),
+          eq(deletionRequests.status, 'requested'),
+        ))
+        .for('update')
+        .limit(1);
+      if (!request) throw new ConflictException('درخواست فعالی برای لغو وجود ندارد یا وارد مرحلهٔ غیرقابل‌لغو شده است.');
+
+      const [cancelled] = await tx.update(deletionRequests).set({
+        status: 'cancelled',
+        cancelledAt: now,
+        updatedAt: now,
+        version: sql`${deletionRequests.version} + 1`,
+      }).where(and(
+        eq(deletionRequests.id, request.id),
+        eq(deletionRequests.status, 'requested'),
+      )).returning({
+        id: deletionRequests.id,
+        status: deletionRequests.status,
+        cancelledAt: deletionRequests.cancelledAt,
+      });
+      if (!cancelled) throw new ConflictException('درخواست حذف هم‌زمان تغییر کرده است؛ وضعیت را دوباره بررسی کنید.');
+
+      const [restoredAccount] = await tx.update(users)
+        .set({ status: 'active', updatedAt: now })
+        .where(and(eq(users.id, userId), eq(users.status, 'deletion_pending')))
+        .returning({ id: users.id });
+      if (!restoredAccount) throw new ConflictException('وضعیت حساب هم‌زمان تغییر کرده است؛ وضعیت را دوباره بررسی کنید.');
+      await this.consumeMfaChallengesForUser(tx, userId, now);
+      await tx.insert(auditLogs).values({
+        actorUserId: userId,
+        action: 'account.deletion_cancelled',
+        entityType: 'user',
+        entityId: userId,
+        metadata: { requestId: cancelled.id, status: cancelled.status },
+      });
+      return cancelled;
+    });
+  }
+
+  private async verifyAccountDeletionProof(
+    tx: AuthTransaction,
+    userId: string,
+    proof: AccountDeletionProofDto,
+    now: Date,
+    allowDeletionPending = false,
+  ): Promise<void> {
+    const [account] = await tx.select({
+      passwordHash: users.passwordHash,
+      status: users.status,
+    }).from(users).where(eq(users.id, userId)).for('update').limit(1);
+    const validPassword = await argon2.verify(
+      account?.passwordHash ?? DUMMY_PASSWORD_HASH,
+      proof.password,
+    ).catch(() => false);
+    if (
+      !account ||
+      (account.status !== 'active' && !(allowDeletionPending && account.status === 'deletion_pending')) ||
+      !validPassword
+    ) {
+      throw new UnauthorizedException('احراز هویت مجدد ناموفق بود.');
+    }
+
+    const [mfaState] = await tx.select({
+      secretCiphertext: userMfa.secretCiphertext,
+      enabledAt: userMfa.enabledAt,
+      lastTotpCounter: userMfa.lastTotpCounter,
+    }).from(userMfa).where(eq(userMfa.userId, userId)).for('update').limit(1);
+
+    if (!mfaState?.enabledAt) {
+      if (proof.code || proof.recoveryCode) {
+        throw new UnauthorizedException('روش تأیید دومرحله‌ای برای این حساب فعال نیست.');
+      }
+      return;
+    }
+
+    if (proof.code && !proof.recoveryCode && mfaState.secretCiphertext) {
+      const secret = decryptTotpSecret(mfaState.secretCiphertext, this.getMfaEncryptionKey());
+      const counter = verifyTotpCode(secret, proof.code, now.getTime(), mfaState.lastTotpCounter);
+      if (counter === null) throw new UnauthorizedException('کد تأیید دومرحله‌ای نامعتبر یا قبلاً استفاده شده است.');
+      await tx.update(userMfa).set({
+        lastTotpCounter: counter,
+        updatedAt: now,
+      }).where(and(
+        eq(userMfa.userId, userId),
+        lt(userMfa.lastTotpCounter, counter),
+      ));
+      return;
+    }
+
+    if (proof.recoveryCode && !proof.code) {
+      const codeHash = hashRecoveryCode(proof.recoveryCode);
+      if (!codeHash) throw new UnauthorizedException('کد بازیابی نامعتبر است.');
+      const [consumed] = await tx.update(mfaRecoveryCodes).set({ usedAt: now })
+        .where(and(
+          eq(mfaRecoveryCodes.userId, userId),
+          eq(mfaRecoveryCodes.codeHash, codeHash),
+          isNull(mfaRecoveryCodes.usedAt),
+        ))
+        .returning({ id: mfaRecoveryCodes.id });
+      if (!consumed) throw new UnauthorizedException('کد بازیابی نامعتبر یا قبلاً استفاده شده است.');
+      return;
+    }
+
+    throw new UnauthorizedException('برای ادامه، کد یک‌بارمصرف یا یک کد بازیابی MFA لازم است.');
   }
 
   async login(input: LoginDto, metadata: AuthMetadata): Promise<LoginResult> {
@@ -855,7 +1058,7 @@ export class AuthService {
       .where(eq(userRoles.userId, session.userId));
     const roleMembership = roleRows.some((row) => row.role === session.activeRole);
     const isPrivileged = roleRows.some((row) => PRIVILEGED_ROLES.includes(row.role));
-    if (!user || (user.status !== 'active' && user.status !== 'suspended') || !roleMembership) {
+    if (!user || (user.status !== 'active' && user.status !== 'suspended' && user.status !== 'deletion_pending') || !roleMembership) {
       await this.db.update(refreshSessions).set({ revokedAt: new Date() })
         .where(eq(refreshSessions.id, session.id));
       throw new UnauthorizedException();
@@ -918,7 +1121,7 @@ export class AuthService {
       .where(and(eq(refreshSessions.tokenHash, sha256(rawToken)), isNull(refreshSessions.revokedAt)));
   }
 
-  async getUser(userId: string, activeRole?: AppRole, allowSuspended = false) {
+  async getUser(userId: string, activeRole?: AppRole, allowSuspended = false, allowDeletionPending = false) {
     const [user] = await this.db.select({
       id: users.id,
       email: users.email,
@@ -927,7 +1130,12 @@ export class AuthService {
       status: users.status,
       emailVerifiedAt: users.emailVerifiedAt,
     }).from(users).where(eq(users.id, userId)).limit(1);
-    if (!user || (user.status !== 'active' && !(allowSuspended && user.status === 'suspended'))) throw new UnauthorizedException();
+    if (
+      !user ||
+      (user.status !== 'active' &&
+        !(allowSuspended && user.status === 'suspended') &&
+        !(allowDeletionPending && user.status === 'deletion_pending'))
+    ) throw new UnauthorizedException();
 
     const roleRows = await this.db.select({ role: userRoles.role }).from(userRoles)
       .where(eq(userRoles.userId, userId));

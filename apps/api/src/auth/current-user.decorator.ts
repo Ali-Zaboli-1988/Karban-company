@@ -7,7 +7,7 @@ export interface AuthenticatedUser {
   role: AppRole;
   roles: AppRole[];
   email?: string;
-  status?: 'active' | 'suspended';
+  status?: 'active' | 'suspended' | 'deletion_pending';
   sessionId?: string;
 }
 
