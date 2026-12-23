@@ -1,8 +1,8 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull, or } from 'drizzle-orm';
 import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
-import { candidateProfiles, candidateSkills, skills } from '../database/schema.js';
+import { candidateProfiles, candidateSkills, categories, skills, userRoles, users } from '../database/schema.js';
 import type { UpdateProfileDto } from './dto/update-profile.dto.js';
 import { findSelectableSkills } from '../taxonomy/selectable-skills.js';
 
@@ -35,6 +35,45 @@ export class CandidatesService {
     }).from(candidateSkills)
       .innerJoin(skills, eq(candidateSkills.skillId, skills.id))
       .where(eq(candidateSkills.candidateId, userId));
+    return { ...profile, skills: skillRows };
+  }
+
+  async getPublicProfile(userId: string) {
+    const [profile] = await this.db.select({
+      fullName: candidateProfiles.fullName,
+      headline: candidateProfiles.headline,
+      bio: candidateProfiles.bio,
+      city: candidateProfiles.city,
+      province: candidateProfiles.province,
+      experienceYears: candidateProfiles.experienceYears,
+    }).from(candidateProfiles)
+      .innerJoin(users, eq(users.id, candidateProfiles.userId))
+      .innerJoin(userRoles, eq(userRoles.userId, users.id))
+      .where(and(
+        eq(candidateProfiles.userId, userId),
+        eq(candidateProfiles.isPublic, true),
+        isNull(candidateProfiles.moderationHiddenAt),
+        eq(users.status, 'active'),
+        eq(userRoles.role, 'candidate'),
+      ))
+      .limit(1);
+
+    if (!profile) throw new NotFoundException('پروفایل عمومی کارجو پیدا نشد.');
+
+    const skillRows = await this.db.select({
+      id: skills.id,
+      name: skills.name,
+      proficiency: candidateSkills.proficiency,
+      yearsExperience: candidateSkills.yearsExperience,
+    }).from(candidateSkills)
+      .innerJoin(skills, eq(candidateSkills.skillId, skills.id))
+      .leftJoin(categories, eq(skills.categoryId, categories.id))
+      .where(and(
+        eq(candidateSkills.candidateId, userId),
+        eq(skills.isActive, true),
+        or(isNull(skills.categoryId), eq(categories.isActive, true)),
+      ));
+
     return { ...profile, skills: skillRows };
   }
 

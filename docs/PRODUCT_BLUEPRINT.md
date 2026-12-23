@@ -273,8 +273,9 @@ Refresh: کوکی HttpOnly با نام `karban_refresh`.
 | POST | /auth/refresh | کوکی نشست | چرخش refresh token |
 | POST | /auth/logout | کوکی نشست | لغو نشست |
 | GET | /auth/me | همه نقش‌های واردشده | اطلاعات حساب |
-| GET/PATCH | /candidates/me | candidate | خواندن/ویرایش پروفایل |
+| GET/PATCH | /candidates/me | candidate | خواندن/ویرایش پروفایل شخصی |
 | PUT | /candidates/me/skills | candidate | جایگزینی مهارت‌ها |
+| GET | /candidates/:id/public | عمومی | مشاهده پروفایل منتشرشده با فیلدهای حداقلی و بدون اطلاعات تماس/رزومه |
 | POST | /companies | employer | ایجاد شرکت |
 | GET/PATCH | /companies/me | employer | شرکت من |
 | GET | /categories | عمومی | دسته‌بندی‌ها |

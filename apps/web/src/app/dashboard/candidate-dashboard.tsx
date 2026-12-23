@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 
 const API = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000/api/v1";
 type Skill = { id: string; name: string; categoryId: string | null };
-type Profile = { fullName: string; headline: string | null; bio: string | null; city: string | null; province: string | null; experienceYears: number; isPublic: boolean; shareResumeWithEmployers: boolean; skills: { id: string; name: string }[] };
+type Profile = { userId: string; fullName: string; headline: string | null; bio: string | null; city: string | null; province: string | null; experienceYears: number; isPublic: boolean; shareResumeWithEmployers: boolean; skills: { id: string; name: string }[] };
 type Job = { id: string; title: string; slug: string; companyName: string; city: string | null; matchingSkills?: number };
 type Application = { id: string; status: string; jobTitle: string; jobSlug: string; companyName: string; createdAt: string };
 type SavedJob = { id: string; title: string; slug: string; companyName: string; city: string | null };
@@ -226,7 +226,9 @@ export function CandidateDashboard({ token }: { token: string }) {
           <div className="grid grid-cols-2 gap-3"><label className="block text-sm font-semibold">استان<input value={profile.province ?? ""} onChange={(e) => setProfile({ ...profile, province: e.target.value })} className="mt-2 w-full rounded-xl border border-[#dfe9e5] px-3 py-3" /></label><label className="block text-sm font-semibold">شهر<input value={profile.city ?? ""} onChange={(e) => setProfile({ ...profile, city: e.target.value })} className="mt-2 w-full rounded-xl border border-[#dfe9e5] px-3 py-3" /></label></div>
           <label className="block text-sm font-semibold">سابقه کار (سال)<input type="number" min="0" max="60" value={profile.experienceYears} onChange={(e) => setProfile({ ...profile, experienceYears: Number(e.target.value) })} className="mt-2 w-full rounded-xl border border-[#dfe9e5] px-3 py-3" /></label>
           <label className="block text-sm font-semibold">درباره من<textarea rows={4} value={profile.bio ?? ""} onChange={(e) => setProfile({ ...profile, bio: e.target.value })} className="mt-2 w-full rounded-xl border border-[#dfe9e5] px-3 py-3 outline-none focus:border-[#087e78]" /></label>
-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={profile.isPublic} onChange={(e) => setProfile({ ...profile, isPublic: e.target.checked })} /> نمایش عمومی پروفایل برای کارفرمایان</label>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={profile.isPublic} onChange={(e) => setProfile({ ...profile, isPublic: e.target.checked })} /> انتشار عمومی پروفایل (قابل مشاهده برای همه)</label>
+          <p className="text-xs leading-6 text-[#819096]">با فعال‌کردن این گزینه، نام، عنوان حرفه‌ای، معرفی، محدوده فعالیت، سابقه و مهارت‌ها برای بازدیدکنندگان صفحه عمومی قابل مشاهده می‌شود؛ اطلاعات تماس، حقوق مورد انتظار و فایل رزومه منتشر نمی‌شوند.</p>
+          {profile.isPublic && <div className="rounded-xl bg-[#f0f8f5] p-3 text-xs leading-6 text-[#176c58]">پروفایل عمومی فعال است. <Link href={`/candidates/${profile.userId}`} className="font-bold underline">مشاهده صفحه عمومی</Link></div>}
           <label className="flex items-start gap-2 text-sm leading-6"><input type="checkbox" checked={profile.shareResumeWithEmployers} onChange={(e) => setProfile({ ...profile, shareResumeWithEmployers: e.target.checked })} className="mt-1" /> اجازه دریافت رزومه توسط کارفرمایانی که برای آگهی آن‌ها درخواست استخدام ارسال کرده‌ام</label>
           <button disabled={busy} className="btn btn-primary w-full">{busy ? "در حال ذخیره..." : "ذخیره پروفایل"}</button>
         </form>}
