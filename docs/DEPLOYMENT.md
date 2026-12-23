@@ -192,14 +192,14 @@ Timer روزانه ساعت ۰۱:۳۰ به وقت محلی سرور با حدا�
 
 ### Restore آزمایشی در دیتابیس جدا
 
-ابتدا نام دقیق object را از پنل/provider بردارید. فایل `/etc/karban/restore.env` را با permission `0600` بسازید (برای نمونه با `sudo install -m 0600 /dev/null /etc/karban/restore.env`) و دو متغیر `BACKUP_RESTORE_S3_ACCESS_KEY_ID` و `BACKUP_RESTORE_S3_SECRET_ACCESS_KEY` (credential فقط-خواندنی) را در آن قرار دهید. اگر backup با کلید قدیمی‌تری ساخته شده، `BACKUP_ENCRYPTION_KEY` و `BACKUP_ENCRYPTION_KEY_ID` متناظر را نیز در همین فایل قرار دهید؛ فایل دوم مقادیر فایل اول را override می‌کند. سپس با همان `BACKUP_ENCRYPTION_KEY_ID` و کلید متناظر، نام یک دیتابیس تازه با پیشوند `karban_restore_` تعیین کنید:
+ابتدا نام دقیق object را از پنل/provider بردارید. فایل `/etc/karban/restore.env` را با permission `0600` بسازید (برای نمونه با `sudo install -m 0600 /dev/null /etc/karban/restore.env`) و دو متغیر `BACKUP_RESTORE_S3_ACCESS_KEY_ID` و `BACKUP_RESTORE_S3_SECRET_ACCESS_KEY` (credential فقط-خواندنی) را در آن قرار دهید. اگر backup با کلید قدیمی‌تری ساخته شده، `BACKUP_ENCRYPTION_KEY` و `BACKUP_ENCRYPTION_KEY_ID` متناظر را نیز در همین فایل قرار دهید. در Node.js، هنگام استفاده از چند گزینهٔ `--env-file`، مقدار فایل اول بر فایل‌های بعدی اولویت دارد؛ بنابراین فایل `restore.env` باید پیش از `backup.env` معرفی شود تا credential و کلید بازیابی بر مقادیر احتمالی فایل اصلی اولویت داشته باشند. متغیرهای محیطی‌ای که پیش از اجرای Node تنظیم شده‌اند همچنان بر مقادیر فایل‌ها اولویت دارند. سپس با همان `BACKUP_ENCRYPTION_KEY_ID` و کلید متناظر، نام یک دیتابیس تازه با پیشوند `karban_restore_` تعیین کنید:
 
 ~~~bash
 cd /opt/karban
 sudo env BACKUP_RESTORE_CONFIRM=RESTORE_TO_SEPARATE_DATABASE \
   BACKUP_RESTORE_DATABASE=karban_restore_YYYYMMDD \
   BACKUP_OBJECT_KEY='karban/database/YYYY/MM/DD/backup-name.dump.krbk' \
-  /usr/bin/node --env-file=/etc/karban/backup.env --env-file=/etc/karban/restore.env apps/api/scripts/restore-postgres-backup.mjs
+  /usr/bin/node --env-file=/etc/karban/restore.env --env-file=/etc/karban/backup.env apps/api/scripts/restore-postgres-backup.mjs
 ~~~
 
 اسکریپت metadata و شناسهٔ کلید، اندازه و اصالت AES-GCM را بررسی می‌کند، archive را با `pg_restore --list` اعتبارسنجی می‌کند و فقط یک دیتابیس جدید با پیشوند `karban_restore_` می‌سازد. اگر آن نام از قبل وجود داشته باشد، restore متوقف می‌شود؛ دیتابیس اصلی `karban` هرگز مقصد این ابزار نیست. در صورت شکست restore، دیتابیس آزمایشی ممکن است ناقص باقی بماند؛ پس از بررسی log آن را دستی حذف کنید. موفقیت فرمان به‌تنهایی جایگزین بررسی تعداد migrationها، جدول‌ها و داده‌های کلیدی نیست.
