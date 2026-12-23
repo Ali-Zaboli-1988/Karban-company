@@ -46,6 +46,7 @@
 | Password reset smoke | موفق؛ token یک‌بارمصرف، جایگزینی hash، ابطال همه نشست‌ها و رد token تکراری |
 | API build | موفق |
 | Web production build | موفق |
+| ClamAV integration در GitHub Actions | موفق؛ daemon واقعی، stream سالم و تشخیص EICAR در Run #48 |
 | npm audit | صفر آسیب‌پذیری گزارش‌شده |
 | API readiness | در توسعه PostgreSQL؛ در Production سلامت PostgreSQL، S3 و ClamAV را کنترل می‌کند |
 | Marketplace smoke test | موفق؛ شامل فعال‌سازی نقش دوم، جداسازی نشست‌ها، refresh replay و گردش کامل marketplace |
@@ -106,7 +107,7 @@
 ### P0 — قبل از هر عرضه عمومی
 1. انتخاب SMTP provider، تنظیم DNS و تست ارسال/تحویل واقعی؛ مسیر reset password آماده است اما تحویل ایمیل واقعی هنوز آزمایش نشده است.
 2. ~~MFA اجباری برای admin/support و مسیر بازیابی اضطراری~~ پیاده‌سازی شد؛ بازبینی سیاست عملیاتی و نگهداری امن کلیدها/backup آن پیش از Production باقی است.
-3. ~~پیاده‌سازی مسیرهای private upload/download~~ انجام شد؛ انتخاب و پیکربندی provider واقعی S3، CORS، bucket policy خصوصی، ClamAV واقعی و آزمون end-to-end در staging همچنان P0 است.
+3. ~~پیاده‌سازی مسیرهای private upload/download~~ انجام شد؛ انتخاب و پیکربندی provider واقعی S3، CORS، bucket policy خصوصی، استقرار daemon ClamAV در محیط Production و آزمون end-to-end در staging همچنان P0 است. اتصال به image واقعی ClamAV و تشخیص نمونه سالم/EICAR در GitHub Actions تأیید شده است؛ این تست جایگزین راه‌اندازی Production نیست.
 4. فعال‌سازی OTP موبایل با provider داخلی و محدودیت نرخ.
 5. ~~اعتبارسنجی startup secretهای Production و SMTP TLS در کد~~ انجام شد؛ TLS واقعی Nginx، تنظیم `.env` دامنهٔ واقعی، اجرای Compose و استقرار staging باقی است.
 6. backup رمزنگاری‌شده خارج از VPS و تست restore واقعی.
@@ -138,9 +139,9 @@
 ## محدودیت‌ها و هشدارها
 
 - Redis در مسیر برنامه برای distributed rate limiting فعال است؛ cache و queue عمومی هنوز طراحی/پیاده‌سازی نشده‌اند.
-- کد اتصال S3-compatible و ClamAV به API اضافه شده است؛ ولی bucket/credentials/CORS واقعی و daemon واقعی در محیط فعلی پیکربندی/آزمون نشده‌اند، بنابراین آپلود تا زمان تنظیم آن‌ها عمداً 503 می‌دهد. `.env.example` برای توسعه، تنظیمات S3 را خالی می‌گذارد؛ Production بدون S3 معتبر و HTTPS بالا نمی‌آید. SMS و پرداخت هنوز متصل نیستند.
+- کد اتصال S3-compatible و ClamAV به API اضافه شده است. GitHub Actions با image واقعی `clamav/clamav:1.5_base` اتصال daemon، اسکن stream سالم و تشخیص امضای EICAR را آزمایش می‌کند؛ اما daemon هنوز در محیط Production مستقر/پیکربندی نشده است. bucket/credentials/CORS واقعی S3 نیز تنظیم نشده‌اند، بنابراین آپلود تا زمان تنظیم وابستگی‌های محیط مقصد عمداً fail-closed و غیرقابل‌فعال‌سازی است. `.env.example` برای توسعه، تنظیمات S3 را خالی می‌گذارد؛ Production بدون S3 معتبر و HTTPS بالا نمی‌آید. SMS و پرداخت هنوز متصل نیستند.
 - پنل ادمین صف گزارش‌های آگهی/شرکت/پروفایل/پیام/حساب و مسیر رسیدگی/اعتراض را دارد؛ صف مستقل بازبینی تغییرات پروفایل یا شرکت و گزارش مستقل فایل هنوز تعریف نشده است. CRUD دسته‌بندی و مهارت نیز پیاده‌سازی شده است.
 - بکاپ‌های محیط توسعه در `.backups/` نگهداری می‌شوند و از Git/Docker build context مستثنا شده‌اند.
-- سرویس ClamAV، شبکه egress اختصاصی FreshClam، healthcheck و readiness وابسته به S3/ClamAV در Compose/API تعریف شده‌اند. اجرای واقعی Compose، دریافت signatureها و deployment روی staging هنوز انجام نشده است.
+- سرویس ClamAV، شبکه egress اختصاصی FreshClam، healthcheck و readiness وابسته به S3/ClamAV در Compose/API تعریف شده‌اند. image و دریافت signatureها در GitHub Actions اجرا و با اسکن واقعی stream آزمایش شده‌اند؛ اجرای Compose و deployment روی staging هنوز انجام نشده است.
 - محیط فعلی Production نیست؛ تا تکمیل P0، آن را در اینترنت عمومی عرضه نکنید.
 - برای ادامه کار، ابتدا این سند و PRODUCT_BLUEPRINT.md را بخوانید و از وضعیت فعلی ادامه دهید؛ پروژه را از ابتدا نسازید.
