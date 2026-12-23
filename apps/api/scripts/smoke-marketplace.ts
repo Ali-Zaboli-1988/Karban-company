@@ -1,19 +1,32 @@
-import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { Pool } from 'pg';
 import * as argon2 from 'argon2';
 
 process.loadEnvFile?.(resolve(process.cwd(), '../../.env'));
+if (process.env.NODE_ENV === 'production') throw new Error('Marketplace smoke tests are forbidden in production.');
+if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required for marketplace smoke tests.');
+const databaseHost = new URL(process.env.DATABASE_URL).hostname;
+if (!['localhost', '127.0.0.1', '[::1]'].includes(databaseHost)) {
+  throw new Error('Marketplace smoke tests require a local PostgreSQL database.');
+}
 const base = 'http://127.0.0.1:4000/api/v1';
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+const origin = (process.env.WEB_ORIGIN ?? 'http://localhost:3000').split(',')[0].trim();
 const password = String.fromCharCode(75,97,114,98,97,110,68,101,109,111,50,48,50,54,33);
 const unique = Date.now();
+
+async function fetchApi(path: string, options: RequestInit = {}) {
+  const headers = new Headers(options.headers);
+  headers.set('origin', origin);
+  return fetch(base + path, { ...options, headers });
+}
 
 async function request(path: string, options: { method?: string; body?: unknown; token?: string; cookie?: string } = {}) {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   if (options.token) headers.authorization = 'Bearer ' + options.token;
   if (options.cookie) headers.cookie = options.cookie;
-  const response = await fetch(base + path, {
+  const response = await fetchApi(path, {
     method: options.method ?? (options.body ? 'POST' : 'GET'),
     headers,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -23,11 +36,11 @@ async function request(path: string, options: { method?: string; body?: unknown;
   return { response, data };
 }
 
-function adminJwt(userId: string) {
+function adminJwt(userId: string, sessionId: string) {
   const now = Math.floor(Date.now() / 1000);
   const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
   const payload = Buffer.from(JSON.stringify({
-    sub: userId, role: 'admin', iss: 'karban-api', aud: 'karban-web', iat: now, exp: now + 900,
+    sub: userId, role: 'admin', sid: sessionId, iss: 'karban-api', aud: 'karban-web', iat: now, exp: now + 900,
   })).toString('base64url');
   const unsigned = header + '.' + payload;
   const signature = createHmac('sha256', process.env.JWT_ACCESS_SECRET!).update(unsigned).digest('base64url');
@@ -49,7 +62,7 @@ async function main() {
   const pending = await request('/auth/register', { body: { email: pendingEmail, password, role: 'candidate', fullName: 'کاربر تأیید مجدد' } });
   const resent = await request('/auth/resend-verification', { body: { email: pendingEmail } });
   if (!resent.data.devVerificationToken) throw new Error('Development resend did not return its test token.');
-  const oldTokenAttempt = await fetch(base + '/auth/verify-email', {
+  const oldTokenAttempt = await fetchApi('/auth/verify-email', {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ token: pending.data.devVerificationToken }),
   });
@@ -57,18 +70,18 @@ async function main() {
   await request('/auth/verify-email', { body: { token: resent.data.devVerificationToken } });
 
   const replayAccount = await registerAndLogin('candidate', 'حساب آزمایش چرخش نشست');
-  const rotatedResponse = await fetch(base + '/auth/refresh', {
+  const rotatedResponse = await fetchApi('/auth/refresh', {
     method: 'POST', headers: { cookie: replayAccount.cookie },
   });
   if (!rotatedResponse.ok) throw new Error('Refresh token rotation failed.');
   const rotatedCookieLine = rotatedResponse.headers.getSetCookie().find((value) => value.startsWith('karban_refresh='));
   if (!rotatedCookieLine) throw new Error('Rotated refresh cookie missing.');
   const rotatedCookie = rotatedCookieLine.split(';')[0];
-  const replayOldResponse = await fetch(base + '/auth/refresh', {
+  const replayOldResponse = await fetchApi('/auth/refresh', {
     method: 'POST', headers: { cookie: replayAccount.cookie },
   });
   if (replayOldResponse.status !== 401) throw new Error('Refresh token replay was not rejected.');
-  const replayNewResponse = await fetch(base + '/auth/refresh', {
+  const replayNewResponse = await fetchApi('/auth/refresh', {
     method: 'POST', headers: { cookie: rotatedCookie },
   });
   if (replayNewResponse.status !== 401) throw new Error('Replay detection did not revoke the rotated session.');
@@ -81,7 +94,7 @@ async function main() {
     !process.env.S3_SECRET_ACCESS_KEY.startsWith('REPLACE_WITH_'),
   );
   if (!privateStorageConfigured) {
-    const resumeUploadUnavailable = await fetch(base + '/candidates/me/resume/upload-intent', {
+    const resumeUploadUnavailable = await fetchApi('/candidates/me/resume/upload-intent', {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: 'Bearer ' + candidate.token },
       body: JSON.stringify({ filename: 'resume.pdf', contentType: 'application/pdf', sizeBytes: 123 }),
@@ -95,13 +108,13 @@ async function main() {
   if (!secondSessionCookieLine) throw new Error('second refresh cookie missing for candidate multi-role test');
   const secondSessionCookie = secondSessionCookieLine.split(';')[0];
 
-  const forbiddenAdminRole = await fetch(base + '/auth/activate-role', {
+  const forbiddenAdminRole = await fetchApi('/auth/activate-role', {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: 'Bearer ' + candidate.token },
     body: JSON.stringify({ role: 'admin' }),
   });
   if (forbiddenAdminRole.status !== 400) throw new Error('Self-service admin role assignment was not rejected.');
-  const forbiddenSupportRole = await fetch(base + '/auth/activate-role', {
+  const forbiddenSupportRole = await fetchApi('/auth/activate-role', {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: 'Bearer ' + candidate.token },
     body: JSON.stringify({ role: 'support' }),
@@ -116,11 +129,11 @@ async function main() {
       !activatedEmployerRole.data.user.roles.includes('employer')) {
     throw new Error('Candidate account did not retain both roles after employer activation.');
   }
-  const inactiveCandidateAccess = await fetch(base + '/candidates/me', {
+  const inactiveCandidateAccess = await fetchApi('/candidates/me', {
     headers: { authorization: 'Bearer ' + activatedEmployerRole.data.accessToken },
   });
   if (inactiveCandidateAccess.status !== 403) throw new Error('Employer-active session unexpectedly used candidate endpoints.');
-  const independentCandidateSession = await fetch(base + '/candidates/me', {
+  const independentCandidateSession = await fetchApi('/candidates/me', {
     headers: { authorization: 'Bearer ' + secondSessionLogin.data.accessToken },
   });
   if (!independentCandidateSession.ok) throw new Error('Switching one session changed the role of a separate login session.');
@@ -142,7 +155,7 @@ async function main() {
     body: { name: 'شرکت آزمایشی کاربان ' + unique, industry: 'فناوری اطلاعات', city: 'تهران', province: 'تهران' },
   });
   if (!privateStorageConfigured) {
-    const companyDocumentUploadUnavailable = await fetch(base + '/companies/me/documents/upload-intent', {
+    const companyDocumentUploadUnavailable = await fetchApi('/companies/me/documents/upload-intent', {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: 'Bearer ' + employer.token },
       body: JSON.stringify({ filename: 'verification.pdf', contentType: 'application/pdf', sizeBytes: 123 }),
@@ -178,7 +191,14 @@ async function main() {
     [adminEmail, adminHash],
   );
   await pool.query("INSERT INTO user_roles (user_id, role) VALUES ($1, 'admin')", [adminInsert.rows[0].id]);
-  const adminToken = adminJwt(adminInsert.rows[0].id);
+  const adminSessionId = randomUUID();
+  const adminRefreshToken = randomBytes(48).toString('base64url');
+  await pool.query(
+    `INSERT INTO refresh_sessions (id, user_id, active_role, token_hash, expires_at, mfa_verified_at)
+     VALUES ($1, $2, 'admin', $3, now() + interval '15 minutes', now())`,
+    [adminSessionId, adminInsert.rows[0].id, createHash('sha256').update(adminRefreshToken).digest('hex')],
+  );
+  const adminToken = adminJwt(adminInsert.rows[0].id, adminSessionId);
 
   const employerOwner = await pool.query('SELECT id FROM users WHERE email = $1', [employer.email]);
   const verificationFileId = randomUUID();
@@ -232,9 +252,9 @@ async function main() {
   await request('/admin/reports/' + report.data.id, { method: 'PATCH', token: adminToken, body: { status: 'reviewed' } });
   await request('/admin/support/tickets/' + ticket.data.id, { method: 'PATCH', token: adminToken, body: { status: 'resolved' } });
 
-  const forbiddenAdmin = await fetch(base + '/admin/overview', { headers: { authorization: 'Bearer ' + candidate.token } });
+  const forbiddenAdmin = await fetchApi('/admin/overview', { headers: { authorization: 'Bearer ' + candidate.token } });
   if (forbiddenAdmin.status !== 403) throw new Error('Candidate role unexpectedly accessed admin endpoints.');
-  const forbiddenCandidate = await fetch(base + '/candidates/me', { headers: { authorization: 'Bearer ' + employer.token } });
+  const forbiddenCandidate = await fetchApi('/candidates/me', { headers: { authorization: 'Bearer ' + employer.token } });
   if (forbiddenCandidate.status !== 403) throw new Error('Employer role unexpectedly accessed candidate profile endpoint.');
 
   await request('/jobs/' + job.data.id + '/save', { method: 'POST', token: candidate.token });
@@ -260,10 +280,10 @@ async function main() {
   await request('/auth/reset-password', {
     body: { token: resetRequested.data.devResetToken, password: replacementPassword },
   });
-  const revokedCandidateAccess = await fetch(base + '/auth/me', {
+  const revokedCandidateAccess = await fetchApi('/auth/me', {
     headers: { authorization: 'Bearer ' + candidate.token },
   });
-  const revokedSecondSession = await fetch(base + '/auth/me', {
+  const revokedSecondSession = await fetchApi('/auth/me', {
     headers: { authorization: 'Bearer ' + secondSessionLogin.data.accessToken },
   });
   if (revokedCandidateAccess.status !== 401 || revokedSecondSession.status !== 401) {
@@ -274,14 +294,14 @@ async function main() {
       await argon2.verify(resetHash.rows[0].password_hash, password)) {
     throw new Error('Password reset did not replace the old password hash correctly.');
   }
-  const reusedResetToken = await fetch(base + '/auth/reset-password', {
+  const reusedResetToken = await fetchApi('/auth/reset-password', {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ token: resetRequested.data.devResetToken, password }),
   });
   if (reusedResetToken.status !== 401) throw new Error('A password reset token was accepted more than once.');
 
   await pool.query("UPDATE users SET status = 'suspended' WHERE email = $1", [candidate.email]);
-  const suspendedAccess = await fetch(base + '/candidates/me', { headers: { authorization: 'Bearer ' + candidate.token } });
+  const suspendedAccess = await fetchApi('/candidates/me', { headers: { authorization: 'Bearer ' + candidate.token } });
   if (suspendedAccess.status !== 401) throw new Error('A suspended account retained access with an unexpired access token.');
 
   await request('/auth/logout', { method: 'POST', cookie: candidate.cookie });
@@ -329,27 +349,34 @@ async function main() {
 }
 
 async function cleanupSmokeData() {
-  await pool.query('BEGIN');
+  const client = await pool.connect();
+  let transactionOpen = false;
   try {
+    await client.query('BEGIN');
+    transactionOpen = true;
     const smokeUsers = "SELECT id FROM users WHERE email LIKE 'smoke-%-" + unique + "-%'";
     const smokeJobs = "SELECT id FROM jobs WHERE created_by_user_id IN (" + smokeUsers + ")";
     const smokeCompanies = "SELECT company_id FROM company_members WHERE user_id IN (" + smokeUsers + ")";
     const smokeApplications = "SELECT id FROM applications WHERE candidate_id IN (" + smokeUsers + ") OR job_id IN (" + smokeJobs + ")";
     const smokeConversations = "SELECT id FROM conversations WHERE application_id IN (" + smokeApplications + ") OR id IN (SELECT conversation_id FROM conversation_members WHERE user_id IN (" + smokeUsers + "))";
 
-    await pool.query("DELETE FROM audit_logs WHERE actor_user_id IN (" + smokeUsers + ") OR entity_id IN (" + smokeJobs + ") OR entity_id IN (" + smokeCompanies + ")");
-    await pool.query("DELETE FROM reports WHERE reporter_id IN (" + smokeUsers + ") OR job_id IN (" + smokeJobs + ") OR company_id IN (" + smokeCompanies + ")");
-    await pool.query("DELETE FROM support_tickets WHERE user_id IN (" + smokeUsers + ")");
-    await pool.query("DELETE FROM private_files WHERE owner_user_id IN (" + smokeUsers + ") OR company_id IN (" + smokeCompanies + ")");
-    await pool.query("DELETE FROM conversations WHERE id IN (" + smokeConversations + ")");
-    await pool.query("DELETE FROM applications WHERE id IN (" + smokeApplications + ")");
-    await pool.query("DELETE FROM jobs WHERE id IN (" + smokeJobs + ")");
-    await pool.query("DELETE FROM companies WHERE id IN (" + smokeCompanies + ")");
-    await pool.query("DELETE FROM users WHERE email LIKE $1", ['smoke-%-' + unique + '-%']);
-    await pool.query('COMMIT');
+    await client.query("DELETE FROM audit_logs WHERE actor_user_id IN (" + smokeUsers + ") OR entity_id IN (" + smokeJobs + ") OR entity_id IN (" + smokeCompanies + ")");
+    await client.query("DELETE FROM reports WHERE reporter_id IN (" + smokeUsers + ") OR job_id IN (" + smokeJobs + ") OR company_id IN (" + smokeCompanies + ")");
+    await client.query("DELETE FROM support_ticket_messages WHERE ticket_id IN (SELECT id FROM support_tickets WHERE user_id IN (" + smokeUsers + "))");
+    await client.query("DELETE FROM support_tickets WHERE user_id IN (" + smokeUsers + ")");
+    await client.query("DELETE FROM private_files WHERE owner_user_id IN (" + smokeUsers + ") OR company_id IN (" + smokeCompanies + ")");
+    await client.query("DELETE FROM conversations WHERE id IN (" + smokeConversations + ")");
+    await client.query("DELETE FROM applications WHERE id IN (" + smokeApplications + ")");
+    await client.query("DELETE FROM jobs WHERE id IN (" + smokeJobs + ")");
+    await client.query("DELETE FROM companies WHERE id IN (" + smokeCompanies + ")");
+    await client.query("DELETE FROM users WHERE email LIKE $1", ['smoke-%-' + unique + '-%']);
+    await client.query('COMMIT');
+    transactionOpen = false;
   } catch (error) {
-    await pool.query('ROLLBACK');
+    if (transactionOpen) await client.query('ROLLBACK').catch(() => undefined);
     throw error;
+  } finally {
+    client.release();
   }
 }
 
