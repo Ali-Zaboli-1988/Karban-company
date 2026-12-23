@@ -49,6 +49,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Audit npm dependencies
+        run: npm audit --audit-level=moderate
       - name: Type-check migration runner
         working-directory: apps/api
         run: npx tsc --ignoreConfig --noEmit --target ES2022 --module NodeNext --moduleResolution NodeNext --skipLibCheck scripts/migrate.ts
