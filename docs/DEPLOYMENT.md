@@ -229,7 +229,24 @@ df -h
 free -h
 ~~~
 
-شاخص‌های لازم: 5xx، p95 latency، CPU/RAM، disk، PostgreSQL connections، failed login، email delivery، queue depth، backup age و TLS expiry.
+### Probe مستقل سلامت برای مانیتور بیرونی
+
+اسکریپت `apps/api/scripts/production-healthcheck.mjs` برای اجرا از یک مانیتور مستقل (ترجیحاً خارج از VPS برنامه) آماده است. این probe هر دو endpoint زیر را بررسی می‌کند:
+
+- `/api/v1/health/ready`: آمادگی API و وابستگی‌های الزامی Production شامل PostgreSQL، S3، ClamAV و Redis.
+- `/api/v1/health/status`: وضعیت تجمیعی عمومی؛ مقدار مورد انتظار `operational` است.
+
+روی runner مانیتورینگ، متغیر `KARBAN_HEALTHCHECK_BASE_URL=https://karban.example` را تنظیم و با Node.js 24 اجرا کنید:
+
+~~~bash
+node apps/api/scripts/production-healthcheck.mjs
+~~~
+
+در صورت شکست هر endpoint، timeout، پاسخ نامعتبر یا وضعیت degraded، فرایند با کد خروج غیرصفر تمام می‌شود تا مانیتور بیرونی بتواند alert ایجاد کند. timeout پیش‌فرض هر درخواست ۵ ثانیه است و با `KARBAN_HEALTHCHECK_TIMEOUT_MS` بین ۱۰۰ تا ۳۰٬۰۰۰ میلی‌ثانیه قابل تنظیم است. redirect دنبال نمی‌شود؛ URL باید HTTPS و فقط شامل origin باشد. HTTP فقط برای loopback در تست مجاز است. این probe هیچ دادهٔ محرمانه یا جزئیات وابستگی‌ها را در خروجی چاپ نمی‌کند.
+
+این اسکریپت به‌تنهایی مانیتورینگ یا ارسال هشدار ایجاد نمی‌کند؛ باید از یک uptime monitor مستقل با حداقل دو منطقهٔ بررسی، فاصلهٔ بررسی ۱ دقیقه، timeout حداکثر ۱۰ ثانیه، و اعلام incident پس از ۲ شکست متوالی استفاده شود. بازیابی پس از ۲ موفقیت متوالی ثبت شود. هشدارهای بحرانی برای 5xx پایدار، readiness ناموفق، فضای دیسک کمتر از ۱۵٪، backup قدیمی‌تر از ۲۶ ساعت، TLS با کمتر از ۱۴ روز اعتبار و عدم تحویل ایمیل فعال شوند. آستانه‌ها پیش از Production با ظرفیت واقعی و سیاست عملیاتی بازبینی شوند.
+
+شاخص‌های تکمیلی: 5xx، p95 latency، CPU/RAM، disk، PostgreSQL connections، failed login، email delivery، queue depth، backup age و TLS expiry. از ثبت token، محتوای پیام، اطلاعات شخصی، connection string یا secret در metric/alert خودداری کنید.
 
 ## ۱۱. محدودیت‌های فعلی
 

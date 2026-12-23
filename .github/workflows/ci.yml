@@ -211,6 +211,11 @@ jobs:
           node --check apps/api/scripts/test-backup-config.mjs
           node apps/api/scripts/test-backup-crypto.mjs
           node apps/api/scripts/test-backup-config.mjs
+      - name: Verify production health-check probe
+        run: |
+          node --check apps/api/scripts/production-healthcheck.mjs
+          node --check apps/api/scripts/test-production-healthcheck.mjs
+          node apps/api/scripts/test-production-healthcheck.mjs
       - name: Verify polymorphic moderation reports migration
         env:
           DATABASE_URL: postgresql://karban:KarbanCI_Password_2026_OnlyForTests@127.0.0.1:5432/karban_ci
