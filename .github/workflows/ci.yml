@@ -326,6 +326,13 @@ jobs:
       - name: Verify Nginx HTTP and TLS configurations
         run: |
           set -eu
+          for nginx_conf in infra/nginx/default.conf infra/nginx/karban-ssl.conf.example; do
+            test "$(grep -Fc 'proxy_set_header X-Forwarded-For $remote_addr;' "$nginx_conf")" -eq 2
+            if grep -Fq '$proxy_add_x_forwarded_for' "$nginx_conf"; then
+              echo "Unsafe forwarded-for append found in $nginx_conf" >&2
+              exit 1
+            fi
+          done
           cert_root="$(mktemp -d)"
           trap 'rm -rf "$cert_root"' EXIT
           mkdir -p "$cert_root/live/karban.example"

@@ -34,7 +34,7 @@
 - UUID parsing در مسیرهای حساس.
 - Rate limit برای ثبت‌نام، ورود، verify، پیام، گزارش و تیکت.
 - Helmet و CORS با origin مشخص.
-- Express در Production فقط یک hop پراکسی را با `trust proxy=1` می‌پذیرد؛ این تنظیم با مسیر عمومی Browser → Nginx → API هماهنگ است و فقط تا وقتی معتبر می‌ماند که API مستقیماً روی host/public port منتشر نشود و Nginx تنها ورودی عمومی باشد. اگر مسیر پراکسی یا تعداد hopها تغییر کرد، trust proxy باید دوباره محدود و آزموده شود. درخواست‌های server-to-server از Web به API به‌صورت پیش‌فرض IP پراکسی داخلی Web را خواهند داشت؛ هدر `X-Forwarded-For` ورودی کاربر نباید بدون بازنویسی/اعتبارسنجی توسط پراکسی مورد اعتماد به API منتقل شود.
+- Express در Production فقط یک hop پراکسی را با `trust proxy=1` می‌پذیرد؛ این تنظیم با مسیر عمومی Browser → Nginx → API هماهنگ است و فقط تا وقتی معتبر می‌ماند که API مستقیماً روی host/public port منتشر نشود و Nginx تنها ورودی عمومی باشد. اگر مسیر پراکسی یا تعداد hopها تغییر کرد، trust proxy باید دوباره محدود و آزموده شود. درخواست‌های server-to-server از Web به API به‌صورت پیش‌فرض IP پراکسی داخلی Web را خواهند داشت؛ Nginx در هر دو کانفیگ HTTP و HTTPS باید `X-Forwarded-For` را با `$remote_addr` بازنویسی کند، نه `$proxy_add_x_forwarded_for`؛ چون API فقط یک hop را مورد اعتماد می‌داند و append کردن هدر ورودی می‌تواند IP جعلی را در سمت چپ زنجیره باقی بگذارد.
 - API از Helmet با تنظیمات پیش‌فرض استفاده می‌کند؛ در لایهٔ Web/Nginx هنوز Content-Security-Policy صریح تنظیم نشده است. پیش از فعال‌سازی CSP باید منابع واقعی اسکریپت، style، تصویر، فونت و اتصال‌ها inventory شوند؛ ابتدا `Content-Security-Policy-Report-Only` و بررسی گزارش‌ها، سپس enforce با سیاست حداقلی و بدون `unsafe-eval`.
 - SQL parameterization از طریق Drizzle.
 - Audit log برای اقدامات مدیریتی.
