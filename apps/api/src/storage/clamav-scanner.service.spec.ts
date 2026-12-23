@@ -18,7 +18,7 @@ async function fakeClamAv(response: string): Promise<{ host: string; port: numbe
     socket.on('data', (chunk) => {
       data = Buffer.concat([data, chunk]);
       if (!headerRead && data.indexOf(Buffer.from('zPING\0', 'binary')) >= 0) {
-        socket.end(Buffer.from('zPONG\0'));
+        socket.end(Buffer.from('PONG\0'));
         return;
       }
       if (!headerRead) {

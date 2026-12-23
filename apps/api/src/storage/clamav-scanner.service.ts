@@ -42,7 +42,7 @@ export class ClamAvScannerService implements FileScanner {
         socket.once('timeout', () => reject(new Error('ClamAV ping timed out.')));
       });
       socket.write(Buffer.from('zPING\0', 'binary'));
-      if (await response !== 'zPONG') throw new Error('ClamAV daemon did not answer PONG.');
+      if (await response !== 'PONG') throw new Error('ClamAV daemon did not answer PONG.');
     } catch {
       throw new ServiceUnavailableException('سرویس بررسی امنیتی فایل در دسترس نیست.');
     } finally {
