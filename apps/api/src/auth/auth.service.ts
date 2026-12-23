@@ -68,7 +68,7 @@ type MfaCompletionResult = {
   user: Awaited<ReturnType<AuthService['getUser']>>;
   recoveryCodes?: string[];
 };
-type AuthTransaction = Parameters<Parameters<KarbanDatabase['transaction']>[0]>[0];
+export type AuthTransaction = Parameters<Parameters<KarbanDatabase['transaction']>[0]>[0];
 
 function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex');
@@ -532,6 +532,15 @@ export class AuthService {
     }
   }
 
+  async verifySensitiveActionProof(
+    tx: AuthTransaction,
+    userId: string,
+    proof: AccountDeletionProofDto,
+    now = new Date(),
+  ): Promise<void> {
+    await this.verifyAccountDeletionProof(tx, userId, proof, now);
+  }
+
   private async verifyAccountDeletionProof(
     tx: AuthTransaction,
     userId: string,
@@ -542,7 +551,7 @@ export class AuthService {
     const [account] = await tx.select({
       passwordHash: users.passwordHash,
       status: users.status,
-    }).from(users).where(eq(users.id, userId)).for('update').limit(1);
+    }).from(users).where(eq(users.id, userId)).for('no key update').limit(1);
     const validPassword = await argon2.verify(
       account?.passwordHash ?? DUMMY_PASSWORD_HASH,
       proof.password,

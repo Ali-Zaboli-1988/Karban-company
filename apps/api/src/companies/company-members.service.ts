@@ -11,6 +11,7 @@ import {
   applications,
   auditLogs,
   companyMembers,
+  companyOwnershipTransfers,
   conversationMembers,
   conversations,
   jobs,
@@ -56,6 +57,52 @@ export class CompanyMembersService {
     }
 
     return this.db.transaction(async (tx) => {
+      const [ownerMembershipHint] = await tx.select({
+        companyId: companyMembers.companyId,
+        memberRole: companyMembers.memberRole,
+      }).from(companyMembers).where(eq(companyMembers.userId, ownerUserId)).limit(1);
+      if (!ownerMembershipHint) throw new NotFoundException('شرکت پیدا نشد.');
+      if (ownerMembershipHint.memberRole !== 'owner') {
+        throw new ForbiddenException('فقط مالک شرکت می‌تواند عضو را حذف کند.');
+      }
+
+      const [ownerAccount] = await tx.select({ id: users.id }).from(users)
+        .where(eq(users.id, ownerUserId)).for('no key update').limit(1);
+      if (!ownerAccount) throw new NotFoundException('حساب مالک پیدا نشد.');
+      const [targetAccount] = await tx.select({ id: users.id }).from(users)
+        .where(eq(users.id, targetUserId)).for('no key update').limit(1);
+      if (!targetAccount) throw new NotFoundException('حساب عضو پیدا نشد.');
+
+      const [pendingTransfer] = await tx.select({
+        id: companyOwnershipTransfers.id,
+        expiresAt: companyOwnershipTransfers.expiresAt,
+      }).from(companyOwnershipTransfers)
+        .where(and(
+          eq(companyOwnershipTransfers.companyId, ownerMembershipHint.companyId),
+          eq(companyOwnershipTransfers.toUserId, targetUserId),
+          eq(companyOwnershipTransfers.status, 'pending'),
+        ))
+        .for('update')
+        .limit(1);
+      if (pendingTransfer) {
+        const now = new Date();
+        const nextStatus = pendingTransfer.expiresAt <= now ? 'expired' : 'revoked';
+        await tx.update(companyOwnershipTransfers).set({
+          status: nextStatus,
+          ...(nextStatus === 'revoked' ? { revokedAt: now } : {}),
+        }).where(and(
+          eq(companyOwnershipTransfers.id, pendingTransfer.id),
+          eq(companyOwnershipTransfers.status, 'pending'),
+        ));
+        await tx.insert(auditLogs).values({
+          actorUserId: ownerUserId,
+          action: nextStatus === 'revoked' ? 'company.ownership_transfer.revoked' : 'company.ownership_transfer.expired',
+          entityType: 'company_ownership_transfer',
+          entityId: pendingTransfer.id,
+          metadata: { companyId: ownerMembershipHint.companyId, reason: 'target_member_removed' },
+        });
+      }
+
       const memberships = await tx.select({
         companyId: companyMembers.companyId,
         userId: companyMembers.userId,

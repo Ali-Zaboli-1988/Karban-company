@@ -99,6 +99,25 @@ describe('EmailService company invitations', () => {
   });
 });
 
+describe('EmailService company ownership transfers', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    transportMocks.createTransport.mockReturnValue({ sendMail: transportMocks.sendMail });
+  });
+
+  it('sends a fragment-only one-time transfer link and escapes the company name', async () => {
+    const service = new EmailService(config());
+    await service.sendCompanyOwnershipTransfer('owner@example.test', 'opaque-transfer-token', '<Acme & Sons>', 'viewer');
+
+    const message = transportMocks.sendMail.mock.calls[0]?.[0] as { text: string; html: string; subject: string };
+    expect(message.text).toContain('/company-ownership/accept#token=opaque-transfer-token');
+    expect(message.text).toContain('۲۴ ساعت');
+    expect(message.html).toContain('&lt;Acme &amp; Sons&gt;');
+    expect(message.html).not.toContain('<Acme & Sons>');
+    expect(message.subject).toBe('درخواست انتقال مالکیت شرکت در کاربان');
+  });
+});
+
 describe('EmailService saved-search digest', () => {
   beforeEach(() => {
     vi.clearAllMocks();

@@ -88,6 +88,41 @@ export class EmailService {
     });
   }
 
+  async sendCompanyOwnershipTransfer(
+    to: string,
+    token: string,
+    companyName: string,
+    formerOwnerRole: 'recruiter' | 'viewer',
+  ): Promise<void> {
+    const { from, transporter } = this.createTransporter();
+    const baseUrl = this.baseUrl();
+    const transferUrl = baseUrl.replace(/\/$/, '') + '/company-ownership/accept#token=' + encodeURIComponent(token);
+    const safeCompanyName = escapeHtml(companyName);
+    const formerRoleLabel = formerOwnerRole === 'recruiter' ? 'کارشناس استخدام' : 'مشاهده‌گر';
+    await transporter.sendMail({
+      from,
+      to,
+      subject: 'درخواست انتقال مالکیت شرکت در کاربان',
+      text: [
+        'مالک فعلی شرکت «' + companyName + '» درخواست کرده است مالکیت شرکت به حساب شما منتقل شود.',
+        'پس از پذیرش، نقش مالک برای شما فعال و نقش مالک قبلی به «' + formerRoleLabel + '» تبدیل می‌شود.',
+        transferUrl,
+        '',
+        'برای پذیرش باید با حساب کارفرمایی فعال و ایمیل تأییدشده همین نشانی وارد شوید.',
+        'این پیوند پس از ۲۴ ساعت منقضی می‌شود و فقط یک‌بار قابل استفاده است.',
+        'اگر انتظار این درخواست را نداشتید، آن را نادیده بگیرید و با مالک فعلی شرکت تماس بگیرید.',
+      ].join('\n'),
+      html: '<div dir="rtl" style="font-family:Tahoma,sans-serif;line-height:2;color:#142c36">' +
+        '<h2>درخواست انتقال مالکیت شرکت</h2>' +
+        '<p>مالک فعلی شرکت <strong>' + safeCompanyName + '</strong> درخواست کرده است مالکیت شرکت به حساب شما منتقل شود.</p>' +
+        '<p>پس از پذیرش، نقش مالک برای شما فعال و نقش مالک قبلی به «' + formerRoleLabel + '» تبدیل می‌شود.</p>' +
+        '<p><a href="' + transferUrl + '" style="display:inline-block;padding:12px 20px;background:#087e78;color:#fff;text-decoration:none;border-radius:8px">بررسی و پذیرش انتقال</a></p>' +
+        '<p>برای پذیرش باید با حساب کارفرمایی فعال و ایمیل تأییدشده همین نشانی وارد شوید.</p>' +
+        '<p>این پیوند پس از ۲۴ ساعت منقضی می‌شود و فقط یک‌بار قابل استفاده است.</p>' +
+        '<p>اگر انتظار این درخواست را نداشتید، آن را نادیده بگیرید و با مالک فعلی شرکت تماس بگیرید.</p></div>',
+    });
+  }
+
   async sendSavedSearchMatches(
     to: string,
     searchName: string,

@@ -25,6 +25,7 @@ type Applicant = { id: string; status: string; coverLetter: string | null; candi
 type EmployerAppointment = { id: string; applicationId: string; candidateId: string; scheduledAt: string; durationMinutes: number; mode: string; location: string | null; meetingUrl: string | null; note: string | null; status: string; jobTitle: string; candidateName: string; candidateCity: string | null };
 type CompanyInvitation = { id: string; email: string; memberRole: "recruiter" | "viewer"; status: string; expiresAt: string; createdAt: string; acceptedAt: string | null; revokedAt: string | null };
 type CompanyMember = { userId: string; email: string; memberRole: string; userStatus: string; joinedAt: string };
+type CompanyOwnershipTransfer = { id: string; targetEmail: string; formerOwnerRole: "recruiter" | "viewer"; status: string; expiresAt: string; createdAt: string; acceptedAt: string | null; revokedAt: string | null };
 const jobStatus: Record<string, string> = { draft: "پیش‌نویس", pending_review: "در انتظار بازبینی", published: "منتشرشده", paused: "متوقف", closed: "بسته", rejected: "ردشده", expired: "منقضی" };
 const applicationStatusLabels: Record<string, string> = { submitted: "ارسال‌شده", viewed: "مشاهده‌شده", shortlisted: "انتخاب اولیه", interview: "مصاحبه", offered: "پیشنهاد همکاری", hired: "استخدام‌شده", rejected: "ردشده", withdrawn: "انصراف" };
 
@@ -47,6 +48,12 @@ export function EmployerDashboard({ token }: { token: string }) {
   const [appointments, setAppointments] = useState<EmployerAppointment[]>([]);
   const [invitations, setInvitations] = useState<CompanyInvitation[]>([]);
   const [members, setMembers] = useState<CompanyMember[]>([]);
+  const [ownershipTransfers, setOwnershipTransfers] = useState<CompanyOwnershipTransfer[]>([]);
+  const [transferTargetId, setTransferTargetId] = useState("");
+  const [formerOwnerRole, setFormerOwnerRole] = useState<"recruiter" | "viewer">("recruiter");
+  const [transferPassword, setTransferPassword] = useState("");
+  const [transferCode, setTransferCode] = useState("");
+  const [transferRecoveryCode, setTransferRecoveryCode] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<"recruiter" | "viewer">("recruiter");
   const [inviteBusy, setInviteBusy] = useState(false);
@@ -80,12 +87,13 @@ export function EmployerDashboard({ token }: { token: string }) {
       setCompany(companyData);
       const canManageHiring = companyData.memberRole === "owner" || companyData.memberRole === "recruiter";
       const isOwner = companyData.memberRole === "owner";
-      const [documentsRes, statsRes, appointmentsRes, invitationsRes, membersRes] = await Promise.all([
+      const [documentsRes, statsRes, appointmentsRes, invitationsRes, membersRes, transfersRes] = await Promise.all([
         isOwner ? fetch(API + "/companies/me/documents", { headers }) : Promise.resolve(null),
         fetch(API + "/employer/dashboard/stats", { headers }),
         canManageHiring ? fetch(API + "/employer/appointments", { headers }) : Promise.resolve(null),
         isOwner ? fetch(API + "/companies/me/invitations", { headers }) : Promise.resolve(null),
         isOwner ? fetch(API + "/companies/me/members", { headers }) : Promise.resolve(null),
+        isOwner ? fetch(API + "/companies/me/ownership-transfers", { headers }) : Promise.resolve(null),
       ]);
       const optionalErrors: string[] = [];
       if (documentsRes?.ok) setCompanyDocuments(await documentsRes.json() as CompanyDocument[]);
@@ -110,9 +118,14 @@ export function EmployerDashboard({ token }: { token: string }) {
         setMembers([]);
         if (membersRes) optionalErrors.push("دریافت اعضای شرکت ناموفق بود.");
       }
+      if (transfersRes?.ok) setOwnershipTransfers(await transfersRes.json() as CompanyOwnershipTransfer[]);
+      else {
+        setOwnershipTransfers([]);
+        if (transfersRes) optionalErrors.push("دریافت درخواست‌های انتقال مالکیت ناموفق بود.");
+      }
       if (optionalErrors.length) setError(optionalErrors.join(" "));
     } else if (companyRes.status !== 404) throw new Error("دریافت اطلاعات شرکت ناموفق بود.");
-    else { setCompany(null); setCompanyDocuments([]); setStats(null); setAppointments([]); setInvitations([]); setMembers([]); }
+    else { setCompany(null); setCompanyDocuments([]); setStats(null); setAppointments([]); setInvitations([]); setMembers([]); setOwnershipTransfers([]); }
     if (jobsRes.ok) setJobs(await jobsRes.json() as Job[]);
     if (skillsRes.ok) setSkills(await skillsRes.json() as Skill[]);
     if (categoriesRes.ok) setCategories(await categoriesRes.json() as Category[]);
@@ -224,6 +237,46 @@ export function EmployerDashboard({ token }: { token: string }) {
       await load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "حذف عضو شرکت ناموفق بود.");
+    } finally { setInviteBusy(false); }
+  }
+
+  async function createOwnershipTransfer(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setInviteBusy(true); setError(""); setMessage("");
+    if (!transferPassword.trim()) {
+      setError("برای انتقال مالکیت، گذرواژه فعلی لازم است.");
+      setInviteBusy(false);
+      return;
+    }
+    try {
+      const response = await fetch(API + "/companies/me/ownership-transfers", {
+        method: "POST", headers,
+        body: JSON.stringify({
+          targetUserId: transferTargetId,
+          formerOwnerRole,
+          password: transferPassword,
+          ...(transferCode.trim() ? { code: transferCode.trim() } : { recoveryCode: transferRecoveryCode.trim() }),
+        }),
+      });
+      const data = await response.json() as { message?: string };
+      if (!response.ok) throw new Error(data.message ?? "ایجاد درخواست انتقال مالکیت ناموفق بود.");
+      setTransferPassword(""); setTransferCode(""); setTransferRecoveryCode("");
+      setMessage("درخواست انتقال برای عضو منتخب ارسال شد. پس از پذیرش او، مالکیت شرکت منتقل می‌شود.");
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "ایجاد درخواست انتقال ناموفق بود.");
+    } finally { setInviteBusy(false); }
+  }
+
+  async function revokeOwnershipTransfer(transferId: string) {
+    setInviteBusy(true); setError(""); setMessage("");
+    try {
+      const response = await fetch(API + "/companies/me/ownership-transfers/" + transferId, { method: "DELETE", headers });
+      const data = await response.json() as { message?: string; status?: string };
+      if (!response.ok) throw new Error(data.message ?? "لغو درخواست انتقال ناموفق بود.");
+      setMessage(data.status === "expired" ? "مهلت درخواست انتقال تمام شده بود و وضعیت آن منقضی ثبت شد." : "درخواست انتقال مالکیت لغو شد.");
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "لغو درخواست انتقال ناموفق بود.");
     } finally { setInviteBusy(false); }
   }
 
@@ -350,6 +403,25 @@ export function EmployerDashboard({ token }: { token: string }) {
             {canRemove && <button type="button" disabled={inviteBusy} onClick={() => void removeMember(member.userId)} className="rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 disabled:opacity-40">حذف عضو</button>}
           </div>;
         })}{members.length === 0 && <p className="text-sm text-[#819096]">عضوی برای نمایش وجود ندارد.</p>}</div>
+      </section>}
+      {isOwner && <section className="mt-6 rounded-2xl border border-[#e5edeb] bg-white p-6">
+        <div><h2 className="text-lg font-extrabold">انتقال مالکیت شرکت</h2><p className="mt-1 text-xs leading-6 text-[#819096]">انتقال فقط به عضو فعلی شرکت انجام می‌شود. برای شروع، گذرواژهٔ فعلی لازم است و اگر MFA فعال باشد کد یک‌بارمصرف یا کد بازیابی نیز باید وارد شود. عضو مقصد باید پیوند ایمیلی را بپذیرد.</p></div>
+        {ownershipTransfers.filter((item) => item.status === "pending" && new Date(item.expiresAt).getTime() > currentTime).map((transfer) => <div key={transfer.id} className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
+          <div><div className="text-sm font-bold" dir="ltr">{transfer.targetEmail}</div><p className="mt-1 text-xs text-amber-900">در انتظار پذیرش · انقضا: {new Date(transfer.expiresAt).toLocaleString("fa-IR")}</p></div>
+          <button type="button" disabled={inviteBusy} onClick={() => void revokeOwnershipTransfer(transfer.id)} className="rounded-lg bg-white px-3 py-2 text-xs font-semibold text-red-700 disabled:opacity-40">لغو انتقال</button>
+        </div>)}
+        {!ownershipTransfers.some((item) => item.status === "pending" && new Date(item.expiresAt).getTime() > currentTime) && <form onSubmit={createOwnershipTransfer} className="mt-4 grid gap-3 md:grid-cols-2">
+          <label className="text-sm font-semibold">مالک جدید<select required value={transferTargetId} onChange={(event) => setTransferTargetId(event.target.value)} className="mt-2 w-full rounded-xl border border-[#dfe9e5] bg-white px-3 py-3"><option value="">انتخاب عضو شرکت</option>{members.filter((member) => member.memberRole === "recruiter" || member.memberRole === "viewer").map((member) => <option key={member.userId} value={member.userId}>{member.email} — {member.memberRole === "recruiter" ? "کارشناس استخدام" : "مشاهده‌گر"}</option>)}</select></label>
+          <label className="text-sm font-semibold">نقش شما پس از انتقال<select value={formerOwnerRole} onChange={(event) => setFormerOwnerRole(event.target.value as "recruiter" | "viewer")} className="mt-2 w-full rounded-xl border border-[#dfe9e5] bg-white px-3 py-3"><option value="recruiter">کارشناس استخدام</option><option value="viewer">مشاهده‌گر</option></select></label>
+          <label className="text-sm font-semibold">گذرواژه فعلی<input required type="password" autoComplete="current-password" minLength={12} value={transferPassword} onChange={(event) => setTransferPassword(event.target.value)} className="mt-2 w-full rounded-xl border border-[#dfe9e5] px-3 py-3" /></label>
+          <div className="grid gap-3 sm:grid-cols-2"><label className="text-sm font-semibold">کد MFA (در صورت فعال بودن)<input inputMode="numeric" autoComplete="one-time-code" value={transferCode} onChange={(event) => { setTransferCode(event.target.value); if (event.target.value) setTransferRecoveryCode(""); }} className="mt-2 w-full rounded-xl border border-[#dfe9e5] px-3 py-3" /></label><label className="text-sm font-semibold">یا کد بازیابی MFA<input value={transferRecoveryCode} onChange={(event) => { setTransferRecoveryCode(event.target.value); if (event.target.value) setTransferCode(""); }} className="mt-2 w-full rounded-xl border border-[#dfe9e5] px-3 py-3" /></label></div>
+          <div className="md:col-span-2"><button type="submit" disabled={inviteBusy || members.filter((member) => member.memberRole === "recruiter" || member.memberRole === "viewer").length === 0 || !transferTargetId} className="btn btn-primary disabled:opacity-40">{inviteBusy ? "در حال ایجاد درخواست..." : "ارسال درخواست انتقال مالکیت"}</button>{members.filter((member) => member.memberRole === "recruiter" || member.memberRole === "viewer").length === 0 && <p className="mt-2 text-xs text-[#819096]">برای انتقال، ابتدا باید یک استخدام‌کننده یا مشاهده‌گر را به عضویت شرکت درآورید.</p>}</div>
+        </form>}
+        <div className="mt-4 space-y-2">{ownershipTransfers.filter((item) => item.status !== "pending" || new Date(item.expiresAt).getTime() <= currentTime).slice(-5).map((transfer) => {
+          const labels: Record<string, string> = { accepted: "پذیرفته‌شده", revoked: "لغوشده", expired: "منقضی‌شده", delivery_failed: "ارسال ایمیل ناموفق" };
+          const status = transfer.status === "pending" ? "expired" : transfer.status;
+          return <div key={transfer.id} className="rounded-xl bg-[#f7faf9] px-3 py-2 text-xs text-[#647780]"><span dir="ltr">{transfer.targetEmail}</span> · {labels[status] ?? status}</div>;
+        })}</div>
       </section>}
       {stats && <section className="mt-6 rounded-2xl border border-[#e5edeb] bg-white p-6">
         <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-extrabold">آمار استخدام</h2><p className="mt-1 text-xs text-[#819096]">تجمیع آگهی‌ها، بازدیدها و درخواست‌های استخدام شرکت</p></div><span className="text-xs text-[#647780]">به‌روزرسانی با بارگذاری داشبورد</span></div>

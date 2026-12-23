@@ -9,6 +9,8 @@ import { CreateCompanyDto } from './dto/create-company.dto.js';
 import { CompaniesService } from './companies.service.js';
 import { CompanyInvitationsService } from './company-invitations.service.js';
 import { CompanyMembersService } from './company-members.service.js';
+import { CompanyOwnershipTransfersService } from './company-ownership-transfers.service.js';
+import { AccountDeletionProofDto } from '../auth/dto/account-deletion-proof.dto.js';
 import { PrivateFilesService } from '../storage/private-files.service.js';
 import { CreatePrivateUploadDto } from '../storage/dto/create-private-upload.dto.js';
 
@@ -53,6 +55,14 @@ class AcceptCompanyInvitationDto {
   token!: string;
 }
 
+class CreateOwnershipTransferDto extends AccountDeletionProofDto {
+  @IsUUID('4')
+  targetUserId!: string;
+
+  @IsIn(['recruiter', 'viewer'])
+  formerOwnerRole!: 'recruiter' | 'viewer';
+}
+
 @Controller('companies')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles('employer')
@@ -62,6 +72,7 @@ export class CompaniesController {
     private readonly privateFiles: PrivateFilesService,
     private readonly invitations: CompanyInvitationsService,
     private readonly members: CompanyMembersService,
+    private readonly ownershipTransfers: CompanyOwnershipTransfersService,
   ) {}
 
   @Post()
@@ -112,6 +123,32 @@ export class CompaniesController {
     @Param('userId', new ParseUUIDPipe({ version: '4' })) userId: string,
   ) {
     return this.members.remove(user.id, userId);
+  }
+
+  @Get('me/ownership-transfers')
+  listOwnershipTransfers(@CurrentUser() user: AuthenticatedUser) {
+    return this.ownershipTransfers.list(user.id);
+  }
+
+  @Post('me/ownership-transfers')
+  @Throttle({ default: { limit: 2, ttl: 60_000 } })
+  createOwnershipTransfer(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateOwnershipTransferDto) {
+    return this.ownershipTransfers.create(user.id, dto.targetUserId, dto.formerOwnerRole, dto);
+  }
+
+  @Delete('me/ownership-transfers/:id')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  revokeOwnershipTransfer(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+  ) {
+    return this.ownershipTransfers.revoke(user.id, id);
+  }
+
+  @Post('ownership-transfers/accept')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  acceptOwnershipTransfer(@CurrentUser() user: AuthenticatedUser, @Body() dto: AcceptCompanyInvitationDto) {
+    return this.ownershipTransfers.accept(user.id, dto.token);
   }
 
   @Post('me/documents/upload-intent')
