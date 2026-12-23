@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Query, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { CurrentUser, type AuthenticatedUser } from '../auth/current-user.decorator.js';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
@@ -9,6 +9,7 @@ import { ReviewJobDto } from './dto/review-job.dto.js';
 import { ReviewCompanyDto } from './dto/review-company.dto.js';
 import { UpdateReportDto } from './dto/update-report.dto.js';
 import { ReviewAppealDto } from './dto/review-appeal.dto.js';
+import { UpdateAdminCandidateProfileDto } from './dto/update-admin-candidate-profile.dto.js';
 
 @Controller('admin')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -18,6 +19,30 @@ export class AdminController {
 
   @Get('overview')
   overview() { return this.admin.overview(); }
+
+  @Get('candidates')
+  candidates(
+    @Query('search') search = '',
+    @Query('limit') limit = '25',
+    @Query('offset') offset = '0',
+  ) {
+    return this.admin.listCandidateProfiles(search, Number(limit), Number(offset));
+  }
+
+  @Get('candidates/:id')
+  candidateProfile(@Param('id', new ParseUUIDPipe({ version: '4' })) id: string) {
+    return this.admin.getCandidateProfile(id);
+  }
+
+  @Patch('candidates/:id')
+  updateCandidateProfile(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() dto: UpdateAdminCandidateProfileDto,
+    @Req() request: Request,
+  ) {
+    return this.admin.updateCandidateProfile(user.id, id, dto, request.ip);
+  }
 
   @Get('jobs/pending')
   pendingJobs() { return this.admin.pendingJobs(); }

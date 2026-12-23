@@ -12,6 +12,9 @@ describe('AdminController role boundaries', () => {
     expect(Reflect.getMetadata('karban:roles', AdminController)).toEqual(['admin']);
     expect(rolesFor(AdminController.prototype, 'overview')).toBeUndefined();
     expect(rolesFor(AdminController.prototype, 'pendingJobs')).toBeUndefined();
+    expect(rolesFor(AdminController.prototype, 'candidates')).toBeUndefined();
+    expect(rolesFor(AdminController.prototype, 'candidateProfile')).toBeUndefined();
+    expect(rolesFor(AdminController.prototype, 'updateCandidateProfile')).toBeUndefined();
     expect(rolesFor(AdminController.prototype, 'pendingCompanies')).toBeUndefined();
     expect(rolesFor(AdminController.prototype, 'reports')).toBeUndefined();
   });

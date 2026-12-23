@@ -1,8 +1,8 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
-import { and, asc, count, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
 import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
-import { auditLogs, candidateProfiles, companies, companyMembers, jobs, messages, notifications, privateFiles, refreshSessions, reportAppeals, reports, userRoles, users } from '../database/schema.js';
+import { auditLogs, candidateProfiles, companies, companyMembers, jobs, messages, notifications, privateFiles, refreshSessions, reportAppeals, reports, userRoles, users, candidateSkills, skills } from '../database/schema.js';
 import { PrivateFilesService } from '../storage/private-files.service.js';
 import type { ReviewJobDto } from './dto/review-job.dto.js';
 import type { ReviewCompanyDto } from './dto/review-company.dto.js';
@@ -25,6 +25,147 @@ export class AdminService {
       pendingJobs: pendingJobs.total,
       pendingCompanies: pendingCompanies.total,
     };
+  }
+
+  async listCandidateProfiles(search = '', limit = 25, offset = 0) {
+    const parsedLimit = Number.isFinite(limit) ? Math.trunc(limit) : 25;
+    const parsedOffset = Number.isFinite(offset) ? Math.trunc(offset) : 0;
+    const safeLimit = Math.min(100, Math.max(1, parsedLimit || 25));
+    const safeOffset = Math.min(1_000_000, Math.max(0, parsedOffset));
+    const normalizedSearch = search.normalize('NFKC').trim().slice(0, 120);
+    const filter = normalizedSearch
+      ? or(
+          ilike(candidateProfiles.fullName, `%${normalizedSearch}%`),
+          ilike(users.email, `%${normalizedSearch}%`),
+          ilike(candidateProfiles.city, `%${normalizedSearch}%`),
+        )
+      : undefined;
+    const [items, totalRows] = await Promise.all([
+      this.db.select({
+        userId: candidateProfiles.userId,
+        fullName: candidateProfiles.fullName,
+        headline: candidateProfiles.headline,
+        city: candidateProfiles.city,
+        province: candidateProfiles.province,
+        isPublic: candidateProfiles.isPublic,
+        moderationHiddenAt: candidateProfiles.moderationHiddenAt,
+        email: users.email,
+        phone: users.phone,
+        accountStatus: users.status,
+        updatedAt: candidateProfiles.updatedAt,
+      }).from(candidateProfiles)
+        .innerJoin(users, eq(candidateProfiles.userId, users.id))
+        .where(filter)
+        .orderBy(desc(candidateProfiles.updatedAt), asc(candidateProfiles.userId))
+        .limit(safeLimit)
+        .offset(safeOffset),
+      this.db.select({ total: count() }).from(candidateProfiles)
+        .innerJoin(users, eq(candidateProfiles.userId, users.id))
+        .where(filter),
+    ]);
+    return { items, total: totalRows[0]?.total ?? 0, limit: safeLimit, offset: safeOffset };
+  }
+
+  async getCandidateProfile(userId: string) {
+    const [profile] = await this.db.select({
+      userId: candidateProfiles.userId,
+      fullName: candidateProfiles.fullName,
+      headline: candidateProfiles.headline,
+      bio: candidateProfiles.bio,
+      city: candidateProfiles.city,
+      province: candidateProfiles.province,
+      experienceYears: candidateProfiles.experienceYears,
+      expectedSalaryMinRial: candidateProfiles.expectedSalaryMinRial,
+      expectedSalaryMaxRial: candidateProfiles.expectedSalaryMaxRial,
+      shareResumeWithEmployers: candidateProfiles.shareResumeWithEmployers,
+      isPublic: candidateProfiles.isPublic,
+      moderationHiddenAt: candidateProfiles.moderationHiddenAt,
+      moderationHiddenByUserId: candidateProfiles.moderationHiddenByUserId,
+      email: users.email,
+      phone: users.phone,
+      accountStatus: users.status,
+      createdAt: candidateProfiles.createdAt,
+      updatedAt: candidateProfiles.updatedAt,
+    }).from(candidateProfiles)
+      .innerJoin(users, eq(candidateProfiles.userId, users.id))
+      .where(eq(candidateProfiles.userId, userId)).limit(1);
+    if (!profile) throw new NotFoundException('پروفایل کارجو پیدا نشد.');
+    const profileSkills = await this.db.select({
+      id: skills.id,
+      name: skills.name,
+      proficiency: candidateSkills.proficiency,
+      yearsExperience: candidateSkills.yearsExperience,
+    }).from(candidateSkills)
+      .innerJoin(skills, eq(candidateSkills.skillId, skills.id))
+      .where(eq(candidateSkills.candidateId, userId));
+    return { ...profile, skills: profileSkills };
+  }
+
+  async updateCandidateProfile(adminId: string, userId: string, input: {
+    fullName?: string;
+    headline?: string;
+    bio?: string;
+    city?: string;
+    province?: string;
+    experienceYears?: number;
+    expectedSalaryMinRial?: number | null;
+    expectedSalaryMaxRial?: number | null;
+  }, ipAddress?: string) {
+    const changedFields = Object.keys(input).filter((key) => input[key as keyof typeof input] !== undefined).sort();
+    if (changedFields.length === 0) throw new BadRequestException('حداقل یک فیلد برای ویرایش ارسال کنید.');
+    if (input.fullName !== undefined && input.fullName.normalize('NFKC').trim().length < 2) {
+      throw new BadRequestException('نام و نام خانوادگی باید دست‌کم دو نویسه داشته باشد.');
+    }
+    for (const field of ['expectedSalaryMinRial', 'expectedSalaryMaxRial'] as const) {
+      const value = input[field];
+      if (value !== undefined && value !== null && !Number.isSafeInteger(value)) {
+        throw new BadRequestException('مبلغ حقوق باید یک عدد صحیح امن باشد.');
+      }
+    }
+    if (input.expectedSalaryMinRial != null && input.expectedSalaryMaxRial != null
+      && input.expectedSalaryMaxRial < input.expectedSalaryMinRial) {
+      throw new BadRequestException('حداکثر حقوق نمی‌تواند کمتر از حداقل حقوق باشد.');
+    }
+
+    await this.db.transaction(async (tx) => {
+      const [current] = await tx.select({
+        expectedSalaryMinRial: candidateProfiles.expectedSalaryMinRial,
+        expectedSalaryMaxRial: candidateProfiles.expectedSalaryMaxRial,
+      }).from(candidateProfiles)
+        .where(eq(candidateProfiles.userId, userId)).for('update').limit(1);
+      if (!current) throw new NotFoundException('پروفایل کارجو پیدا نشد.');
+
+      const nextMin = input.expectedSalaryMinRial !== undefined ? input.expectedSalaryMinRial : current.expectedSalaryMinRial;
+      const nextMax = input.expectedSalaryMaxRial !== undefined ? input.expectedSalaryMaxRial : current.expectedSalaryMaxRial;
+      if (nextMin !== null && nextMax !== null && nextMax < nextMin) {
+        throw new BadRequestException('حداکثر حقوق نمی‌تواند کمتر از حداقل حقوق باشد.');
+      }
+
+      const updates = {
+        ...(input.fullName !== undefined ? { fullName: input.fullName.normalize('NFKC').trim() } : {}),
+        ...(input.headline !== undefined ? { headline: input.headline.normalize('NFKC').trim() || null } : {}),
+        ...(input.bio !== undefined ? { bio: input.bio.normalize('NFKC').trim() || null } : {}),
+        ...(input.city !== undefined ? { city: input.city.normalize('NFKC').trim() || null } : {}),
+        ...(input.province !== undefined ? { province: input.province.normalize('NFKC').trim() || null } : {}),
+        ...(input.experienceYears !== undefined ? { experienceYears: input.experienceYears } : {}),
+        ...(input.expectedSalaryMinRial !== undefined ? { expectedSalaryMinRial: input.expectedSalaryMinRial } : {}),
+        ...(input.expectedSalaryMaxRial !== undefined ? { expectedSalaryMaxRial: input.expectedSalaryMaxRial } : {}),
+        updatedAt: new Date(),
+      };
+      const [updated] = await tx.update(candidateProfiles).set(updates)
+        .where(eq(candidateProfiles.userId, userId)).returning({ userId: candidateProfiles.userId });
+      if (!updated) throw new NotFoundException('پروفایل کارجو پیدا نشد.');
+
+      await tx.insert(auditLogs).values({
+        actorUserId: adminId,
+        action: 'candidate_profile.admin_updated',
+        entityType: 'candidate_profile',
+        entityId: userId,
+        metadata: { changedFields },
+        ipAddress,
+      });
+    });
+    return this.getCandidateProfile(userId);
   }
 
   async pendingJobs() {

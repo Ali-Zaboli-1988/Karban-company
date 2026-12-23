@@ -42,7 +42,7 @@
 |---|---|
 | API lint | موفق؛ صفر خطا و هشدار |
 | Web lint | موفق |
-| Unit tests | ۲۳۱ تست موفق و ۱ تست skip در ۳۶ فایل؛ lint و build کامل موفق |
+| Unit tests | ۲۳۴ تست موفق و ۱ تست skip در ۳۶ فایل؛ lint و build کامل موفق |
 | Password reset smoke | موفق؛ token یک‌بارمصرف، جایگزینی hash، ابطال همه نشست‌ها و رد token تکراری |
 | API build | موفق |
 | Web production build | موفق |
@@ -51,6 +51,7 @@
 | npm audit | صفر آسیب‌پذیری گزارش‌شده |
 | API readiness | در توسعه PostgreSQL؛ در Production سلامت PostgreSQL، S3 و ClamAV را کنترل می‌کند |
 | Marketplace smoke test | موفق؛ شامل فعال‌سازی نقش دوم، جداسازی نشست‌ها، refresh replay و گردش کامل marketplace |
+| Admin candidate profile management | API و پنل ادمین برای جستجو، مشاهده و ویرایش اطلاعات اصلی پروفایل؛ ثبت Audit Log؛ بدون نیاز به تأیید انتشار و بدون امکان تغییر وضعیت نظارتی از مسیر ویرایش |
 | انتشار آگهی فقط برای شرکت تأییدشده | اصلاح شد؛ فهرست، جزئیات، پیشنهادها، ذخیره و ثبت درخواست همگی وضعیت شرکت را کنترل می‌کنند؛ آزمون HTTP موفق |
 | Migration 0005 | موفق؛ backfill تمام نقش‌های قبلی و active role نشست‌ها، بدون کاربر فاقد نقش |
 | Migration 0006 | موفق؛ جدول توکن‌های بازیابی گذرواژه |

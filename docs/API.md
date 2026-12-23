@@ -44,7 +44,7 @@ Body: { email, password }
 - GET/PATCH /candidates/me
 - PUT /candidates/me/skills — { skillIds: string[] }
 
-نمایش عمومی پروفایل پیش‌فرض false است. حقوق مورد انتظار و اطلاعات خصوصی نباید در endpoint عمومی قرار بگیرند.
+نمایش عمومی پروفایل پیش‌فرض false است و کارجو خودش درباره عمومی‌کردن آن تصمیم می‌گیرد؛ انتشار پروفایل نیازمند تأیید ادمین نیست. حقوق مورد انتظار و اطلاعات خصوصی نباید در endpoint عمومی قرار بگیرند.
 
 ## Company
 
@@ -122,6 +122,9 @@ submitted → viewed → shortlisted → interview → offered → hired
 ## Admin
 
 - GET /admin/overview
+- GET /admin/candidates?search=&limit=1..100&offset=0..1000000 — فهرست صفحه‌بندی‌شده پروفایل‌ها برای ادمین؛ جستجو در نام، ایمیل و شهر
+- GET /admin/candidates/:id — جزئیات پروفایل و مهارت‌ها؛ اطلاعات تماس فقط در مسیر محافظت‌شده ادمین
+- PATCH /admin/candidates/:id — ویرایش نام، عنوان، معرفی، شهر، استان، سابقه و بازه حقوق مورد انتظار؛ هر تغییر در audit_logs با شناسه ادمین و نام فیلدهای تغییرکرده ثبت می‌شود. این endpoint اجازه تغییر وضعیت انتشار، محدودیت نظارتی، رضایت رزومه یا حساب کاربر را نمی‌دهد.
 - GET /admin/taxonomy/categories — همه دسته‌ها، شامل موارد غیرفعال
 - POST /admin/taxonomy/categories — { name, slug, parentId?, sortOrder? }
 - PATCH /admin/taxonomy/categories/:id — { name?, slug?, sortOrder?, isActive? }

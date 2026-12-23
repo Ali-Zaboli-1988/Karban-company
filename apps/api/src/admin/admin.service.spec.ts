@@ -324,3 +324,35 @@ describe('AdminService job review concurrency', () => {
     expect(harness.insert).not.toHaveBeenCalled();
   });
 });
+
+
+describe('AdminService candidate profile editing safeguards', () => {
+  it('rejects an empty update without opening a transaction', async () => {
+    const transaction = vi.fn();
+    const db = { transaction } as unknown as KarbanDatabase;
+
+    await expect(service(db).updateCandidateProfile('admin-1', 'candidate-1', {}))
+      .rejects.toBeInstanceOf(BadRequestException);
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
+  it('rejects an inverted salary range without opening a transaction', async () => {
+    const transaction = vi.fn();
+    const db = { transaction } as unknown as KarbanDatabase;
+
+    await expect(service(db).updateCandidateProfile('admin-1', 'candidate-1', {
+      expectedSalaryMinRial: 20_000,
+      expectedSalaryMaxRial: 10_000,
+    })).rejects.toBeInstanceOf(BadRequestException);
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
+  it('rejects a name that becomes empty after Unicode normalization and trimming', async () => {
+    const transaction = vi.fn();
+    const db = { transaction } as unknown as KarbanDatabase;
+
+    await expect(service(db).updateCandidateProfile('admin-1', 'candidate-1', { fullName: '   ' }))
+      .rejects.toBeInstanceOf(BadRequestException);
+    expect(transaction).not.toHaveBeenCalled();
+  });
+});
