@@ -1,16 +1,17 @@
 # وضعیت اجرایی پروژه کاربان
 
-**آخرین به‌روزرسانی:** ۱۴۰۵/۱۰/۰۲ (پس از CI run #76)
+**آخرین به‌روزرسانی:** ۱۴۰۵/۱۰/۰۳ (پس از CI run `51445076887`)
 **نسخه:** 0.1  
 **محیط توسعه:** Box، مسیر پروژه /workspace
 
-## آخرین وضعیت عملیاتی — ۱۴۰۵/۱۰/۰۲
+## آخرین وضعیت عملیاتی — ۱۴۰۵/۱۰/۰۳
 
-- مخزن روی شاخه `main` و commit `7fed78efb9ca1ca60351c877e9665979c579be63` است؛ در آخرین بررسی، working tree پاک و شاخه با `origin/main` همگام بود.
-- GitHub Actions، اجرای CI شمارهٔ ۸۰ (`51312763408`) را برای همین commit با نتیجهٔ `success` تکمیل کرد؛ همهٔ ۲۴ مرحلهٔ job اصلی موفق بودند، از جمله npm audit، migration/backup/restore، PostgreSQL privacy integration، lint، تست‌های Redis و ClamAV، build، Compose، Nginx و Docker imageها.
-- اتصال شبکه‌ای Box به endpoint آروان از طریق proxy و TLS برقرار است و `HeadBucket` موفق شده است؛ بااین‌حال `PutObject` حتی در تست حداقلی و هر دو prefix مجاز `staging/` و `private/` با HTTP 403 `AccessDenied` رد می‌شود. این نتیجه با سه signing region آزمایش‌شده تغییر نکرده است.
-- bucket خصوصی آروان ساخته شده و policy محدود برای کاربر موقت S3 به آن متصل است؛ اما تا رفع 403، عملیات نوشتن و در نتیجه جریان واقعی upload/copy/delete تأییدشده نیست. هیچ فایل واقعی کاربر یا دادهٔ Production آپلود نشده است.
-- تیکت فنی آروان `22C-32BE7958-00CF` به پشتیبانی انسانی ارجاع شده و آخرین پیام شامل Request ID تشخیصی ارسال شده است؛ وضعیت آخرین مشاهده `In progress` بود و پاسخ کارشناس هنوز دریافت نشده بود.
+- مخزن روی شاخه `main` و commit `44a247a` است؛ تغییرات کد push شده و شاخه با `origin/main` همگام است.
+- GitHub Actions، اجرای CI `51445076887` را برای همین commit با نتیجهٔ `success` تکمیل کرد؛ تمام ۲۴ مرحله موفق بودند، از جمله مهاجرت و تست PostgreSQL، backup/restore، npm audit، lint، تست‌های Redis و ClamAV، build، Compose، Nginx، ساخت هر دو Docker image و اجرای Seed نمایشی همراه audit مالکیت.
+- قابلیت مدیریت اعضای شرکت، دعوت، حذف عضو غیرمالک و انتقال تأییدشدهٔ مالکیت تکمیل شده است. migration `0025_company_single_owner_invariant.sql` قید حداکثر یک مالک و triggerهای deferred برای الزام دقیقاً یک مالک را اضافه می‌کند؛ migration در صورت مشاهدهٔ anomaly تاریخی fail closed می‌شود. وضعیت suspended/ایمیل تأییدنشدهٔ شرکت‌های نمایشی `is_demo=true` به‌دلیل طراحی Seed از بررسی eligibility مالک واقعی مستثناست، اما الزام دقیقاً یک مالک همچنان برقرار است.
+- دیتابیس توسعهٔ محلی Box پس از ممیزی فقط‌خواندنی (۸ شرکت نمایشی، بدون anomaly ساختاری) migration `0025` را با موفقیت اعمال کرد؛ تست PostgreSQL آن نیز موفق شد. اسکریپت Seed اصلاح شد تا user، نقش `employer` در `user_roles`، company و owner را در یک transaction ثبت کند و با triggerهای deferred سازگار باشد. CI این مسیر را روی PostgreSQL تازه اجرا و audit پس از Seed را موفق کرد. audit دیتابیس واقعی مقصد پیش از اجرای Production همچنان الزامی است.
+- bucket خصوصی `karban-company-private-files-20261223` در پنل آروان موجود و در Region ایران مرکزی است؛ فهرست اشیا خالی است. endpoint فعال منطقه `s3.ir-central1.arvanstorage.ir` است. تست قبلی `HeadBucket` موفق و `PutObject` با HTTP 403 `AccessDenied` ناموفق بوده؛ upload واقعی هنوز تأیید نشده است.
+- تیکت آروان `22C-32BE7958-00CF` هنوز `In progress` است. Request ID تشخیصی برای بررسی سمت سرویس ارسال شده و در آخرین مشاهده، پاسخ کارشناس انسانی ثبت نشده بود؛ زمان باقی‌ماندهٔ اعلام‌شده در پنل ۱۵ ساعت از SLA بیست‌وچهارساعته بود.
 - هیچ پرداختی انجام نشده و هیچ استقرار یا migration روی VPS/Production اجرا نشده است. تا موفقیت آزمون end-to-end ذخیره‌سازی و تکمیل پیش‌نیازهای P0، عرضهٔ عمومی مجاز نیست.
 
 
@@ -23,6 +24,7 @@
 - Adapter ارسال ایمیل SMTP؛ ارسال Production تا تنظیم provider غیرفعال است.
 - پروفایل کارجو، مهارت‌ها و نمایش عمومی با پیش‌فرض خصوصی؛ endpoint و صفحهٔ عمومی فقط برای پروفایل فعال، منتشرشده و مخفی‌نشده اضافه شده‌اند. خروجی عمومی حداقلی است و اطلاعات تماس، حقوق و رزومه را افشا نمی‌کند؛ صفحه با UUID مستقیم در دسترس است و فهرست/جستجوی عمومی کارجو هنوز وجود ندارد.
 - پروفایل شرکت و صف تأیید.
+- مدیریت اعضای شرکت: دعوت امن با توکن hash‌شده، فهرست اعضا، حذف عضو غیرمالک با لغو عضویت گفت‌وگوهای استخدامی، و انتقال مالکیت با احراز مجدد مالک فعلی و پذیرش ایمیلی مقصد؛ migration `0025` قید یکتایی مالک و triggerهای deferred برای الزام دقیقاً یک مالک را اعمال می‌کند. audit دیتابیس مقصد پیش از اجرای Production اجباری است.
 - ثبت آگهی، جستجو و فیلتر فارسی، rule-based matching.
 - درخواست استخدام، گردش وضعیت و انصراف.
 - پیام‌رسانی محدود به اعضای گفت‌وگو.
@@ -38,7 +40,7 @@
 - MFA اجباری برای admin/support در Production: TOTP، کلید رمزنگاری AES-256-GCM، challenge کوتاه‌عمر، replay prevention، recovery code یک‌بارمصرف، session binding و script بازیابی اضطراری با revoke تمام نشست‌ها. بازیابی گذرواژه challengeهای MFA استفاده‌نشده را نیز در همان تراکنش باطل می‌کند.
 - Refresh token rotation با تشخیص replay: استفادهٔ مجدد از توکن چرخش‌یافته باعث revoke نشست‌های فعال می‌شود؛ توکن‌های باطل‌شده بدون successor (مانند logout یا password reset) به‌تنهایی باعث revoke نشست‌های جدید نمی‌شوند.
 - Rate limiting توزیع‌شده با Redis و Lua اتمیک اضافه شد؛ شمارنده و block state بین replicaها مشترک است و در صورت اختلال Redis، درخواست fail-closed می‌شود. CI با Redis واقعی آزمون هم‌زمانی و انقضای block را اجرا می‌کند.
-- migration runner توسعه و Production با PostgreSQL advisory lock سریال شده‌اند؛ CI روی PostgreSQL واقعی دو runner هم‌زمان را آزمایش می‌کند و هفده migration را دقیقاً یک‌بار ثبت می‌کند.
+- migration runner توسعه و Production با PostgreSQL advisory lock سریال شده‌اند؛ CI روی PostgreSQL واقعی دو runner هم‌زمان را آزمایش می‌کند و تمام ۲۵ migration موجود را دقیقاً یک‌بار ثبت می‌کند.
 - بازیابی گذرواژه: توکن تصادفی یک‌بارمصرف با hash در DB، اعتبار ۳۰ دقیقه، cooldown درخواست، پاسخ ضد user-enumeration، ایمیل بازیابی و ابطال تمام نشست‌ها پس از تغییر گذرواژه؛ مسیرهای UI بازیابی و تنظیم گذرواژه اضافه شده‌اند.
 - لینک تأیید ایمیل، توکن یک‌بارمصرف را در fragment آدرس (`#token=`) حمل می‌کند تا به‌صورت پیش‌فرض به درخواست HTTP و لاگ‌های URL سرور ارسال نشود؛ صفحهٔ تأیید پس از استخراج، fragment/query را از history پاک می‌کند و برای لینک‌های قدیمی query نیز سازگاری دارد.
 - ذخیره‌سازی فایل خصوصی: APIهای upload intent/complete برای رزومه PDF و مدارک PDF/JPEG/PNG شرکت، URLهای امضاشده کوتاه‌عمر، کلیدهای تصادفی staging/private، بررسی اندازه/MIME/magic bytes/ETag، اسکن stream با ClamAV، hash SHA-256 و صف بازبینی مدارک شرکت.
@@ -54,7 +56,9 @@
 | کنترل | نتیجه |
 |---|---|
 | API lint | موفق؛ صفر خطا و هشدار |
+| API unit tests (Box، ۱۴۰۵/۱۰/۰۳) | ۳۲۸ موفق، ۱ مورد skip؛ ۴۸ فایل تست |
 | Web lint | موفق |
+| GitHub Actions run `51445076887` برای commit `44a247a` | موفق؛ تمام ۲۴ مرحله شامل migration/test PostgreSQL، backup/restore، npm audit، lint، Redis، ClamAV، build، Compose، Nginx، هر دو Docker image و Seed نمایشی + audit مالکیت |
 | Unit tests | ۲۴۹ تست موفق در ۳۷ فایل در GitHub Actions run #76؛ lint و build کامل موفق |
 | Password reset smoke | موفق؛ token یک‌بارمصرف، جایگزینی hash، ابطال همه نشست‌ها و رد token تکراری |
 | API build | موفق |
