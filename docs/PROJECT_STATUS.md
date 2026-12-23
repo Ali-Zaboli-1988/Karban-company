@@ -4,6 +4,16 @@
 **نسخه:** 0.1  
 **محیط توسعه:** Box، مسیر پروژه /workspace
 
+## آخرین وضعیت عملیاتی — ۱۴۰۵/۱۰/۰۲
+
+- مخزن روی شاخه `main` و commit `7fed78efb9ca1ca60351c877e9665979c579be63` است؛ در آخرین بررسی، working tree پاک و شاخه با `origin/main` همگام بود.
+- GitHub Actions، اجرای CI شمارهٔ ۸۰ (`51312763408`) را برای همین commit با نتیجهٔ `success` تکمیل کرد؛ همهٔ ۲۴ مرحلهٔ job اصلی موفق بودند، از جمله npm audit، migration/backup/restore، PostgreSQL privacy integration، lint، تست‌های Redis و ClamAV، build، Compose، Nginx و Docker imageها.
+- اتصال شبکه‌ای Box به endpoint آروان از طریق proxy و TLS برقرار است و `HeadBucket` موفق شده است؛ بااین‌حال `PutObject` حتی در تست حداقلی و هر دو prefix مجاز `staging/` و `private/` با HTTP 403 `AccessDenied` رد می‌شود. این نتیجه با سه signing region آزمایش‌شده تغییر نکرده است.
+- bucket خصوصی آروان ساخته شده و policy محدود برای کاربر موقت S3 به آن متصل است؛ اما تا رفع 403، عملیات نوشتن و در نتیجه جریان واقعی upload/copy/delete تأییدشده نیست. هیچ فایل واقعی کاربر یا دادهٔ Production آپلود نشده است.
+- تیکت فنی آروان `22C-32BE7958-00CF` به پشتیبانی انسانی ارجاع شده و آخرین پیام شامل Request ID تشخیصی ارسال شده است؛ وضعیت آخرین مشاهده `In progress` بود و پاسخ کارشناس هنوز دریافت نشده بود.
+- هیچ پرداختی انجام نشده و هیچ استقرار یا migration روی VPS/Production اجرا نشده است. تا موفقیت آزمون end-to-end ذخیره‌سازی و تکمیل پیش‌نیازهای P0، عرضهٔ عمومی مجاز نیست.
+
+
 ## انجام‌شده
 
 - Monorepo با Next.js و NestJS.
