@@ -240,7 +240,7 @@ jobs:
           CLAMAV_HOST: 127.0.0.1
           CLAMAV_PORT: 3310
           CLAMAV_TIMEOUT_MS: 45000
-        run: npx tsx apps/api/scripts/test-clamav-integration.ts
+        run: npm exec --workspace=apps/api -- tsx scripts/test-clamav-integration.ts
       - run: npm run build
       - run: cp .env.example .env
       - run: docker compose config
