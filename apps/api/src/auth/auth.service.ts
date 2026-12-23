@@ -34,6 +34,7 @@ import type { ResendVerificationDto } from './dto/resend-verification.dto.js';
 import { EmailService } from '../email/email.service.js';
 import type { AppRole } from './roles.decorator.js';
 import type { AccountDeletionProofDto } from './dto/account-deletion-proof.dto.js';
+import type { AccountDeletionRecoveryDto } from './dto/account-deletion-recovery.dto.js';
 
 export const REFRESH_COOKIE = 'karban_refresh';
 const VERIFY_HOURS = 24;
@@ -495,6 +496,28 @@ export class AuthService {
       });
       return cancelled;
     });
+  }
+
+  async cancelAccountDeletionByCredentials(input: AccountDeletionRecoveryDto): Promise<{ message: string }> {
+    const genericMessage = 'اگر اطلاعات معتبر باشد و درخواست حذف فعالی وجود داشته باشد، لغو انجام می‌شود؛ سپس می‌توانید وارد شوید.';
+    const email = normalizeEmail(input.email);
+    const [user] = await this.db.select({ id: users.id })
+      .from(users).where(eq(users.email, email)).limit(1);
+
+    if (!user) {
+      await argon2.verify(DUMMY_PASSWORD_HASH, input.password).catch(() => false);
+      throw new UnauthorizedException(genericMessage);
+    }
+
+    try {
+      await this.cancelAccountDeletion(user.id, input);
+      return { message: genericMessage };
+    } catch (error) {
+      if (error instanceof UnauthorizedException || error instanceof ConflictException) {
+        throw new UnauthorizedException(genericMessage);
+      }
+      throw error;
+    }
   }
 
   private async verifyAccountDeletionProof(

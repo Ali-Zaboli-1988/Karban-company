@@ -94,7 +94,9 @@ describe('AuthController account deletion endpoints', () => {
     }
     expect(throttleFor('requestAccountDeletion', 'THROTTLER:LIMITdefault')).toBe(3);
     expect(throttleFor('cancelAccountDeletion', 'THROTTLER:LIMITdefault')).toBe(3);
+    expect(throttleFor('cancelAccountDeletionByCredentials', 'THROTTLER:LIMITdefault')).toBe(3);
     const handlers = AuthController.prototype as unknown as Record<string, unknown>;
+    expect(Reflect.getMetadata(GUARDS_METADATA, handlers['cancelAccountDeletionByCredentials'])).toBeUndefined();
     const statusHandler = handlers['accountDeletionStatus'];
     const cancelHandler = handlers['cancelAccountDeletion'];
     const requestHandler = handlers['requestAccountDeletion'];
@@ -103,6 +105,15 @@ describe('AuthController account deletion endpoints', () => {
     expect(Reflect.getMetadata('allowDeletionPending', cancelHandler)).toBe(true);
     expect(Reflect.getMetadata('allowDeletionPending', meHandler)).toBe(true);
     expect(Reflect.getMetadata('allowDeletionPending', requestHandler)).toBeUndefined();
+  });
+
+  it('supports credential-based deletion cancellation when the original session is unavailable', async () => {
+    const proof = { email: 'candidate@example.org', password: 'StrongPassword123!', code: '123456' };
+    const cancelAccountDeletionByCredentials = vi.fn(async () => ({ message: 'generic' }));
+    const controller = new AuthController({ cancelAccountDeletionByCredentials } as unknown as AuthService);
+
+    await expect(controller.cancelAccountDeletionByCredentials(proof)).resolves.toEqual({ message: 'generic' });
+    expect(cancelAccountDeletionByCredentials).toHaveBeenCalledWith(proof);
   });
 
   it('returns the authenticated identity for a deletion-pending session through the narrow account-me path', async () => {

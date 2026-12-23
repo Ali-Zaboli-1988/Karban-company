@@ -17,6 +17,7 @@ import { Throttle } from '@nestjs/throttler';
 import { AllowSuspended } from './allow-suspended.decorator.js';
 import { RefreshCookieCsrfGuard } from './refresh-cookie-csrf.guard.js';
 import { AccountDeletionProofDto } from './dto/account-deletion-proof.dto.js';
+import { AccountDeletionRecoveryDto } from './dto/account-deletion-recovery.dto.js';
 import { AllowDeletionPending } from './allow-deletion-pending.decorator.js';
 
 @Controller('auth')
@@ -187,6 +188,13 @@ export class AuthController {
     @Body() dto: AccountDeletionProofDto,
   ) {
     return this.auth.cancelAccountDeletion(user.id, dto);
+  }
+
+  @Post('account-deletion/cancel-by-credentials')
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  cancelAccountDeletionByCredentials(@Body() dto: AccountDeletionRecoveryDto) {
+    return this.auth.cancelAccountDeletionByCredentials(dto);
   }
 
   @Get('appeal-me')

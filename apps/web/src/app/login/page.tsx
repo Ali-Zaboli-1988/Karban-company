@@ -6,6 +6,7 @@ import { useState, type FormEvent } from "react";
 import { useAuth } from "@/lib/auth";
 
 type Stage = "credentials" | "mfa_setup" | "mfa_verify" | "recovery";
+const API = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000/api/v1";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -29,6 +30,10 @@ export default function LoginPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [showDeletionCancel, setShowDeletionCancel] = useState(false);
+  const [deletionCancelCode, setDeletionCancelCode] = useState("");
+  const [deletionCancelRecoveryCode, setDeletionCancelRecoveryCode] = useState("");
+  const [deletionCancelBusy, setDeletionCancelBusy] = useState(false);
 
   async function submitCredentials(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -57,6 +62,39 @@ export default function LoginPage() {
       setError(cause instanceof Error ? cause.message : "ورود ناموفق بود.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function cancelDeletionWithoutSession(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setDeletionCancelBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch(API + "/auth/account-deletion/cancel-by-credentials", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: email.trim(),
+          password,
+          ...(deletionCancelCode.trim() ? { code: deletionCancelCode.trim() } : {}),
+          ...(deletionCancelRecoveryCode.trim() ? { recoveryCode: deletionCancelRecoveryCode.trim() } : {}),
+        }),
+      });
+      const data = await response.json().catch(() => null) as { message?: string | string[] } | null;
+      if (!response.ok) {
+        const raw = data?.message;
+        throw new Error(typeof raw === "string" ? raw : Array.isArray(raw) ? raw.join("، ") : "لغو درخواست انجام نشد.");
+      }
+      setNotice(typeof data?.message === "string" ? data.message : Array.isArray(data?.message) ? data.message.join("، ") : "اگر درخواست حذف فعالی وجود داشته باشد، لغو شده است.");
+      setShowDeletionCancel(false);
+      setDeletionCancelCode("");
+      setDeletionCancelRecoveryCode("");
+      setPassword("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "لغو درخواست حذف ناموفق بود.");
+    } finally {
+      setDeletionCancelBusy(false);
     }
   }
 
@@ -185,6 +223,24 @@ export default function LoginPage() {
                 {busy ? "در حال بررسی..." : "ورود به کاربان"}
               </button>
             </form>
+            <div className="mt-5 border-t border-[#edf1ef] pt-4">
+              {!showDeletionCancel ? <button type="button" onClick={() => { setShowDeletionCancel(true); setError(""); setNotice(""); }} className="w-full text-sm font-semibold text-[#087e78]">به نشست قبلی دسترسی ندارم؛ لغو درخواست حذف حساب</button> : <form onSubmit={(event) => void cancelDeletionWithoutSession(event)} className="space-y-3">
+                <p className="text-sm leading-7 text-[#647780]">برای لغو درخواست از دستگاه یا نشست دیگری، ایمیل، گذرواژه و در صورت فعال‌بودن MFA، کد TOTP یا کد بازیابی را وارد کنید. پاسخ سامانه درباره وجود حساب یا درخواست، اطلاعاتی افشا نمی‌کند.</p>
+                <label className="block text-sm font-semibold">ایمیل حساب
+                  <input required type="email" value={email} onChange={(event) => setEmail(event.target.value)} dir="ltr" autoComplete="username" className="mt-2 w-full rounded-xl border border-[#dfe9e5] px-4 py-3 text-left" />
+                </label>
+                <label className="block text-sm font-semibold">گذرواژه فعلی
+                  <input required type="password" minLength={12} maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} dir="ltr" autoComplete="current-password" className="mt-2 w-full rounded-xl border border-[#dfe9e5] px-4 py-3 text-left" />
+                </label>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <input inputMode="numeric" maxLength={6} value={deletionCancelCode} onChange={(event) => { setDeletionCancelCode(event.target.value.replace(/\D/g, "").slice(0, 6)); setDeletionCancelRecoveryCode(""); }} placeholder="کد TOTP شش‌رقمی" className="w-full rounded-xl border border-[#dfe9e5] px-3 py-3 text-sm" />
+                  <input maxLength={27} value={deletionCancelRecoveryCode} onChange={(event) => { setDeletionCancelRecoveryCode(event.target.value.toUpperCase().slice(0, 27)); setDeletionCancelCode(""); }} placeholder="یا کد بازیابی MFA" className="w-full rounded-xl border border-[#dfe9e5] px-3 py-3 text-sm" />
+                </div>
+                <label className="flex items-start gap-2 text-xs leading-6 text-[#647780]"><input required type="checkbox" className="mt-1" /> تأیید می‌کنم که لغو درخواست، پروفایل کارجو را خودکار عمومی نمی‌کند.</label>
+                <button disabled={deletionCancelBusy} className="btn btn-primary w-full py-3">{deletionCancelBusy ? "در حال لغو..." : "تأیید و لغو درخواست حذف"}</button>
+                <button type="button" onClick={() => setShowDeletionCancel(false)} className="w-full py-2 text-sm font-semibold text-[#647780]">بازگشت به ورود</button>
+              </form>}
+            </div>
             <div className="mt-7 border-t border-[#edf1ef] pt-5 text-center text-sm text-[#647780]">
               حساب نداری؟{" "}
               <Link href="/register" className="font-bold text-[#087e78]">
