@@ -188,7 +188,7 @@ jobs:
           NODE
           target_url="postgresql://karban:KarbanCI_Password_2026_OnlyForTests@127.0.0.1:5432/karban_restore_ci"
           docker run --rm --network host -e SOURCE_DATABASE_URL="$DATABASE_URL" postgres:17-alpine psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE karban_restore_ci"
-          docker run --rm -i --network host -e DATABASE_URL="$target_url" postgres:17-alpine sh -ec 'pg_restore --no-owner --no-acl --exit-on-error --dbname="$DATABASE_URL"' < "$backup_dir/karban-ci-restored.dump"
+          docker run --rm -i --network host -e DATABASE_URL="$target_url" postgres:17-alpine sh -ec 'cat > /tmp/karban-ci-restored.dump && pg_restore --no-owner --no-acl --exit-on-error --dbname="$DATABASE_URL" /tmp/karban-ci-restored.dump' < "$backup_dir/karban-ci-restored.dump"
           docker run --rm --network host -e SOURCE_DATABASE_URL="$DATABASE_URL" -e DATABASE_URL="$target_url" postgres:17-alpine sh -s <<'SCRIPT'
           set -eu
           restored_probe=$(psql "$DATABASE_URL" -XAt -v ON_ERROR_STOP=1 -c "SELECT payload FROM public.ci_backup_restore_probe WHERE id = 1")
