@@ -17,7 +17,11 @@ export function createBackupConfig({ restore = false } = {}) {
   if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket)) {
     throw new Error('BACKUP_S3_BUCKET is not a valid S3 bucket name.');
   }
-  if (bucket === process.env.S3_BUCKET?.trim()) {
+  const appFilesBucket = required('BACKUP_APP_FILES_BUCKET');
+  if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(appFilesBucket)) {
+    throw new Error('BACKUP_APP_FILES_BUCKET must match the configured application S3 bucket name.');
+  }
+  if (bucket === appFilesBucket) {
     throw new Error('Database backups must use a dedicated bucket, separate from the application file bucket.');
   }
 

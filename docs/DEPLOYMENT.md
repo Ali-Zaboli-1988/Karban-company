@@ -153,7 +153,7 @@ npm run db:seed -w apps/api
 openssl rand -hex 32
 ~~~
 
-4. مقادیر `BACKUP_S3_ENDPOINT`، `BACKUP_S3_REGION`، `BACKUP_S3_BUCKET`، `BACKUP_S3_ACCESS_KEY_ID`، `BACKUP_S3_SECRET_ACCESS_KEY`، `BACKUP_S3_FORCE_PATH_STYLE`، `BACKUP_S3_PREFIX`، `BACKUP_ENCRYPTION_KEY` و `BACKUP_ENCRYPTION_KEY_ID` را در فایل خارج از Repository مانند `/etc/karban/backup.env` قرار دهید. دسترسی فایل فقط برای root باشد:
+4. مقادیر `BACKUP_S3_ENDPOINT`، `BACKUP_S3_REGION`، `BACKUP_S3_BUCKET`، `BACKUP_APP_FILES_BUCKET` (دقیقاً برابر مقدار `S3_BUCKET` در `.env`)، `BACKUP_S3_ACCESS_KEY_ID`، `BACKUP_S3_SECRET_ACCESS_KEY`، `BACKUP_S3_FORCE_PATH_STYLE`، `BACKUP_S3_PREFIX`، `BACKUP_ENCRYPTION_KEY` و `BACKUP_ENCRYPTION_KEY_ID` را در فایل خارج از Repository مانند `/etc/karban/backup.env` قرار دهید. دسترسی فایل فقط برای root باشد:
 
 ~~~bash
 sudo install -d -m 0700 /etc/karban
@@ -188,15 +188,15 @@ sudo systemctl status karban-backup.service
 sudo systemctl list-timers karban-backup.timer
 ~~~
 
-Timer روزانه ساعت ۰۱:۳۰ به وقت محلی سرور با حداکثر ۱۵ دقیقه تأخیر تصادفی اجرا می‌شود و اجرای ازدست‌رفته پس از روشن‌شدن مجدد سرور را جبران می‌کند. سرویس با root اجرا می‌شود تا به Docker socket دسترسی داشته باشد؛ عضویت در گروه `docker` نیز عملاً دسترسی root-equivalent است. دسترسی به unit و فایل `/etc/karban/backup.env` را محدود کنید. لاگ اجرا با `journalctl -u karban-backup.service` قابل بررسی است.
+Timer روزانه ساعت ۰۱:۳۰ به وقت محلی سرور با حداکثر ۱۵ دقیقه تأخیر تصادفی اجرا می‌شود و اجرای ازدست‌رفته پس از روشن‌شدن مجدد سرور را جبران می‌کند. سرویس با اولویت CPU/I/O پایین و timeout دو ساعته اجرا می‌شود. سرویس با root اجرا می‌شود تا به Docker socket دسترسی داشته باشد؛ عضویت در گروه `docker` نیز عملاً دسترسی root-equivalent است. دسترسی به unit و فایل `/etc/karban/backup.env` را محدود کنید. لاگ اجرا با `journalctl -u karban-backup.service` قابل بررسی است.
 
 ### Restore آزمایشی در دیتابیس جدا
 
-ابتدا نام دقیق object را از پنل/provider بردارید. فایل `/etc/karban/restore.env` را با دو متغیر `BACKUP_RESTORE_S3_ACCESS_KEY_ID` و `BACKUP_RESTORE_S3_SECRET_ACCESS_KEY` (credential فقط-خواندنی) و با permission `0600` آماده کنید. اگر backup با کلید قدیمی‌تری ساخته شده، `BACKUP_ENCRYPTION_KEY` و `BACKUP_ENCRYPTION_KEY_ID` متناظر را نیز در همین فایل قرار دهید؛ فایل دوم مقادیر فایل اول را override می‌کند. سپس با همان `BACKUP_ENCRYPTION_KEY_ID` و کلید متناظر، نام یک دیتابیس تازه با پیشوند `karban_restore_` تعیین کنید:
+ابتدا نام دقیق object را از پنل/provider بردارید. فایل `/etc/karban/restore.env` را با permission `0600` بسازید (برای نمونه با `sudo install -m 0600 /dev/null /etc/karban/restore.env`) و دو متغیر `BACKUP_RESTORE_S3_ACCESS_KEY_ID` و `BACKUP_RESTORE_S3_SECRET_ACCESS_KEY` (credential فقط-خواندنی) را در آن قرار دهید. اگر backup با کلید قدیمی‌تری ساخته شده، `BACKUP_ENCRYPTION_KEY` و `BACKUP_ENCRYPTION_KEY_ID` متناظر را نیز در همین فایل قرار دهید؛ فایل دوم مقادیر فایل اول را override می‌کند. سپس با همان `BACKUP_ENCRYPTION_KEY_ID` و کلید متناظر، نام یک دیتابیس تازه با پیشوند `karban_restore_` تعیین کنید:
 
 ~~~bash
 cd /opt/karban
-sudo BACKUP_RESTORE_CONFIRM=RESTORE_TO_SEPARATE_DATABASE \
+sudo env BACKUP_RESTORE_CONFIRM=RESTORE_TO_SEPARATE_DATABASE \
   BACKUP_RESTORE_DATABASE=karban_restore_YYYYMMDD \
   BACKUP_OBJECT_KEY='karban/database/YYYY/MM/DD/backup-name.dump.krbk' \
   /usr/bin/node --env-file=/etc/karban/backup.env --env-file=/etc/karban/restore.env apps/api/scripts/restore-postgres-backup.mjs

@@ -12,6 +12,10 @@ ExecStart=/usr/bin/node /opt/karban/apps/api/scripts/backup-postgres.mjs
 UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
+TimeoutStartSec=2h
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
 ProtectSystem=full
 ProtectHome=true
 

@@ -5,7 +5,7 @@ const names = [
   'BACKUP_S3_ENDPOINT', 'BACKUP_S3_BUCKET', 'BACKUP_S3_ACCESS_KEY_ID',
   'BACKUP_S3_SECRET_ACCESS_KEY', 'BACKUP_S3_PREFIX', 'BACKUP_ENCRYPTION_KEY',
   'BACKUP_ENCRYPTION_KEY_ID', 'BACKUP_S3_REGION', 'BACKUP_S3_FORCE_PATH_STYLE', 'S3_BUCKET',
-  'BACKUP_RESTORE_S3_ACCESS_KEY_ID', 'BACKUP_RESTORE_S3_SECRET_ACCESS_KEY',
+  'BACKUP_RESTORE_S3_ACCESS_KEY_ID', 'BACKUP_RESTORE_S3_SECRET_ACCESS_KEY', 'BACKUP_APP_FILES_BUCKET',
 ];
 const original = new Map(names.map((name) => [name, process.env[name]]));
 
@@ -22,7 +22,7 @@ function configure(overrides = {}) {
     BACKUP_ENCRYPTION_KEY_ID: 'backup-key-test-01',
     BACKUP_S3_REGION: 'auto',
     BACKUP_S3_FORCE_PATH_STYLE: 'true',
-    S3_BUCKET: 'karban-user-files',
+    BACKUP_APP_FILES_BUCKET: 'karban-user-files',
     ...overrides,
   });
 }
