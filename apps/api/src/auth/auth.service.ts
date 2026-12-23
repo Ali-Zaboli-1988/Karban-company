@@ -155,28 +155,36 @@ export class AuthService {
 
   async resendVerification(input: ResendVerificationDto): Promise<{ message: string; devVerificationToken?: string }> {
     const email = normalizeEmail(input.email);
-    const [user] = await this.db.select({
-      id: users.id,
-      status: users.status,
-      emailVerifiedAt: users.emailVerifiedAt,
-    }).from(users).where(eq(users.email, email)).limit(1);
+    const [user] = await this.db.select({ id: users.id })
+      .from(users).where(eq(users.email, email)).limit(1);
 
-    if (!user || user.status !== 'pending' || user.emailVerifiedAt) {
+    if (!user) {
       return { message: 'اگر حساب نیازمند تأیید باشد، پیوند جدید ارسال خواهد شد.' };
     }
 
     const rawToken = randomBytes(32).toString('base64url');
-    await this.db.transaction(async (tx) => {
+    const created = await this.db.transaction(async (tx) => {
+      const [account] = await tx.select({
+        status: users.status,
+        emailVerifiedAt: users.emailVerifiedAt,
+      }).from(users).where(eq(users.id, user.id)).for('update').limit(1);
+      if (!account || account.status !== 'pending' || account.emailVerifiedAt) return false;
+
+      const now = new Date();
       await tx.update(emailVerificationTokens)
-        .set({ consumedAt: new Date() })
+        .set({ consumedAt: now })
         .where(and(eq(emailVerificationTokens.userId, user.id), isNull(emailVerificationTokens.consumedAt)));
       await tx.insert(emailVerificationTokens).values({
         userId: user.id,
         tokenHash: sha256(rawToken),
-        expiresAt: new Date(Date.now() + VERIFY_HOURS * 60 * 60 * 1000),
+        expiresAt: new Date(now.getTime() + VERIFY_HOURS * 60 * 60 * 1000),
       });
+      return true;
     });
 
+    if (!created) {
+      return { message: 'اگر حساب نیازمند تأیید باشد، پیوند جدید ارسال خواهد شد.' };
+    }
     if (this.isDevelopmentMode()) {
       return {
         message: 'پیوند آزمایشی جدید صادر شد.',
@@ -197,49 +205,73 @@ export class AuthService {
     if (!record) throw new UnauthorizedException('پیوند تأیید نامعتبر یا منقضی شده است.');
 
     await this.db.transaction(async (tx) => {
+      const [account] = await tx.select({
+        status: users.status,
+        emailVerifiedAt: users.emailVerifiedAt,
+      }).from(users).where(eq(users.id, record.userId)).for('update').limit(1);
+      if (!account || account.status !== 'pending' || account.emailVerifiedAt) {
+        throw new UnauthorizedException('حساب برای تأیید ایمیل در دسترس نیست.');
+      }
+
+      const now = new Date();
       const [consumed] = await tx.update(emailVerificationTokens)
-        .set({ consumedAt: new Date() })
-        .where(and(eq(emailVerificationTokens.id, record.id), isNull(emailVerificationTokens.consumedAt)))
+        .set({ consumedAt: now })
+        .where(and(
+          eq(emailVerificationTokens.id, record.id),
+          eq(emailVerificationTokens.userId, record.userId),
+          isNull(emailVerificationTokens.consumedAt),
+          gt(emailVerificationTokens.expiresAt, now),
+        ))
         .returning({ id: emailVerificationTokens.id });
-      if (!consumed) throw new UnauthorizedException('این پیوند قبلاً استفاده شده است.');
-      await tx.update(users)
-        .set({ status: 'active', emailVerifiedAt: new Date(), updatedAt: new Date() })
-        .where(eq(users.id, record.userId));
+      if (!consumed) throw new UnauthorizedException('این پیوند قبلاً استفاده شده یا منقضی شده است.');
+
+      const [updatedUser] = await tx.update(users)
+        .set({ status: 'active', emailVerifiedAt: now, updatedAt: now })
+        .where(and(
+          eq(users.id, record.userId),
+          eq(users.status, 'pending'),
+          isNull(users.emailVerifiedAt),
+        ))
+        .returning({ id: users.id });
+      if (!updatedUser) throw new UnauthorizedException('حساب برای تأیید ایمیل در دسترس نیست.');
     });
     return { message: 'ایمیل با موفقیت تأیید شد. اکنون می‌توانید وارد شوید.' };
   }
 
   async requestPasswordReset(input: { email: string }): Promise<{ message: string; devResetToken?: string }> {
     const email = normalizeEmail(input.email);
-    const [user] = await this.db.select({
-      id: users.id,
-      status: users.status,
-      emailVerifiedAt: users.emailVerifiedAt,
-    }).from(users).where(eq(users.email, email)).limit(1);
-
-    if (!user || user.status !== 'active' || !user.emailVerifiedAt) {
-      return { message: GENERIC_RESET_MESSAGE };
-    }
-
-    const cooldownSince = new Date(Date.now() - RESET_REQUEST_COOLDOWN_MS);
-    const [recentRequest] = await this.db.select({ id: passwordResetTokens.id })
-      .from(passwordResetTokens)
-      .where(and(eq(passwordResetTokens.userId, user.id), gt(passwordResetTokens.createdAt, cooldownSince)))
-      .limit(1);
-    if (recentRequest) return { message: GENERIC_RESET_MESSAGE };
+    const [user] = await this.db.select({ id: users.id })
+      .from(users).where(eq(users.email, email)).limit(1);
+    if (!user) return { message: GENERIC_RESET_MESSAGE };
 
     const rawToken = randomBytes(32).toString('base64url');
-    await this.db.transaction(async (tx) => {
+    const created = await this.db.transaction(async (tx) => {
+      const [account] = await tx.select({
+        status: users.status,
+        emailVerifiedAt: users.emailVerifiedAt,
+      }).from(users).where(eq(users.id, user.id)).for('update').limit(1);
+      if (!account || account.status !== 'active' || !account.emailVerifiedAt) return false;
+
+      const cooldownSince = new Date(Date.now() - RESET_REQUEST_COOLDOWN_MS);
+      const [recentRequest] = await tx.select({ id: passwordResetTokens.id })
+        .from(passwordResetTokens)
+        .where(and(eq(passwordResetTokens.userId, user.id), gt(passwordResetTokens.createdAt, cooldownSince)))
+        .limit(1);
+      if (recentRequest) return false;
+
+      const now = new Date();
       await tx.update(passwordResetTokens)
-        .set({ consumedAt: new Date() })
+        .set({ consumedAt: now })
         .where(and(eq(passwordResetTokens.userId, user.id), isNull(passwordResetTokens.consumedAt)));
       await tx.insert(passwordResetTokens).values({
         userId: user.id,
         tokenHash: sha256(rawToken),
-        expiresAt: new Date(Date.now() + RESET_MINUTES * 60 * 1000),
+        expiresAt: new Date(now.getTime() + RESET_MINUTES * 60 * 1000),
       });
+      return true;
     });
 
+    if (!created) return { message: GENERIC_RESET_MESSAGE };
     if (this.isDevelopmentMode()) {
       return { message: GENERIC_RESET_MESSAGE, devResetToken: rawToken };
     }
@@ -273,6 +305,14 @@ export class AuthService {
     const now = new Date();
 
     await this.db.transaction(async (tx) => {
+      const [account] = await tx.select({
+        status: users.status,
+        emailVerifiedAt: users.emailVerifiedAt,
+      }).from(users).where(eq(users.id, record.userId)).for('update').limit(1);
+      if (!account || account.status !== 'active' || !account.emailVerifiedAt) {
+        throw new UnauthorizedException('حساب برای بازیابی در دسترس نیست.');
+      }
+
       const [consumed] = await tx.update(passwordResetTokens)
         .set({ consumedAt: now })
         .where(and(

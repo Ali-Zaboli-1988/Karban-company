@@ -665,6 +665,29 @@ describe('AuthService privileged MFA flow', () => {
     expect(harness.state.audit.some((row) => row.action === 'auth.password_reset')).toBe(true);
   });
 
+  it('does not reset the password or consume a reset token for a suspended account', async () => {
+    const resetToken = 'suspended-account-reset-token';
+    const originalPasswordHash = adminUser().passwordHash;
+    const harness = createHarness({
+      user: { ...adminUser(), status: 'suspended' },
+      roles: [{ role: 'admin' }],
+      resetTokens: [{
+        id: 'suspended-reset-1',
+        userId: 'admin-1',
+        tokenHash: createHash('sha256').update(resetToken).digest('hex'),
+        expiresAt: new Date(Date.now() + 60_000),
+        consumedAt: null,
+      }],
+    });
+
+    await expect(service(harness.db).resetPassword(resetToken, 'New-Strong-Password-42'))
+      .rejects.toBeInstanceOf(UnauthorizedException);
+
+    expect(harness.state.user.status).toBe('suspended');
+    expect(harness.state.user.passwordHash).toBe(originalPasswordHash);
+    expect(harness.state.resetTokens[0]?.consumedAt).toBeNull();
+  });
+
   it('locks an enrollment challenge after five invalid TOTP attempts', async () => {
     const harness = createHarness({
       user: adminUser(),
