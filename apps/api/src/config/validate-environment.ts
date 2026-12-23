@@ -199,6 +199,10 @@ export function validateEnvironment<T extends Environment>(input: T): T {
   validateStrongSecret(input, 'JWT_ACCESS_SECRET');
   validateStrongSecret(input, 'POSTGRES_PASSWORD');
   validateStrongSecret(input, 'REDIS_PASSWORD');
+  const refreshTokenTtlDays = Number(input.REFRESH_TOKEN_TTL_DAYS ?? 30);
+  if (!Number.isSafeInteger(refreshTokenTtlDays) || refreshTokenTtlDays < 1 || refreshTokenTtlDays > 365) {
+    throw new Error('REFRESH_TOKEN_TTL_DAYS must be an integer between 1 and 365.');
+  }
   validateRedisUrl(input);
   const mfaEncryptionKey = requiredString(input, 'MFA_ENCRYPTION_KEY');
   if (!/^[a-fA-F0-9]{64}$/.test(mfaEncryptionKey)) {

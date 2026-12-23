@@ -36,6 +36,20 @@ describe('production environment validation', () => {
     expect(validateEnvironment(test)).toBe(test);
   });
 
+  it('requires a bounded integer refresh-token lifetime in production', () => {
+    for (const value of ['0', '-1', '1.5', '366', 'NaN']) {
+      const environment = validProductionEnvironment();
+      environment.REFRESH_TOKEN_TTL_DAYS = value;
+      expect(() => validateEnvironment(environment)).toThrow(
+        'REFRESH_TOKEN_TTL_DAYS must be an integer between 1 and 365.',
+      );
+    }
+
+    const valid = validProductionEnvironment();
+    valid.REFRESH_TOKEN_TTL_DAYS = '45';
+    expect(validateEnvironment(valid)).toBe(valid);
+  });
+
   it('rejects weak access-token secrets', () => {
     const environment = validProductionEnvironment();
     environment.JWT_ACCESS_SECRET = 'short-secret';

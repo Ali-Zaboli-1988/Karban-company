@@ -452,6 +452,14 @@ export class AuthService {
     };
   }
 
+  getRefreshTokenTtlMs(): number {
+    const days = Number(this.config.get('REFRESH_TOKEN_TTL_DAYS', 30));
+    if (!Number.isSafeInteger(days) || days < 1 || days > 365) {
+      throw new Error('REFRESH_TOKEN_TTL_DAYS must be an integer between 1 and 365.');
+    }
+    return days * 24 * 60 * 60 * 1000;
+  }
+
   private async insertLoginSession(
     tx: AuthTransaction,
     userId: string,
@@ -460,8 +468,7 @@ export class AuthService {
     mfaVerifiedAt?: Date,
   ): Promise<{ sessionId: string; refreshToken: string }> {
     const refreshToken = randomBytes(48).toString('base64url');
-    const expiresAt = new Date(Date.now() +
-      Number(this.config.get('REFRESH_TOKEN_TTL_DAYS', 30)) * 24 * 60 * 60 * 1000);
+    const expiresAt = new Date(Date.now() + this.getRefreshTokenTtlMs());
     const [session] = await tx.insert(refreshSessions).values({
       userId,
       activeRole,
@@ -825,7 +832,7 @@ export class AuthService {
     }
 
     const nextToken = randomBytes(48).toString('base64url');
-    const nextExpiry = new Date(Date.now() + Number(this.config.get('REFRESH_TOKEN_TTL_DAYS', 30)) * 24 * 60 * 60 * 1000);
+    const nextExpiry = new Date(Date.now() + this.getRefreshTokenTtlMs());
     let rotated = false;
     let nextSessionId: string | undefined;
     await this.db.transaction(async (tx) => {

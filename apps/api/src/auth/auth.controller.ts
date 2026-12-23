@@ -181,7 +181,7 @@ export class AuthController {
   private setRefreshCookie(response: Response, token: string): void {
     response.cookie(REFRESH_COOKIE, token, {
       ...this.cookieOptions(),
-      maxAge: 30 * 24 * 60 * 60 * 1000,
+      maxAge: this.auth.getRefreshTokenTtlMs(),
     });
   }
 

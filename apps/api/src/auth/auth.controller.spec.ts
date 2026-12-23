@@ -49,6 +49,7 @@ describe('AuthController MFA login cookie handling', () => {
 
   it('sets a fresh refresh cookie only after a normal login succeeds', async () => {
     const auth = {
+      getRefreshTokenTtlMs: vi.fn(() => 30 * 24 * 60 * 60 * 1000),
       login: vi.fn(async () => ({
         accessToken: 'access-token',
         refreshToken: 'refresh-token',
@@ -73,7 +74,11 @@ describe('AuthController MFA login cookie handling', () => {
     expect(cookie).toHaveBeenCalledWith(
       REFRESH_COOKIE,
       'refresh-token',
-      expect.objectContaining({ httpOnly: true, sameSite: 'strict' }),
+      expect.objectContaining({
+        httpOnly: true,
+        sameSite: 'strict',
+        maxAge: 30 * 24 * 60 * 60 * 1000,
+      }),
     );
     expect(clearCookie).not.toHaveBeenCalled();
   });
