@@ -57,6 +57,7 @@ export class AuthController {
   }
 
   @Post('login')
+  @UseGuards(RefreshCookieCsrfGuard)
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)
   async login(@Body() dto: LoginDto, @Req() request: Request, @Res({ passthrough: true }) response: Response) {
@@ -80,6 +81,7 @@ export class AuthController {
   }
 
   @Post('mfa/enable')
+  @UseGuards(RefreshCookieCsrfGuard)
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)
   async completeMfaSetup(
@@ -100,6 +102,7 @@ export class AuthController {
   }
 
   @Post('mfa/verify')
+  @UseGuards(RefreshCookieCsrfGuard)
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)
   async verifyMfa(

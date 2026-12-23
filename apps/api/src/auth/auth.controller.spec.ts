@@ -81,8 +81,8 @@ describe('AuthController MFA login cookie handling', () => {
 
 
 describe('AuthController refresh-cookie CSRF protection', () => {
-  it('protects refresh and logout with the strict Origin allowlist guard', () => {
-    for (const method of ['refresh', 'logout']) {
+  it('protects every endpoint that sets, rotates, or clears the refresh cookie', () => {
+    for (const method of ['login', 'completeMfaSetup', 'verifyMfa', 'refresh', 'logout']) {
       const handler = (AuthController.prototype as unknown as Record<string, unknown>)[method];
       expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toContain(RefreshCookieCsrfGuard);
     }
