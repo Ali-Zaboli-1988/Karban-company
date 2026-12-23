@@ -6,7 +6,7 @@ import type { KarbanDatabase } from '../database/database.module.js';
 import { auditLogs, emailVerificationTokens, passwordResetTokens, users } from '../database/schema.js';
 import { AuthService } from './auth.service.js';
 
-describe('AuthService email verification', () => {
+describe('AuthService email verification and password recovery', () => {
   it('serializes concurrent password-reset requests and enforces cooldown under the user lock', async () => {
     const account = {
       id: 'active-user-1',
@@ -172,6 +172,72 @@ describe('AuthService email verification', () => {
     expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1);
     expect(resetTokens.every((token) => token.consumedAt instanceof Date)).toBe(true);
     expect(account.passwordHash).not.toBe('old-password-hash');
+  });
+
+  it('rolls back token consumption when the conditional account activation updates no row', async () => {
+    const rawToken = 'rollback-verification-token';
+    const tokenRecord = {
+      id: 'verification-rollback-1',
+      userId: 'pending-user-1',
+      tokenHash: createHash('sha256').update(rawToken).digest('hex'),
+      expiresAt: new Date(Date.now() + 60_000),
+      consumedAt: null as Date | null,
+    };
+    const account = { status: 'pending', emailVerifiedAt: null as Date | null };
+
+    function select() {
+      let table: unknown;
+      const builder = {
+        from(nextTable: unknown) { table = nextTable; return builder; },
+        where() { return builder; },
+        for() { return builder; },
+        limit: async () => table === emailVerificationTokens ? [tokenRecord] : table === users ? [account] : [],
+      };
+      return builder;
+    }
+
+    const tx = {
+      select,
+      update(table: unknown) {
+        let values: Record<string, unknown> = {};
+        const builder = {
+          set(nextValues: Record<string, unknown>) { values = nextValues; return builder; },
+          where() {
+            return {
+              returning: async () => {
+                if (table === emailVerificationTokens) {
+                  Object.assign(tokenRecord, values);
+                  return [{ id: tokenRecord.id }];
+                }
+                return [];
+              },
+            };
+          },
+        };
+        return builder;
+      },
+    };
+    const db = {
+      select,
+      transaction: async (callback: (transaction: unknown) => Promise<unknown>) => {
+        try {
+          return await callback(tx);
+        } catch (error) {
+          tokenRecord.consumedAt = null;
+          account.status = 'pending';
+          account.emailVerifiedAt = null;
+          throw error;
+        }
+      },
+    } as unknown as KarbanDatabase;
+    const config = { get: (_key: string, fallback?: string) => fallback } as ConfigService;
+    const service = new AuthService(db, {} as JwtService, config, {} as never);
+
+    await expect(service.verifyEmail(rawToken)).rejects.toBeInstanceOf(UnauthorizedException);
+
+    expect(tokenRecord.consumedAt).toBeNull();
+    expect(account.status).toBe('pending');
+    expect(account.emailVerifiedAt).toBeNull();
   });
 
   it('does not activate a suspended account or consume its valid verification token', async () => {
