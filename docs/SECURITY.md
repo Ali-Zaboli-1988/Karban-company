@@ -34,6 +34,7 @@
 - UUID parsing در مسیرهای حساس.
 - Rate limit برای ثبت‌نام، ورود، verify، پیام، گزارش و تیکت.
 - Helmet و CORS با origin مشخص.
+- API از Helmet با تنظیمات پیش‌فرض استفاده می‌کند؛ در لایهٔ Web/Nginx هنوز Content-Security-Policy صریح تنظیم نشده است. پیش از فعال‌سازی CSP باید منابع واقعی اسکریپت، style، تصویر، فونت و اتصال‌ها inventory شوند؛ ابتدا `Content-Security-Policy-Report-Only` و بررسی گزارش‌ها، سپس enforce با سیاست حداقلی و بدون `unsafe-eval`.
 - SQL parameterization از طریق Drizzle.
 - Audit log برای اقدامات مدیریتی.
 - Candidate profile private by default.
