@@ -65,7 +65,7 @@
 
 ## کنترل‌های ضروری پیش از Production
 - HTTPS اجباری، HSTS پس از فعال‌سازی TLS و cookie Secure.
-- refresh cookie با `HttpOnly`، `Secure` در Production، `SameSite=Strict` و path محدود تنظیم می‌شود؛ با این حال endpointهای cookie-authenticated یعنی `refresh` و `logout` هنوز کنترل صریح `Origin`/CSRF ندارند. پیش از Production باید دفاع تکمیلی در برابر درخواست‌های cross-origin هم‌سایت (مانند زیردامنهٔ آلوده) اضافه و با تست integration پوشش داده شود؛ `COOKIE_DOMAIN` نیز باید host-only باقی بماند مگر دامنهٔ مشترک مشخص و اعتبارسنجی شده باشد.
+- refresh cookie با `HttpOnly`، `Secure` در Production، `SameSite=Strict` و path محدود تنظیم می‌شود. endpointهای cookie-authenticated یعنی `refresh` و `logout` علاوه بر این، با guard مستقل Origin محافظت می‌شوند: هدر باید موجود و دقیقاً عضو allowlist تعریف‌شده در `WEB_ORIGIN` باشد؛ مقدار `null`، Origin مفقود، نامعتبر یا زیردامنهٔ غیرمجاز رد می‌شود. این کنترل دفاع تکمیلی در برابر درخواست‌های cross-origin هم‌سایت است. `COOKIE_DOMAIN` باید host-only باقی بماند مگر دامنهٔ مشترک مشخص و اعتبارسنجی شده باشد. تست‌های guard و اتصال آن به هر دو endpoint وجود دارد.
 - API و Web داخل container با UID غیر-root اجرا می‌شوند؛ `no-new-privileges` و حذف Linux capabilities غیرضروری فعال است. root filesystem مربوط به API و migration read-only است و فقط `/tmp` محدود writable می‌ماند.
 - در Production، startup validation secretهای قوی و بدون placeholder، تطابق گذرواژه `DATABASE_URL` با `POSTGRES_PASSWORD`، عدم استفاده از loopback، originهای HTTPS و SMTP معتبر را الزامی می‌کند. `WEB_PUBLIC_URL` باید یکی از `WEB_ORIGIN`ها باشد.
 - SMTP در حالت STARTTLS، TLS را اجباری می‌کند و حداقل TLS 1.2 را می‌پذیرد؛ implicit TLS نیز برای providerهایی که `SMTP_SECURE=true` دارند فعال است.

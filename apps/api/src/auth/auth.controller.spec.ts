@@ -1,4 +1,6 @@
 import type { Request, Response } from 'express';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { RefreshCookieCsrfGuard } from './refresh-cookie-csrf.guard.js';
 import { REFRESH_COOKIE, AuthService } from './auth.service.js';
 import { AuthController } from './auth.controller.js';
 
@@ -74,5 +76,15 @@ describe('AuthController MFA login cookie handling', () => {
       expect.objectContaining({ httpOnly: true, sameSite: 'strict' }),
     );
     expect(clearCookie).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('AuthController refresh-cookie CSRF protection', () => {
+  it('protects refresh and logout with the strict Origin allowlist guard', () => {
+    for (const method of ['refresh', 'logout']) {
+      const handler = (AuthController.prototype as unknown as Record<string, unknown>)[method];
+      expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toContain(RefreshCookieCsrfGuard);
+    }
   });
 });

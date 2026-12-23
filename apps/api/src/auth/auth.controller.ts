@@ -15,6 +15,7 @@ import { JwtAuthGuard } from './jwt-auth.guard.js';
 import { CurrentUser, type AuthenticatedUser } from './current-user.decorator.js';
 import { Throttle } from '@nestjs/throttler';
 import { AllowSuspended } from './allow-suspended.decorator.js';
+import { RefreshCookieCsrfGuard } from './refresh-cookie-csrf.guard.js';
 
 @Controller('auth')
 export class AuthController {
@@ -120,6 +121,7 @@ export class AuthController {
   }
 
   @Post('refresh')
+  @UseGuards(RefreshCookieCsrfGuard)
   @HttpCode(HttpStatus.OK)
   async refresh(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
     const token = request.cookies?.[REFRESH_COOKIE] as string | undefined;
@@ -143,6 +145,7 @@ export class AuthController {
   }
 
   @Post('logout')
+  @UseGuards(RefreshCookieCsrfGuard)
   @HttpCode(HttpStatus.NO_CONTENT)
   async logout(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
     await this.auth.logout(request.cookies?.[REFRESH_COOKIE] as string | undefined);
