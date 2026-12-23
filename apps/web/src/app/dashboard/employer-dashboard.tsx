@@ -24,6 +24,7 @@ type EmployerStats = {
 type Applicant = { id: string; status: string; coverLetter: string | null; candidateId: string; candidateName: string; headline: string | null; city: string | null; experienceYears: number; canDownloadResume: boolean; conversationId: string | null };
 type EmployerAppointment = { id: string; applicationId: string; candidateId: string; scheduledAt: string; durationMinutes: number; mode: string; location: string | null; meetingUrl: string | null; note: string | null; status: string; jobTitle: string; candidateName: string; candidateCity: string | null };
 type CompanyInvitation = { id: string; email: string; memberRole: "recruiter" | "viewer"; status: string; expiresAt: string; createdAt: string; acceptedAt: string | null; revokedAt: string | null };
+type CompanyMember = { userId: string; email: string; memberRole: string; userStatus: string; joinedAt: string };
 const jobStatus: Record<string, string> = { draft: "پیش‌نویس", pending_review: "در انتظار بازبینی", published: "منتشرشده", paused: "متوقف", closed: "بسته", rejected: "ردشده", expired: "منقضی" };
 const applicationStatusLabels: Record<string, string> = { submitted: "ارسال‌شده", viewed: "مشاهده‌شده", shortlisted: "انتخاب اولیه", interview: "مصاحبه", offered: "پیشنهاد همکاری", hired: "استخدام‌شده", rejected: "ردشده", withdrawn: "انصراف" };
 
@@ -45,6 +46,7 @@ export function EmployerDashboard({ token }: { token: string }) {
   const [applicants, setApplicants] = useState<Applicant[]>([]);
   const [appointments, setAppointments] = useState<EmployerAppointment[]>([]);
   const [invitations, setInvitations] = useState<CompanyInvitation[]>([]);
+  const [members, setMembers] = useState<CompanyMember[]>([]);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<"recruiter" | "viewer">("recruiter");
   const [inviteBusy, setInviteBusy] = useState(false);
@@ -78,11 +80,12 @@ export function EmployerDashboard({ token }: { token: string }) {
       setCompany(companyData);
       const canManageHiring = companyData.memberRole === "owner" || companyData.memberRole === "recruiter";
       const isOwner = companyData.memberRole === "owner";
-      const [documentsRes, statsRes, appointmentsRes, invitationsRes] = await Promise.all([
+      const [documentsRes, statsRes, appointmentsRes, invitationsRes, membersRes] = await Promise.all([
         isOwner ? fetch(API + "/companies/me/documents", { headers }) : Promise.resolve(null),
         fetch(API + "/employer/dashboard/stats", { headers }),
         canManageHiring ? fetch(API + "/employer/appointments", { headers }) : Promise.resolve(null),
         isOwner ? fetch(API + "/companies/me/invitations", { headers }) : Promise.resolve(null),
+        isOwner ? fetch(API + "/companies/me/members", { headers }) : Promise.resolve(null),
       ]);
       const optionalErrors: string[] = [];
       if (documentsRes?.ok) setCompanyDocuments(await documentsRes.json() as CompanyDocument[]);
@@ -102,9 +105,14 @@ export function EmployerDashboard({ token }: { token: string }) {
         setInvitations([]);
         if (invitationsRes) optionalErrors.push("دریافت دعوت‌های شرکت ناموفق بود.");
       }
+      if (membersRes?.ok) setMembers(await membersRes.json() as CompanyMember[]);
+      else {
+        setMembers([]);
+        if (membersRes) optionalErrors.push("دریافت اعضای شرکت ناموفق بود.");
+      }
       if (optionalErrors.length) setError(optionalErrors.join(" "));
     } else if (companyRes.status !== 404) throw new Error("دریافت اطلاعات شرکت ناموفق بود.");
-    else { setCompany(null); setCompanyDocuments([]); setStats(null); setAppointments([]); setInvitations([]); }
+    else { setCompany(null); setCompanyDocuments([]); setStats(null); setAppointments([]); setInvitations([]); setMembers([]); }
     if (jobsRes.ok) setJobs(await jobsRes.json() as Job[]);
     if (skillsRes.ok) setSkills(await skillsRes.json() as Skill[]);
     if (categoriesRes.ok) setCategories(await categoriesRes.json() as Category[]);
@@ -203,6 +211,19 @@ export function EmployerDashboard({ token }: { token: string }) {
       await load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "لغو دعوت‌نامه ناموفق بود.");
+    } finally { setInviteBusy(false); }
+  }
+
+  async function removeMember(userId: string) {
+    setInviteBusy(true); setError(""); setMessage("");
+    try {
+      const response = await fetch(API + "/companies/me/members/" + userId, { method: "DELETE", headers });
+      const data = await response.json() as { message?: string; conversationMembershipsRevoked?: number };
+      if (!response.ok) throw new Error(data.message ?? "حذف عضو شرکت ناموفق بود.");
+      setMessage("عضویت لغو شد؛ دسترسی او به گفت‌وگوهای استخدامی شرکت نیز بسته شد.");
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "حذف عضو شرکت ناموفق بود.");
     } finally { setInviteBusy(false); }
   }
 
@@ -317,6 +338,18 @@ export function EmployerDashboard({ token }: { token: string }) {
             {isPending && <button type="button" disabled={inviteBusy} onClick={() => void revokeInvitation(invitation.id)} className="rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 disabled:opacity-40">لغو دعوت</button>}
           </div>;
         })}{invitations.length === 0 && <p className="text-sm text-[#819096]">هنوز دعوتی برای این شرکت ثبت نشده است.</p>}</div>
+      </section>}
+      {isOwner && <section className="mt-6 rounded-2xl border border-[#e5edeb] bg-white p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-extrabold">اعضای شرکت</h2><p className="mt-1 text-xs text-[#819096]">حذف عضو، دسترسی او به گفت‌وگوهای استخدامی این شرکت را نیز لغو می‌کند؛ پیام‌ها و سوابق استخدامی حفظ می‌شوند.</p></div><span className="text-xs text-[#647780]">{members.length} عضو</span></div>
+        {members.filter((member) => member.memberRole === "owner").length !== 1 && <p role="alert" className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-800">تعداد مالکان این شرکت با سیاست مالک یگانه سازگار نیست. حذف اعضا تا ممیزی داده‌ها مسدود است.</p>}
+        <div className="mt-4 space-y-2">{members.map((member) => {
+          const roleLabel = member.memberRole === "owner" ? "مالک" : member.memberRole === "recruiter" ? "کارشناس استخدام" : member.memberRole === "viewer" ? "مشاهده‌گر" : "نقش نامعتبر";
+          const canRemove = (member.memberRole === "recruiter" || member.memberRole === "viewer") && members.filter((item) => item.memberRole === "owner").length === 1;
+          return <div key={member.userId} className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#f7faf9] p-3">
+            <div><div className="text-sm font-semibold" dir="ltr">{member.email}</div><div className="mt-1 text-xs text-[#647780]">{roleLabel} · {member.userStatus === "active" ? "فعال" : member.userStatus === "suspended" ? "تعلیق‌شده" : member.userStatus} · عضویت از {new Date(member.joinedAt).toLocaleDateString("fa-IR")}</div></div>
+            {canRemove && <button type="button" disabled={inviteBusy} onClick={() => void removeMember(member.userId)} className="rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 disabled:opacity-40">حذف عضو</button>}
+          </div>;
+        })}{members.length === 0 && <p className="text-sm text-[#819096]">عضوی برای نمایش وجود ندارد.</p>}</div>
       </section>}
       {stats && <section className="mt-6 rounded-2xl border border-[#e5edeb] bg-white p-6">
         <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-extrabold">آمار استخدام</h2><p className="mt-1 text-xs text-[#819096]">تجمیع آگهی‌ها، بازدیدها و درخواست‌های استخدام شرکت</p></div><span className="text-xs text-[#647780]">به‌روزرسانی با بارگذاری داشبورد</span></div>

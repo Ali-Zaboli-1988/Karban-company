@@ -8,6 +8,7 @@ import { RolesGuard } from '../auth/roles.guard.js';
 import { CreateCompanyDto } from './dto/create-company.dto.js';
 import { CompaniesService } from './companies.service.js';
 import { CompanyInvitationsService } from './company-invitations.service.js';
+import { CompanyMembersService } from './company-members.service.js';
 import { PrivateFilesService } from '../storage/private-files.service.js';
 import { CreatePrivateUploadDto } from '../storage/dto/create-private-upload.dto.js';
 
@@ -60,6 +61,7 @@ export class CompaniesController {
     private readonly companies: CompaniesService,
     private readonly privateFiles: PrivateFilesService,
     private readonly invitations: CompanyInvitationsService,
+    private readonly members: CompanyMembersService,
   ) {}
 
   @Post()
@@ -96,6 +98,20 @@ export class CompaniesController {
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   acceptInvitation(@CurrentUser() user: AuthenticatedUser, @Body() dto: AcceptCompanyInvitationDto) {
     return this.invitations.accept(user.id, dto.token);
+  }
+
+  @Get('me/members')
+  listMembers(@CurrentUser() user: AuthenticatedUser) {
+    return this.members.list(user.id);
+  }
+
+  @Delete('me/members/:userId')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  removeMember(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('userId', new ParseUUIDPipe({ version: '4' })) userId: string,
+  ) {
+    return this.members.remove(user.id, userId);
   }
 
   @Post('me/documents/upload-intent')

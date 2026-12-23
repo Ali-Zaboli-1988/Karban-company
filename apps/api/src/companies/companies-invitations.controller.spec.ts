@@ -4,6 +4,7 @@ import { RolesGuard } from '../auth/roles.guard.js';
 import { ROLES_KEY } from '../auth/roles.decorator.js';
 import { CompaniesController } from './companies.controller.js';
 import { CompanyInvitationsService } from './company-invitations.service.js';
+import { CompanyMembersService } from './company-members.service.js';
 
 function metadataFor(method: string, key: string): unknown {
   const handler = (CompaniesController.prototype as unknown as Record<string, unknown>)[method];
@@ -22,6 +23,7 @@ describe('CompaniesController company invitations', () => {
     expect(metadataFor('createInvitation', 'THROTTLER:TTLdefault')).toBe(60_000);
     expect(metadataFor('revokeInvitation', 'THROTTLER:LIMITdefault')).toBe(10);
     expect(metadataFor('acceptInvitation', 'THROTTLER:LIMITdefault')).toBe(5);
+    expect(metadataFor('removeMember', 'THROTTLER:LIMITdefault')).toBe(5);
   });
 
   it('delegates invitation actions using only the authenticated user identity and validated input', async () => {
@@ -29,8 +31,11 @@ describe('CompaniesController company invitations', () => {
     const create = vi.fn(async () => ({ id: 'invitation-1' }));
     const revoke = vi.fn(async () => ({ id: 'invitation-1', status: 'revoked' }));
     const accept = vi.fn(async () => ({ companyId: 'company-1', memberRole: 'viewer' }));
+    const listMembers = vi.fn(async () => []);
+    const removeMember = vi.fn(async () => ({ userId: 'member-1', status: 'removed' }));
     const invitations = { list, create, revoke, accept } as unknown as CompanyInvitationsService;
-    const controller = new CompaniesController({} as never, {} as never, invitations);
+    const members = { list: listMembers, remove: removeMember } as unknown as CompanyMembersService;
+    const controller = new CompaniesController({} as never, {} as never, invitations, members);
     const user = { id: 'owner-1' } as never;
 
     await expect(controller.listInvitations(user)).resolves.toEqual([]);
@@ -42,10 +47,15 @@ describe('CompaniesController company invitations', () => {
       .resolves.toEqual({ id: 'invitation-1', status: 'revoked' });
     await expect(controller.acceptInvitation(user, { token: 'x'.repeat(43) }))
       .resolves.toEqual({ companyId: 'company-1', memberRole: 'viewer' });
+    await expect(controller.listMembers(user)).resolves.toEqual([]);
+    await expect(controller.removeMember(user, '22222222-2222-4222-8222-222222222222'))
+      .resolves.toEqual({ userId: 'member-1', status: 'removed' });
 
     expect(list).toHaveBeenCalledWith('owner-1');
     expect(create).toHaveBeenCalledWith('owner-1', 'person@example.test', 'viewer');
     expect(revoke).toHaveBeenCalledWith('owner-1', '11111111-1111-4111-8111-111111111111');
     expect(accept).toHaveBeenCalledWith('owner-1', 'x'.repeat(43));
+    expect(listMembers).toHaveBeenCalledWith('owner-1');
+    expect(removeMember).toHaveBeenCalledWith('owner-1', '22222222-2222-4222-8222-222222222222');
   });
 });

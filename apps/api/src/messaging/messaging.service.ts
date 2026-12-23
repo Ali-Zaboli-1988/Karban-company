@@ -28,38 +28,44 @@ export class MessagingService {
       .orderBy(desc(conversations.createdAt));
   }
 
-  private async assertMember(userId: string, conversationId: string) {
-    const [membership] = await this.db.select({ conversationId: conversationMembers.conversationId })
-      .from(conversationMembers)
-      .where(and(
-        eq(conversationMembers.conversationId, conversationId),
-        eq(conversationMembers.userId, userId),
-      )).limit(1);
-    if (!membership) throw new ForbiddenException('به این گفت‌وگو دسترسی ندارید.');
-  }
-
   async listMessages(userId: string, conversationId: string) {
-    await this.assertMember(userId, conversationId);
-    const rows = await this.db.select({
-      id: messages.id,
-      senderId: messages.senderId,
-      body: sql<string>`CASE WHEN ${messages.moderationHiddenAt} IS NOT NULL THEN 'این پیام توسط ناظر مخفی شده است.' ELSE ${messages.body} END`,
-      createdAt: messages.createdAt,
-      readAt: messages.readAt,
-      moderationHiddenAt: messages.moderationHiddenAt,
-    }).from(messages)
-      .where(eq(messages.conversationId, conversationId))
-      .orderBy(desc(messages.createdAt))
-      .limit(100);
-    return rows.reverse();
+    return this.db.transaction(async (tx) => {
+      const [membership] = await tx.select({ conversationId: conversationMembers.conversationId })
+        .from(conversationMembers)
+        .where(and(
+          eq(conversationMembers.conversationId, conversationId),
+          eq(conversationMembers.userId, userId),
+        )).for('share').limit(1);
+      if (!membership) throw new ForbiddenException('به این گفت‌وگو دسترسی ندارید.');
+
+      const rows = await tx.select({
+        id: messages.id,
+        senderId: messages.senderId,
+        body: sql<string>`CASE WHEN ${messages.moderationHiddenAt} IS NOT NULL THEN 'این پیام توسط ناظر مخفی شده است.' ELSE ${messages.body} END`,
+        createdAt: messages.createdAt,
+        readAt: messages.readAt,
+        moderationHiddenAt: messages.moderationHiddenAt,
+      }).from(messages)
+        .where(eq(messages.conversationId, conversationId))
+        .orderBy(desc(messages.createdAt))
+        .limit(100);
+      return rows.reverse();
+    });
   }
 
   async send(userId: string, conversationId: string, body: string) {
-    await this.assertMember(userId, conversationId);
     const cleanBody = body.trim();
     if (!cleanBody) throw new BadRequestException('متن پیام خالی است.');
 
     return this.db.transaction(async (tx) => {
+      const [membership] = await tx.select({ conversationId: conversationMembers.conversationId })
+        .from(conversationMembers)
+        .where(and(
+          eq(conversationMembers.conversationId, conversationId),
+          eq(conversationMembers.userId, userId),
+        )).for('share').limit(1);
+      if (!membership) throw new ForbiddenException('به این گفت‌وگو دسترسی ندارید.');
+
       const [message] = await tx.insert(messages).values({
         conversationId,
         senderId: userId,
@@ -89,12 +95,12 @@ export class MessagingService {
   }
 
   async markRead(userId: string, conversationId: string) {
-    await this.assertMember(userId, conversationId);
-    await this.db.update(conversationMembers).set({ lastReadAt: new Date() })
+    const [updated] = await this.db.update(conversationMembers).set({ lastReadAt: new Date() })
       .where(and(
         eq(conversationMembers.conversationId, conversationId),
         eq(conversationMembers.userId, userId),
-      ));
+      )).returning({ conversationId: conversationMembers.conversationId });
+    if (!updated) throw new ForbiddenException('به این گفت‌وگو دسترسی ندارید.');
     return { read: true };
   }
 }

@@ -238,6 +238,12 @@ jobs:
         run: |
           node --check apps/api/scripts/test-company-invitations-migration.mjs
           node apps/api/scripts/test-company-invitations-migration.mjs
+      - name: Verify company ownership preflight audit
+        env:
+          DATABASE_URL: postgresql://karban:KarbanCI_Password_2026_OnlyForTests@127.0.0.1:5432/karban_ci
+        run: |
+          node --check apps/api/scripts/audit-company-ownership.mjs
+          node apps/api/scripts/audit-company-ownership.mjs
       - name: Verify company moderation report retention migration
         env:
           DATABASE_URL: postgresql://karban:KarbanCI_Password_2026_OnlyForTests@127.0.0.1:5432/karban_ci
