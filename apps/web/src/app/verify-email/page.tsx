@@ -14,9 +14,14 @@ export default function VerifyEmailPage() {
   const [verified, setVerified] = useState(false);
 
   useEffect(() => {
+    const fragmentToken = new URLSearchParams(window.location.hash.slice(1)).get("token");
+    // Keep compatibility with verification links sent before fragment-based tokens.
     const queryToken = new URLSearchParams(window.location.search).get("token");
-    if (queryToken) {
-      void Promise.resolve().then(() => verify(queryToken));
+    const verificationToken = fragmentToken ?? queryToken;
+    if (verificationToken) {
+      // Remove the one-time credential from browser history before making the API request.
+      window.history.replaceState(null, "", window.location.pathname);
+      void Promise.resolve().then(() => verify(verificationToken));
     }
   }, []);
 

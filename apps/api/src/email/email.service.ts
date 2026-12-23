@@ -40,7 +40,7 @@ export class EmailService {
   async sendVerification(to: string, token: string): Promise<void> {
     const { from, transporter } = this.createTransporter();
     const baseUrl = this.baseUrl();
-    const verificationUrl = baseUrl.replace(/\/$/, '') + '/verify-email?token=' + encodeURIComponent(token);
+    const verificationUrl = baseUrl.replace(/\/$/, '') + '/verify-email#token=' + encodeURIComponent(token);
     await transporter.sendMail({
       from,
       to,

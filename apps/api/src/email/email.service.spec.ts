@@ -55,6 +55,10 @@ describe('EmailService SMTP transport security', () => {
       },
     }));
     expect(transportMocks.sendMail).toHaveBeenCalledOnce();
+    const message = transportMocks.sendMail.mock.calls[0]?.[0] as { text: string; html: string };
+    expect(message.text).toContain('https://karban-production.com/verify-email#token=one-time-token');
+    expect(message.text).not.toContain('/verify-email?token=');
+    expect(message.html).toContain('/verify-email#token=one-time-token');
   });
 
   it('uses implicit TLS for SMTP providers configured with secure mode', async () => {
