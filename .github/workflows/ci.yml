@@ -143,6 +143,28 @@ jobs:
             await pool.end();
           }
           NODE
+      - name: Verify PostgreSQL backup and restore
+        env:
+          DATABASE_URL: postgresql://karban:KarbanCI_Password_2026_OnlyForTests@127.0.0.1:5432/karban_ci
+        run: |
+          docker run --rm --network host -e DATABASE_URL="$DATABASE_URL" postgres:17-alpine sh -s <<'SCRIPT'
+          set -eu
+          target_url="postgresql://karban:KarbanCI_Password_2026_OnlyForTests@127.0.0.1:5432/karban_restore_ci"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE TABLE public.ci_backup_restore_probe (id integer PRIMARY KEY, payload text NOT NULL)"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "INSERT INTO public.ci_backup_restore_probe (id, payload) VALUES (1, 'backup-restore-ok')"
+          pg_dump --format=custom --no-owner --no-acl --file=/tmp/karban-ci.dump "$DATABASE_URL"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE karban_restore_ci"
+          pg_restore --no-owner --no-acl --exit-on-error --dbname="$target_url" /tmp/karban-ci.dump
+          restored_probe=$(psql "$target_url" -XAt -v ON_ERROR_STOP=1 -c "SELECT payload FROM public.ci_backup_restore_probe WHERE id = 1")
+          test "$restored_probe" = "backup-restore-ok"
+          source_migrations=$(psql "$DATABASE_URL" -XAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM public.schema_migrations")
+          restored_migrations=$(psql "$target_url" -XAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM public.schema_migrations")
+          test "$source_migrations" = "$restored_migrations"
+          source_tables=$(psql "$DATABASE_URL" -XAt -v ON_ERROR_STOP=1 -c "SELECT string_agg(tablename, '|' ORDER BY tablename) FROM pg_tables WHERE schemaname = 'public'")
+          restored_tables=$(psql "$target_url" -XAt -v ON_ERROR_STOP=1 -c "SELECT string_agg(tablename, '|' ORDER BY tablename) FROM pg_tables WHERE schemaname = 'public'")
+          test "$source_tables" = "$restored_tables"
+          echo "PostgreSQL backup/restore passed: probe data, $restored_migrations migrations, and public table inventory verified."
+          SCRIPT
       - name: Verify polymorphic moderation reports migration
         env:
           DATABASE_URL: postgresql://karban:KarbanCI_Password_2026_OnlyForTests@127.0.0.1:5432/karban_ci
