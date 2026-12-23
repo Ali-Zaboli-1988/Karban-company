@@ -38,6 +38,41 @@ async function main() {
        VALUES ($1, $2, 'company', $2, 'ci_retention_probe') RETURNING id`,
       [userId, companyId],
     );
+    const reportId = report.rows[0]?.id;
+    if (typeof reportId !== "string") throw new Error("Could not create company moderation report fixture.");
+
+    await client.query("SAVEPOINT company_delete_probe");
+    let deletionRestricted = false;
+    try {
+      await client.query("DELETE FROM companies WHERE id = $1", [companyId]);
+    } catch (error) {
+      deletionRestricted = typeof error === "object" && error !== null && "code" in error && error.code === "23503";
+    }
+    await client.query("ROLLBACK TO SAVEPOINT company_delete_probe");
+    if (!deletionRestricted) throw new Error("Deleting a company with a retained moderation report was not blocked by its foreign key.");
+
+    const preserved = await client.query(
+      "SELECT r.id, r.target_type, r.target_id, r.company_id FROM reports r WHERE r.id = $1",
+      [reportId],
+    );
+    if (
+      preserved.rowCount !== 1 ||
+      preserved.rows[0]?.target_type !== "company" ||
+      preserved.rows[0]?.target_id !== companyId ||
+      preserved.rows[0]?.company_id !== companyId
+    ) {
+      throw new Error("The company moderation report was not preserved after the rejected deletion.");
+    }
+
+    const constraint = await client.query(
+      `SELECT confdeltype FROM pg_constraint
+       WHERE conrelid = 'reports'::regclass AND conname = 'reports_company_id_fkey'`,
+    );
+    if (constraint.rows[0]?.confdeltype !== "r") {
+      throw new Error("reports_company_id_fkey is not configured with ON DELETE RESTRICT.");
+    }
+
+
     const job = await client.query(
       `INSERT INTO jobs (
         company_id, created_by_user_id, title, slug, normalized_search,
@@ -87,39 +122,6 @@ async function main() {
     );
     if (jobConstraint.rows[0]?.confdeltype !== "r") {
       throw new Error("reports_job_id_fkey is not configured with ON DELETE RESTRICT.");
-    }
-    const reportId = report.rows[0]?.id;
-    if (typeof reportId !== "string") throw new Error("Could not create company moderation report fixture.");
-
-    await client.query("SAVEPOINT company_delete_probe");
-    let deletionRestricted = false;
-    try {
-      await client.query("DELETE FROM companies WHERE id = $1", [companyId]);
-    } catch (error) {
-      deletionRestricted = typeof error === "object" && error !== null && "code" in error && error.code === "23503";
-    }
-    await client.query("ROLLBACK TO SAVEPOINT company_delete_probe");
-    if (!deletionRestricted) throw new Error("Deleting a company with a retained moderation report was not blocked by its foreign key.");
-
-    const preserved = await client.query(
-      "SELECT r.id, r.target_type, r.target_id, r.company_id FROM reports r WHERE r.id = $1",
-      [reportId],
-    );
-    if (
-      preserved.rowCount !== 1 ||
-      preserved.rows[0]?.target_type !== "company" ||
-      preserved.rows[0]?.target_id !== companyId ||
-      preserved.rows[0]?.company_id !== companyId
-    ) {
-      throw new Error("The company moderation report was not preserved after the rejected deletion.");
-    }
-
-    const constraint = await client.query(
-      `SELECT confdeltype FROM pg_constraint
-       WHERE conrelid = 'reports'::regclass AND conname = 'reports_company_id_fkey'`,
-    );
-    if (constraint.rows[0]?.confdeltype !== "r") {
-      throw new Error("reports_company_id_fkey is not configured with ON DELETE RESTRICT.");
     }
 
     process.stdout.write("Company/job retention migration integration test passed: companies and jobs with moderation reports cannot be deleted, and both reports remain intact.\n");
