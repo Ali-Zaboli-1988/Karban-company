@@ -14,6 +14,7 @@ import type { ListJobsDto } from './dto/list-jobs.dto.js';
 
 export type JobSearchFilters = Pick<ListJobsDto, 'q' | 'city' | 'employmentType' | 'workplaceMode' | 'categoryId' | 'skillId'>;
 import { findSelectableSkills } from '../taxonomy/selectable-skills.js';
+import { assertCompanyPermission } from '../companies/company-authorization.js';
 import { normalizePersian } from '../common/normalize-persian.js';
 export { normalizePersian } from '../common/normalize-persian.js';
 
@@ -30,22 +31,25 @@ export class JobsService {
       input.salaryMaxRial < input.salaryMinRial) {
       throw new BadRequestException('حداکثر حقوق نمی‌تواند کمتر از حداقل حقوق باشد.');
     }
-    const [membership] = await this.db.select({
-      companyId: companyMembers.companyId,
-      companyName: companies.name,
-    }).from(companyMembers)
-      .innerJoin(companies, eq(companyMembers.companyId, companies.id))
-      .where(eq(companyMembers.userId, userId)).limit(1);
-    if (!membership) throw new ForbiddenException('ابتدا پروفایل شرکت خود را ثبت کنید.');
-
     const slug = normalizePersian(input.title).replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 150)
       + '-' + randomBytes(4).toString('hex');
-    const normalizedSearch = normalizePersian([
-      input.title, input.description, input.requirements, input.benefits ?? '',
-      membership.companyName, input.city ?? '', input.province ?? '',
-    ].join(' '));
-
     return this.db.transaction(async (tx) => {
+      const [membership] = await tx.select({
+        companyId: companyMembers.companyId,
+        companyName: companies.name,
+        memberRole: companyMembers.memberRole,
+      }).from(companyMembers)
+        .innerJoin(companies, eq(companyMembers.companyId, companies.id))
+        .where(eq(companyMembers.userId, userId))
+        .for('update')
+        .limit(1);
+      if (!membership) throw new ForbiddenException('ابتدا پروفایل شرکت خود را ثبت کنید.');
+      assertCompanyPermission(membership.memberRole, 'manage_hiring');
+      const normalizedSearch = normalizePersian([
+        input.title, input.description, input.requirements, input.benefits ?? '',
+        membership.companyName, input.city ?? '', input.province ?? '',
+      ].join(' '));
+
       if (input.skillIds?.length) {
         const validSkills = await findSelectableSkills(tx, input.skillIds);
         if (validSkills.length !== input.skillIds.length) throw new BadRequestException('یک یا چند مهارت معتبر نیستند.');

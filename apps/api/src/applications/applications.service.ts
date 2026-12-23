@@ -6,6 +6,7 @@ import {
   applications, candidateProfiles, companies, companyMembers, conversations, interviewAppointments, jobs, notifications,
 } from '../database/schema.js';
 import type { UpdateApplicationStatusDto } from './dto/update-application-status.dto.js';
+import { assertCompanyPermission, hasCompanyPermission } from '../companies/company-authorization.js';
 
 const applicationTransitions: Record<string, string[]> = {
   submitted: ['viewed', 'shortlisted', 'rejected', 'withdrawn'],
@@ -41,9 +42,12 @@ export class ApplicationsService {
   }
 
   async forJob(employerId: string, jobId: string) {
-    const [membership] = await this.db.select({ companyId: companyMembers.companyId })
-      .from(companyMembers).where(eq(companyMembers.userId, employerId)).limit(1);
+    const [membership] = await this.db.select({
+      companyId: companyMembers.companyId,
+      memberRole: companyMembers.memberRole,
+    }).from(companyMembers).where(eq(companyMembers.userId, employerId)).limit(1);
     if (!membership) throw new ForbiddenException();
+    assertCompanyPermission(membership.memberRole, 'read_applicants');
     const [job] = await this.db.select({ id: jobs.id, companyId: jobs.companyId })
       .from(jobs).where(eq(jobs.id, jobId)).limit(1);
     if (!job || job.companyId !== membership.companyId) throw new ForbiddenException('به متقاضیان این آگهی دسترسی ندارید.');
@@ -70,12 +74,16 @@ export class ApplicationsService {
   }
 
   async employerDashboardStats(employerId: string) {
-    const [membership] = await this.db.select({ companyId: companyMembers.companyId })
+    const [membership] = await this.db.select({
+      companyId: companyMembers.companyId,
+      memberRole: companyMembers.memberRole,
+    })
       .from(companyMembers)
       .innerJoin(companies, eq(companyMembers.companyId, companies.id))
       .where(eq(companyMembers.userId, employerId))
       .limit(1);
     if (!membership) throw new NotFoundException('پروفایل شرکت برای این حساب پیدا نشد.');
+    assertCompanyPermission(membership.memberRole, 'read_dashboard');
 
     const [jobStats] = await this.db.select({
       totalJobs: sql<number>`count(*)::int`,
@@ -99,19 +107,21 @@ export class ApplicationsService {
       .where(eq(jobs.companyId, membership.companyId))
       .limit(1);
 
-    const recentApplications = await this.db.select({
-      id: applications.id,
-      status: applications.status,
-      createdAt: applications.createdAt,
-      jobTitle: jobs.title,
-      candidateName: candidateProfiles.fullName,
-      city: candidateProfiles.city,
-    }).from(applications)
-      .innerJoin(jobs, eq(applications.jobId, jobs.id))
-      .innerJoin(candidateProfiles, eq(applications.candidateId, candidateProfiles.userId))
-      .where(eq(jobs.companyId, membership.companyId))
-      .orderBy(desc(applications.createdAt))
-      .limit(5);
+    const recentApplications = hasCompanyPermission(membership.memberRole, 'read_applicants')
+      ? await this.db.select({
+        id: applications.id,
+        status: applications.status,
+        createdAt: applications.createdAt,
+        jobTitle: jobs.title,
+        candidateName: candidateProfiles.fullName,
+        city: candidateProfiles.city,
+      }).from(applications)
+        .innerJoin(jobs, eq(applications.jobId, jobs.id))
+        .innerJoin(candidateProfiles, eq(applications.candidateId, candidateProfiles.userId))
+        .where(eq(jobs.companyId, membership.companyId))
+        .orderBy(desc(applications.createdAt))
+        .limit(5)
+      : [];
 
     const topJobs = await this.db.select({
       id: jobs.id,
@@ -162,11 +172,15 @@ export class ApplicationsService {
         .limit(1);
       if (!record) throw new NotFoundException('درخواست استخدام پیدا نشد.');
 
-      const [membership] = await tx.select({ companyId: companyMembers.companyId })
-        .from(companyMembers).where(eq(companyMembers.userId, employerId)).limit(1);
-      if (!membership || membership.companyId !== record.companyId) {
-        throw new ForbiddenException('اجازه تغییر وضعیت این درخواست را ندارید.');
-      }
+      const [membership] = await tx.select({
+        companyId: companyMembers.companyId,
+        memberRole: companyMembers.memberRole,
+      }).from(companyMembers).where(and(
+        eq(companyMembers.userId, employerId),
+        eq(companyMembers.companyId, record.companyId),
+      )).for('update').limit(1);
+      if (!membership) throw new ForbiddenException('اجازه تغییر وضعیت این درخواست را ندارید.');
+      assertCompanyPermission(membership.memberRole, 'manage_hiring', 'اجازه تغییر وضعیت این درخواست را ندارید.');
 
       if (!canTransitionApplicationStatus(record.currentStatus, input.status)) {
         throw new ConflictException('تغییر وضعیت درخواست با گردش‌کار مجاز سازگار نیست.');

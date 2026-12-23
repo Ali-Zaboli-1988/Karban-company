@@ -80,12 +80,31 @@ describe('application status workflow', () => {
   });
 });
 
+describe('ApplicationsService applicant visibility', () => {
+  it('does not expose applicant details to a company viewer', async () => {
+    const rows = [[{ companyId: 'company-1', memberRole: 'viewer' }]];
+    const select = vi.fn(() => {
+      const result = rows.shift() ?? [];
+      const builder: Record<string, ReturnType<typeof vi.fn>> = {};
+      builder.from = vi.fn(() => builder);
+      builder.where = vi.fn(() => builder);
+      builder.innerJoin = vi.fn(() => builder);
+      builder.limit = vi.fn(async () => result);
+      return builder;
+    });
+    const service = new ApplicationsService({ select } as unknown as KarbanDatabase);
+
+    await expect(service.forJob('viewer-1', 'job-1')).rejects.toBeInstanceOf(ForbiddenException);
+    expect(select).toHaveBeenCalledOnce();
+  });
+});
+
 describe('ApplicationsService concurrent status changes', () => {
   it('locks the application and atomically updates status with a candidate notification', async () => {
     const harness = transactionHarness({
       selectRows: [
         [{ id: 'application-1', candidateId: 'candidate-1', currentStatus: 'submitted', companyId: 'company-1' }],
-        [{ companyId: 'company-1' }],
+        [{ companyId: 'company-1', memberRole: 'owner' }],
       ],
       updateRows: [[{ id: 'application-1' }]],
     });
@@ -96,7 +115,7 @@ describe('ApplicationsService concurrent status changes', () => {
       .resolves.toEqual({ id: 'application-1', status: 'viewed' });
 
     expect(harness.select).toHaveBeenCalledTimes(2);
-    expect(harness.lockModes).toEqual(['update']);
+    expect(harness.lockModes).toEqual(['update', 'update']);
     expect(harness.update).toHaveBeenCalledOnce();
     expect(harness.updates[0]).toMatchObject({
       table: applications,
@@ -117,7 +136,7 @@ describe('ApplicationsService concurrent status changes', () => {
     const harness = transactionHarness({
       selectRows: [
         [{ id: 'application-1', candidateId: 'candidate-1', currentStatus: 'submitted', companyId: 'company-1' }],
-        [{ companyId: 'company-2' }],
+        [],
       ],
     });
     const service = new ApplicationsService(harness.db);
@@ -129,11 +148,26 @@ describe('ApplicationsService concurrent status changes', () => {
     expect(harness.insert).not.toHaveBeenCalled();
   });
 
+  it('does not let a viewer change an application status', async () => {
+    const harness = transactionHarness({
+      selectRows: [
+        [{ id: 'application-1', candidateId: 'candidate-1', currentStatus: 'submitted', companyId: 'company-1' }],
+        [{ companyId: 'company-1', memberRole: 'viewer' }],
+      ],
+    });
+    const service = new ApplicationsService(harness.db);
+
+    await expect(service.updateStatus('viewer-1', 'application-1', { status: 'viewed' }))
+      .rejects.toBeInstanceOf(ForbiddenException);
+    expect(harness.update).not.toHaveBeenCalled();
+    expect(harness.insert).not.toHaveBeenCalled();
+  });
+
   it('does not write an update or notification for an invalid transition', async () => {
     const harness = transactionHarness({
       selectRows: [
         [{ id: 'application-1', candidateId: 'candidate-1', currentStatus: 'hired', companyId: 'company-1' }],
-        [{ companyId: 'company-1' }],
+        [{ companyId: 'company-1', memberRole: 'owner' }],
       ],
     });
     const service = new ApplicationsService(harness.db);
@@ -149,7 +183,7 @@ describe('ApplicationsService concurrent status changes', () => {
     const harness = transactionHarness({
       selectRows: [
         [{ id: 'application-1', candidateId: 'candidate-1', currentStatus: 'submitted', companyId: 'company-1' }],
-        [{ companyId: 'company-1' }],
+        [{ companyId: 'company-1', memberRole: 'owner' }],
       ],
       updateRows: [[]],
     });
@@ -185,7 +219,7 @@ describe('ApplicationsService candidate withdrawal authorization', () => {
     const harness = transactionHarness({
       selectRows: [
         [{ id: 'application-1', candidateId: 'candidate-1', currentStatus: 'shortlisted', companyId: 'company-1' }],
-        [{ companyId: 'company-1' }],
+        [{ companyId: 'company-1', memberRole: 'owner' }],
       ],
       updateRows: [[{ id: 'application-1' }]],
     });
@@ -254,7 +288,7 @@ describe('ApplicationsService employer dashboard statistics', () => {
     const recent = [{ id: 'application-1', status: 'interview', jobTitle: 'برنامه‌نویس', candidateName: 'کارجوی نمونه' }];
     const top = [{ id: 'job-1', title: 'برنامه‌نویس', viewCount: 120, applicationCount: 8 }];
     const harness = statsHarness([
-      [{ companyId: 'company-1' }],
+      [{ companyId: 'company-1', memberRole: 'owner' }],
       [{ totalJobs: 4, publishedJobs: 2, pendingReviewJobs: 1, totalViews: 350 }],
       [{ totalApplications: 12, submitted: 2, viewed: 1, shortlisted: 2, interview: 3, offered: 1, hired: 1, rejected: 1, withdrawn: 1 }],
       recent,
@@ -276,6 +310,24 @@ describe('ApplicationsService employer dashboard statistics', () => {
       topJobs: top,
     });
     expect(harness.select).toHaveBeenCalledTimes(5);
+  });
+
+  it('returns aggregate dashboard data to viewers without querying applicant identities', async () => {
+    const top = [{ id: 'job-1', title: 'برنامه‌نویس', viewCount: 120, applicationCount: 8 }];
+    const harness = statsHarness([
+      [{ companyId: 'company-1', memberRole: 'viewer' }],
+      [{ totalJobs: 4, publishedJobs: 2, pendingReviewJobs: 1, totalViews: 350 }],
+      [{ totalApplications: 12, submitted: 2, viewed: 1, shortlisted: 2, interview: 3, offered: 1, hired: 1, rejected: 1, withdrawn: 1 }],
+      top,
+    ]);
+
+    await expect(new ApplicationsService(harness.db).employerDashboardStats('viewer-1')).resolves.toMatchObject({
+      totalJobs: 4,
+      totalApplications: 12,
+      recentApplications: [],
+      topJobs: top,
+    });
+    expect(harness.select).toHaveBeenCalledTimes(4);
   });
 
   it('does not return statistics when the employer has no company membership', async () => {

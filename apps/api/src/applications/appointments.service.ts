@@ -6,6 +6,7 @@ import {
 } from '../database/schema.js';
 import type { CreateAppointmentDto } from './dto/create-appointment.dto.js';
 import type { RespondAppointmentDto } from './dto/respond-appointment.dto.js';
+import { assertCompanyPermission } from '../companies/company-authorization.js';
 
 const MIN_NOTICE_MS = 30 * 60 * 1000;
 const MAX_SCHEDULE_HORIZON_MS = 90 * 24 * 60 * 60 * 1000;
@@ -62,6 +63,7 @@ export class AppointmentsService {
         eq(companyMembers.companyId, interviewAppointments.companyId),
         eq(companyMembers.userId, employerId),
       ))
+      .where(inArray(companyMembers.memberRole, ['owner', 'recruiter']))
       .orderBy(asc(interviewAppointments.scheduledAt))
       .limit(100);
   }
@@ -104,12 +106,15 @@ export class AppointmentsService {
         throw new ConflictException('برای این درخواست در وضعیت فعلی امکان برنامه‌ریزی مصاحبه وجود ندارد.');
       }
 
-      const [membership] = await tx.select({ companyId: companyMembers.companyId })
-        .from(companyMembers).where(and(
-          eq(companyMembers.userId, employerId),
-          eq(companyMembers.companyId, record.companyId),
-        )).for('update').limit(1);
+      const [membership] = await tx.select({
+        companyId: companyMembers.companyId,
+        memberRole: companyMembers.memberRole,
+      }).from(companyMembers).where(and(
+        eq(companyMembers.userId, employerId),
+        eq(companyMembers.companyId, record.companyId),
+      )).for('update').limit(1);
       if (!membership) throw new ForbiddenException('اجازه برنامه‌ریزی مصاحبه برای این آگهی را ندارید.');
+      assertCompanyPermission(membership.memberRole, 'manage_hiring', 'اجازه برنامه‌ریزی مصاحبه برای این آگهی را ندارید.');
 
       const [candidate] = await tx.select({ id: users.id }).from(users)
         .innerJoin(userRoles, and(eq(userRoles.userId, users.id), eq(userRoles.role, 'candidate')))
@@ -278,10 +283,14 @@ export class AppointmentsService {
         status: interviewAppointments.status,
       }).from(interviewAppointments).where(eq(interviewAppointments.id, appointmentId)).for('update').limit(1);
       if (!appointment) throw new NotFoundException('زمان مصاحبه پیدا نشد.');
-      const [membership] = await tx.select({ companyId: companyMembers.companyId }).from(companyMembers)
+      const [membership] = await tx.select({
+        companyId: companyMembers.companyId,
+        memberRole: companyMembers.memberRole,
+      }).from(companyMembers)
         .where(and(eq(companyMembers.companyId, appointment.companyId), eq(companyMembers.userId, employerId)))
         .for('update').limit(1);
       if (!membership) throw new ForbiddenException();
+      assertCompanyPermission(membership.memberRole, 'manage_hiring');
       if (appointment.status !== 'proposed' && appointment.status !== 'accepted') {
         throw new ConflictException('این مصاحبه دیگر قابل لغو نیست.');
       }
@@ -325,10 +334,14 @@ export class AppointmentsService {
         durationMinutes: interviewAppointments.durationMinutes,
       }).from(interviewAppointments).where(eq(interviewAppointments.id, appointmentId)).for('update').limit(1);
       if (!appointment) throw new NotFoundException('زمان مصاحبه پیدا نشد.');
-      const [membership] = await tx.select({ companyId: companyMembers.companyId }).from(companyMembers)
+      const [membership] = await tx.select({
+        companyId: companyMembers.companyId,
+        memberRole: companyMembers.memberRole,
+      }).from(companyMembers)
         .where(and(eq(companyMembers.companyId, appointment.companyId), eq(companyMembers.userId, employerId)))
         .for('update').limit(1);
       if (!membership) throw new ForbiddenException();
+      assertCompanyPermission(membership.memberRole, 'manage_hiring');
       if (appointment.status !== 'accepted' || appointment.scheduledAt.getTime() + appointment.durationMinutes * 60_000 > Date.now()) {
         throw new ConflictException('فقط مصاحبه پذیرفته‌شده پس از زمان برنامه‌ریزی قابل تکمیل است.');
       }

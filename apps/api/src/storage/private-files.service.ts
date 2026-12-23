@@ -10,7 +10,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
-import { and, desc, eq, lt, ne, notInArray, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, lt, ne, notInArray, or } from 'drizzle-orm';
 import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
 import { applications, auditLogs, candidateProfiles, companies, companyMembers, jobs, privateFiles, reportAppeals, reports } from '../database/schema.js';
 import { FILE_SCANNER, type FileScanner, type ScanStream } from './file-scanner.js';
@@ -152,6 +152,7 @@ export class PrivateFilesService {
           eq(applications.id, applicationId),
           notInArray(applications.status, ['withdrawn', 'rejected']),
           eq(companyMembers.userId, employerId),
+          inArray(companyMembers.memberRole, ['owner', 'recruiter']),
           eq(companies.verificationStatus, 'verified'),
           eq(candidateProfiles.shareResumeWithEmployers, true),
         )).for('update').limit(1);

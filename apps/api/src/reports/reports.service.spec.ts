@@ -136,6 +136,31 @@ describe('ReportsService appeals', () => {
     expect(harness.insert).not.toHaveBeenCalled();
   });
 
+  it('allows only a company owner to appeal a company moderation action', async () => {
+    const appeal = { id: 'appeal-1', status: 'open', createdAt: new Date() };
+    const ownerHarness = createHarness({
+      selectRows: [
+        [{ id: 'report-1', targetType: 'company', targetId: 'company-1', status: 'actioned', moderationAction: 'suspend_company' }],
+        [{ memberRole: 'owner' }],
+      ],
+      insertRows: [[appeal]],
+    });
+    await expect(new ReportsService(ownerHarness.db).createAppeal(
+      'owner-1', 'report-1', { reason: 'این تصمیم اشتباه است و درخواست بازبینی دارم.' },
+    )).resolves.toEqual(appeal);
+
+    const recruiterHarness = createHarness({
+      selectRows: [
+        [{ id: 'report-2', targetType: 'company', targetId: 'company-1', status: 'actioned', moderationAction: 'suspend_company' }],
+        [{ memberRole: 'recruiter' }],
+      ],
+    });
+    await expect(new ReportsService(recruiterHarness.db).createAppeal(
+      'recruiter-1', 'report-2', { reason: 'این تصمیم اشتباه است و درخواست بازبینی دارم.' },
+    )).rejects.toBeInstanceOf(ForbiddenException);
+    expect(recruiterHarness.insert).not.toHaveBeenCalled();
+  });
+
   it('lists only appealable reports belonging to the authenticated account', async () => {
     const rows = [{ id: 'report-1', targetType: 'user', targetId: 'user-1', status: 'actioned', appealStatus: null }];
     const harness = createHarness({ selectRows: [rows] });

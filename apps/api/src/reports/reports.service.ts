@@ -7,6 +7,7 @@ import {
 } from '../database/schema.js';
 import type { CreateReportDto } from './dto/create-report.dto.js';
 import type { CreateAppealDto } from './dto/create-appeal.dto.js';
+import { hasCompanyPermission } from '../companies/company-authorization.js';
 
 @Injectable()
 export class ReportsService {
@@ -126,14 +127,19 @@ export class ReportsService {
         const [job] = await tx.select({ companyId: jobs.companyId, createdByUserId: jobs.createdByUserId })
           .from(jobs).where(eq(jobs.id, report.targetId)).limit(1);
         if (job) {
-          const [membership] = await tx.select({ companyId: companyMembers.companyId }).from(companyMembers)
-            .where(and(eq(companyMembers.companyId, job.companyId), eq(companyMembers.userId, userId))).limit(1);
-          authorized = job.createdByUserId === userId || Boolean(membership);
+          const [membership] = await tx.select({
+            companyId: companyMembers.companyId,
+            memberRole: companyMembers.memberRole,
+          }).from(companyMembers)
+            .where(and(eq(companyMembers.companyId, job.companyId), eq(companyMembers.userId, userId)))
+            .for('update').limit(1);
+          authorized = job.createdByUserId === userId || Boolean(membership && hasCompanyPermission(membership.memberRole, 'appeal_company'));
         }
       } else if (report.targetType === 'company') {
-        const [membership] = await tx.select({ companyId: companyMembers.companyId }).from(companyMembers)
-          .where(and(eq(companyMembers.companyId, report.targetId), eq(companyMembers.userId, userId))).limit(1);
-        authorized = Boolean(membership);
+        const [membership] = await tx.select({ memberRole: companyMembers.memberRole }).from(companyMembers)
+          .where(and(eq(companyMembers.companyId, report.targetId), eq(companyMembers.userId, userId)))
+          .for('update').limit(1);
+        authorized = Boolean(membership && hasCompanyPermission(membership.memberRole, 'appeal_company'));
       }
       if (!authorized) throw new ForbiddenException('فقط مالک محتوا یا عضو مجاز شرکت می‌تواند اعتراض ثبت کند.');
 
@@ -156,12 +162,12 @@ export class ReportsService {
       OR (${reports.targetType} = 'job' AND EXISTS (
         SELECT 1 FROM jobs j WHERE j.id = ${reports.targetId} AND (
           j.created_by_user_id = ${userId} OR EXISTS (
-            SELECT 1 FROM company_members cm WHERE cm.company_id = j.company_id AND cm.user_id = ${userId}
+            SELECT 1 FROM company_members cm WHERE cm.company_id = j.company_id AND cm.user_id = ${userId} AND cm.member_role = 'owner'
           )
         )
       ))
       OR (${reports.targetType} = 'company' AND EXISTS (
-        SELECT 1 FROM company_members cm WHERE cm.company_id = ${reports.targetId} AND cm.user_id = ${userId}
+        SELECT 1 FROM company_members cm WHERE cm.company_id = ${reports.targetId} AND cm.user_id = ${userId} AND cm.member_role = 'owner'
       ))
     )`;
     return this.db.select({

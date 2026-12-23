@@ -820,6 +820,18 @@ describe('PrivateFilesService employer resume download authorization', () => {
     })]);
   });
 
+  it('does not issue a resume URL when the company-role predicate excludes a viewer', async () => {
+    const harness = employerDownloadHarness([[]]);
+    const { storage, scanner, storageMock } = dependencies();
+    const service = new PrivateFilesService(harness.db, storage, scanner);
+
+    await expect(service.createEmployerResumeDownload('viewer-1', 'application-1'))
+      .rejects.toBeInstanceOf(NotFoundException);
+    expect(harness.query.where).toHaveBeenCalledOnce();
+    expect(storageMock.createDownloadUrl).not.toHaveBeenCalled();
+    expect(harness.insertCalls).toHaveLength(0);
+  });
+
   it('fails closed without issuing a URL or audit event when authorization no longer matches', async () => {
     const harness = employerDownloadHarness([[]]);
     const { storage, scanner, storageMock } = dependencies();

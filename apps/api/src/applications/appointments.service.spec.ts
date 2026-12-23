@@ -25,7 +25,12 @@ function createHarness(input: {
   const insertRows = [...(input.insertRows ?? [])];
   const updates: Array<{ table: unknown; values: unknown }> = [];
   const inserts: Array<{ table: unknown; values: unknown }> = [];
-  const dbSelect = vi.fn(() => query(dbSelectRows.shift() ?? []));
+  const dbQueries: ReturnType<typeof query>[] = [];
+  const dbSelect = vi.fn(() => {
+    const result = query(dbSelectRows.shift() ?? []);
+    dbQueries.push(result);
+    return result;
+  });
   const txSelect = vi.fn(() => query(txSelectRows.shift() ?? []));
   const update = vi.fn((table: unknown) => ({
     set: vi.fn((values: unknown) => {
@@ -48,13 +53,13 @@ function createHarness(input: {
   const tx = { select: txSelect, update, insert };
   const transaction = vi.fn(async (callback: (value: unknown) => Promise<unknown>) => callback(tx));
   const db = { select: dbSelect, transaction } as unknown as KarbanDatabase;
-  return { db, dbSelect, txSelect, transaction, update, insert, updates, inserts };
+  return { db, dbSelect, dbQueries, txSelect, transaction, update, insert, updates, inserts };
 }
 
 const futureDate = () => new Date(Date.now() + 2 * 60 * 60 * 1000);
 const createRows = [
   [{ id: 'application-1', candidateId: 'candidate-1', status: 'shortlisted', companyId: 'company-1', jobTitle: 'مهندس نرم‌افزار' }],
-  [{ companyId: 'company-1' }],
+  [{ companyId: 'company-1', memberRole: 'recruiter' }],
   [{ id: 'candidate-1' }],
   [{ id: 'company-1', verificationStatus: 'verified' }],
 ];
@@ -88,6 +93,20 @@ describe('AppointmentsService proposal workflow', () => {
       table: notifications,
       values: expect.objectContaining({ userId: 'candidate-1', type: 'interview_proposed' }),
     });
+  });
+
+  it('does not allow a viewer to propose an interview', async () => {
+    const harness = createHarness({
+      txSelectRows: [
+        createRows[0],
+        [{ companyId: 'company-1', memberRole: 'viewer' }],
+      ],
+    });
+    const service = new AppointmentsService(harness.db);
+
+    await expect(service.createProposal('viewer-1', 'application-1', videoInput()))
+      .rejects.toBeInstanceOf(ForbiddenException);
+    expect(harness.insert).not.toHaveBeenCalled();
   });
 
   it('rejects invalid meeting URLs and insufficient notice before opening a transaction', async () => {
@@ -181,13 +200,21 @@ describe('AppointmentsService candidate cancellation', () => {
 });
 
 describe('AppointmentsService employer actions', () => {
+  it('applies a company-role filter when listing employer appointments', async () => {
+    const harness = createHarness({ dbSelectRows: [[]] });
+    const service = new AppointmentsService(harness.db);
+
+    await expect(service.listForEmployer('viewer-1')).resolves.toEqual([]);
+    expect(harness.dbQueries[0]?.where).toHaveBeenCalledOnce();
+  });
+
   it('cancels only when the employer belongs to the appointment company', async () => {
     const harness = createHarness({
       dbSelectRows: [[{ applicationId: 'application-1' }]],
       txSelectRows: [
         [{ id: 'application-1' }],
         [{ id: 'appointment-1', companyId: 'company-1', candidateId: 'candidate-1', employerId: 'employer-1', status: 'proposed' }],
-        [{ companyId: 'company-1' }],
+        [{ companyId: 'company-1', memberRole: 'owner' }],
       ],
       insertRows: [[]],
     });
@@ -206,7 +233,7 @@ describe('AppointmentsService employer actions', () => {
       txSelectRows: [
         [{ id: 'application-1' }],
         [{ id: 'appointment-1', companyId: 'company-1', candidateId: 'candidate-1', status: 'accepted', scheduledAt: startedAt, durationMinutes: 45 }],
-        [{ companyId: 'company-1' }],
+        [{ companyId: 'company-1', memberRole: 'owner' }],
       ],
       insertRows: [[]],
     });

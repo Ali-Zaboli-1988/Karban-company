@@ -19,7 +19,7 @@ describe('normalizePersian', () => {
   });
 });
 
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import type { KarbanDatabase } from '../database/database.module.js';
 import type { CreateJobDto } from './dto/create-job.dto.js';
 import { JobsService } from './jobs.service.js';
@@ -27,27 +27,24 @@ import { JobsService } from './jobs.service.js';
 function createJobsHarness(
   transactionSelectRows: Array<Array<Record<string, unknown>>>,
   forReturnsBuilderIndexes: number[] = [],
+  memberRole = 'owner',
 ) {
   const membershipQuery = {
     innerJoin: vi.fn(() => membershipQuery),
     where: vi.fn(() => membershipQuery),
-    limit: vi.fn(async () => [{ companyId: 'company-1', companyName: 'شرکت نمونه' }]),
+    limit: vi.fn(async () => [{ companyId: 'company-1', companyName: 'شرکت نمونه', memberRole }]),
   };
   const dbSelect = vi.fn(() => ({ from: vi.fn(() => membershipQuery) }));
   let selectIndex = 0;
   const txSelect = vi.fn(() => {
     const rows = transactionSelectRows.shift() ?? [];
     const currentIndex = selectIndex++;
-    return {
-      from: vi.fn(() => ({
-        where: vi.fn(() => {
-          const builder: Record<string, unknown> = {};
-          builder.for = vi.fn(() => forReturnsBuilderIndexes.includes(currentIndex) ? builder : Promise.resolve(rows));
-          builder.limit = vi.fn(async () => rows);
-          return builder;
-        }),
-      })),
-    };
+    const builder: Record<string, unknown> = {};
+    builder.innerJoin = vi.fn(() => builder);
+    builder.where = vi.fn(() => builder);
+    builder.for = vi.fn(() => currentIndex === 0 || forReturnsBuilderIndexes.includes(currentIndex) ? builder : Promise.resolve(rows));
+    builder.limit = vi.fn(async () => rows);
+    return { from: vi.fn(() => builder) };
   });
   const txInsertValues: unknown[] = [];
   const txInsert = vi.fn(() => ({
@@ -66,7 +63,7 @@ function createJobsHarness(
 
 describe('JobsService publication lifetime', () => {
   it('does not start the 30-day expiry clock before moderation approval', async () => {
-    const harness = createJobsHarness([]);
+    const harness = createJobsHarness([[{ companyId: 'company-1', companyName: 'شرکت نمونه', memberRole: 'owner' }]]);
     const service = new JobsService(harness.db);
     const input = {
       title: 'مهندس نرم‌افزار', description: 'شرح آگهی معتبر', requirements: 'شرایط معتبر',
@@ -81,6 +78,7 @@ describe('JobsService publication lifetime', () => {
 describe('JobsService taxonomy validation', () => {
   it('rejects a skill assigned to an inactive category inside the job transaction', async () => {
     const harness = createJobsHarness([
+      [{ companyId: 'company-1', companyName: 'شرکت نمونه', memberRole: 'owner' }],
       [{ id: 'skill-1', categoryId: 'category-1', isActive: true }],
       [],
     ]);
@@ -93,12 +91,15 @@ describe('JobsService taxonomy validation', () => {
     await expect(service.create('employer-1', input)).rejects.toBeInstanceOf(BadRequestException);
 
     expect(harness.transaction).toHaveBeenCalledOnce();
-    expect(harness.txSelect).toHaveBeenCalledTimes(2);
+    expect(harness.txSelect).toHaveBeenCalledTimes(3);
     expect(harness.txInsert).not.toHaveBeenCalled();
   });
 
   it('rejects an inactive job category under a row lock before inserting the job', async () => {
-    const harness = createJobsHarness([[]], [0]);
+    const harness = createJobsHarness([
+      [{ companyId: 'company-1', companyName: 'شرکت نمونه', memberRole: 'owner' }],
+      [],
+    ], [1]);
     const service = new JobsService(harness.db);
     const input = {
       title: 'مهندس نرم‌افزار', description: 'شرح آگهی معتبر', requirements: 'شرایط معتبر',
@@ -108,7 +109,24 @@ describe('JobsService taxonomy validation', () => {
     await expect(service.create('employer-1', input)).rejects.toBeInstanceOf(BadRequestException);
 
     expect(harness.transaction).toHaveBeenCalledOnce();
-    expect(harness.txSelect).toHaveBeenCalledOnce();
+    expect(harness.txSelect).toHaveBeenCalledTimes(2);
+    expect(harness.txInsert).not.toHaveBeenCalled();
+  });
+});
+
+describe('JobsService company role enforcement', () => {
+  it('does not allow a viewer to create a job', async () => {
+    const harness = createJobsHarness([
+      [{ companyId: 'company-1', companyName: 'شرکت نمونه', memberRole: 'viewer' }],
+    ], [], 'viewer');
+    const service = new JobsService(harness.db);
+    const input = {
+      title: 'مهندس نرم‌افزار', description: 'شرح آگهی معتبر', requirements: 'شرایط معتبر',
+      employmentType: 'full_time', workplaceMode: 'remote',
+    } as CreateJobDto;
+
+    await expect(service.create('viewer-1', input)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(harness.transaction).toHaveBeenCalledOnce();
     expect(harness.txInsert).not.toHaveBeenCalled();
   });
 });
