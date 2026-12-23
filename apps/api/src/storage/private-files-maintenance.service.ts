@@ -5,12 +5,14 @@ import {
   OnApplicationShutdown,
   Inject,
 } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { and, asc, eq, inArray, lt, ne, or, sql } from 'drizzle-orm';
 import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
 import {
   candidateProfiles,
   companies,
+  auditLogs,
   privateFileMaintenanceState,
   privateFiles,
 } from '../database/schema.js';
@@ -23,6 +25,7 @@ const STALE_SCAN_GRACE_MS = 10 * 60 * 1000;
 const ORPHAN_OBJECT_GRACE_MS = 24 * 60 * 60 * 1000;
 const BATCH_SIZE = 50;
 const RECONCILIATION_PAGE_SIZE = 100;
+const MAX_STAGING_ORPHAN_DELETES_PER_PAGE = 2;
 const ADVISORY_LOCK_NAMESPACE = 1_312_902_467;
 const MANAGED_PREFIXES = ['staging/', 'private/'] as const;
 
@@ -30,6 +33,10 @@ export type PrivateFileReconciliationResult = {
   pagesScanned: number;
   objectsInspected: number;
   orphanStagingCandidates: number;
+  orphanStagingObjectsDeleted: number;
+  orphanStagingDeleteFailures: number;
+  orphanStagingRecheckSkipped: number;
+  unsafeStagingKeysSkipped: number;
   staleStagingMetadataCandidates: number;
   orphanPrivateCandidates: number;
   privateObjectsForRetention: number;
@@ -179,6 +186,10 @@ export class PrivateFilesMaintenanceService implements OnApplicationBootstrap, O
       pagesScanned: 0,
       objectsInspected: 0,
       orphanStagingCandidates: 0,
+      orphanStagingObjectsDeleted: 0,
+      orphanStagingDeleteFailures: 0,
+      orphanStagingRecheckSkipped: 0,
+      unsafeStagingKeysSkipped: 0,
       staleStagingMetadataCandidates: 0,
       orphanPrivateCandidates: 0,
       privateObjectsForRetention: 0,
@@ -228,6 +239,11 @@ export class PrivateFilesMaintenanceService implements OnApplicationBootstrap, O
           const pageCounts = {
             objectsInspected: page.objects.length,
             orphanStagingCandidates: 0,
+            orphanStagingObjectsDeleted: 0,
+            orphanStagingDeleteFailures: 0,
+            orphanStagingRecheckSkipped: 0,
+            unsafeStagingKeysSkipped: 0,
+            deferCursor: false,
             staleStagingMetadataCandidates: 0,
             orphanPrivateCandidates: 0,
             privateObjectsForRetention: 0,
@@ -267,8 +283,9 @@ export class PrivateFilesMaintenanceService implements OnApplicationBootstrap, O
               companyLogoKeys = new Set(companyLogos.flatMap((row) => row.objectKey ? [row.objectKey] : []));
             }
 
+            const orphanStagingKeys: typeof page.objects = [];
             for (const object of page.objects) {
-              if (!object.lastModified) {
+              if (!object.lastModified || !Number.isFinite(object.lastModified.getTime())) {
                 pageCounts.unknownAgeObjectsSkipped += 1;
                 continue;
               }
@@ -281,6 +298,11 @@ export class PrivateFilesMaintenanceService implements OnApplicationBootstrap, O
                 const status = stagingStatuses.get(object.key);
                 if (!status) {
                   pageCounts.orphanStagingCandidates += 1;
+                  if (this.isManagedStagingKey(object.key)) {
+                    orphanStagingKeys.push(object);
+                  } else {
+                    pageCounts.unsafeStagingKeysSkipped += 1;
+                  }
                 } else if (status !== 'upload_pending') {
                   pageCounts.staleStagingMetadataCandidates += 1;
                 }
@@ -298,9 +320,63 @@ export class PrivateFilesMaintenanceService implements OnApplicationBootstrap, O
                 pageCounts.orphanPrivateCandidates += 1;
               }
             }
+
+            // Drain a bounded number of old, unreferenced staging objects while
+            // holding the prefix advisory transaction lock. If more remain,
+            // keep the durable cursor on this page for the next maintenance pass.
+            const keysToDelete = orphanStagingKeys.slice(0, MAX_STAGING_ORPHAN_DELETES_PER_PAGE);
+            for (const object of keysToDelete) {
+              const currentReference = await tx.select({ id: privateFiles.id })
+                .from(privateFiles)
+                .where(eq(privateFiles.stagingObjectKey, object.key))
+                .limit(1);
+              if (currentReference.length > 0) {
+                pageCounts.orphanStagingRecheckSkipped += 1;
+                continue;
+              }
+
+              const keySha256 = createHash('sha256').update(object.key).digest('hex');
+              // The intent audit must succeed before S3 deletion is attempted.
+              await this.db.insert(auditLogs).values({
+                action: 'storage.staging_orphan_delete_attempted',
+                entityType: 'storage_object',
+                entityId: null,
+                metadata: {
+                  prefix: 'staging/',
+                  keySha256,
+                  sizeBytes: object.size ?? null,
+                  lastModified: object.lastModified?.toISOString() ?? null,
+                },
+              });
+
+              try {
+                await this.storage.deleteObject(object.key);
+                pageCounts.orphanStagingObjectsDeleted += 1;
+                try {
+                  await this.db.insert(auditLogs).values({
+                    action: 'storage.staging_orphan_deleted',
+                    entityType: 'storage_object',
+                    entityId: null,
+                    metadata: { prefix: 'staging/', keySha256 },
+                  });
+                } catch {
+                  this.logger.warn('A staging orphan was deleted but its completion audit could not be recorded.');
+                }
+              } catch {
+                pageCounts.orphanStagingDeleteFailures += 1;
+                await this.db.insert(auditLogs).values({
+                  action: 'storage.staging_orphan_delete_failed',
+                  entityType: 'storage_object',
+                  entityId: null,
+                  metadata: { prefix: 'staging/', keySha256 },
+                });
+              }
+            }
+            pageCounts.deferCursor = orphanStagingKeys.length > MAX_STAGING_ORPHAN_DELETES_PER_PAGE &&
+              pageCounts.orphanStagingDeleteFailures === 0;
           }
 
-          if (page.isTruncated) {
+          if (!pageCounts.deferCursor && page.isTruncated) {
             if (!page.nextContinuationToken) {
               throw new Error('S3 reconciliation page is missing its continuation token.');
             }
@@ -315,7 +391,7 @@ export class PrivateFilesMaintenanceService implements OnApplicationBootstrap, O
                 updatedAt: new Date(),
               },
             });
-          } else {
+          } else if (!pageCounts.deferCursor) {
             await tx.insert(privateFileMaintenanceState).values({
               prefix,
               continuationToken: null,
@@ -340,6 +416,10 @@ export class PrivateFilesMaintenanceService implements OnApplicationBootstrap, O
         result.pagesScanned += 1;
         result.objectsInspected += pageResult.objectsInspected;
         result.orphanStagingCandidates += pageResult.orphanStagingCandidates;
+        result.orphanStagingObjectsDeleted += pageResult.orphanStagingObjectsDeleted;
+        result.orphanStagingDeleteFailures += pageResult.orphanStagingDeleteFailures;
+        result.orphanStagingRecheckSkipped += pageResult.orphanStagingRecheckSkipped;
+        result.unsafeStagingKeysSkipped += pageResult.unsafeStagingKeysSkipped;
         result.staleStagingMetadataCandidates += pageResult.staleStagingMetadataCandidates;
         result.orphanPrivateCandidates += pageResult.orphanPrivateCandidates;
         result.privateObjectsForRetention += pageResult.privateObjectsForRetention;
@@ -362,6 +442,10 @@ export class PrivateFilesMaintenanceService implements OnApplicationBootstrap, O
     return code === 'InvalidToken' || code === 'InvalidArgument';
   }
 
+  private isManagedStagingKey(key: string): boolean {
+    return /^staging\/(?:candidate_resume|company_verification)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key);
+  }
+
   private scheduleNextRun(): void {
     if (!this.enabled) return;
     this.timer = setTimeout(() => {
@@ -379,6 +463,8 @@ export class PrivateFilesMaintenanceService implements OnApplicationBootstrap, O
         result.expiredUploadsRejected ||
         result.storageDeleteFailures ||
         reconciliation.orphanStagingCandidates ||
+        reconciliation.orphanStagingObjectsDeleted ||
+        reconciliation.orphanStagingDeleteFailures ||
         reconciliation.staleStagingMetadataCandidates ||
         reconciliation.orphanPrivateCandidates ||
         reconciliation.privateObjectsForRetention ||
@@ -393,6 +479,8 @@ export class PrivateFilesMaintenanceService implements OnApplicationBootstrap, O
           `reconciliationPages=${reconciliation.pagesScanned}, ` +
           `objectsInspected=${reconciliation.objectsInspected}, ` +
           `orphanStagingCandidates=${reconciliation.orphanStagingCandidates}, ` +
+          `orphanStagingObjectsDeleted=${reconciliation.orphanStagingObjectsDeleted}, ` +
+          `orphanStagingDeleteFailures=${reconciliation.orphanStagingDeleteFailures}, ` +
           `staleStagingMetadataCandidates=${reconciliation.staleStagingMetadataCandidates}, ` +
           `orphanPrivateCandidates=${reconciliation.orphanPrivateCandidates}, ` +
           `privateObjectsForRetention=${reconciliation.privateObjectsForRetention}, ` +
@@ -400,7 +488,9 @@ export class PrivateFilesMaintenanceService implements OnApplicationBootstrap, O
           `recentObjectsSkipped=${reconciliation.recentObjectsSkipped}, ` +
           `unknownAgeObjectsSkipped=${reconciliation.unknownAgeObjectsSkipped}, ` +
           `prefixesSkippedBusy=${reconciliation.prefixesSkippedBusy}. ` +
-          'Reconciliation is read-only; no listed objects were deleted.',
+          `orphanStagingRecheckSkipped=${reconciliation.orphanStagingRecheckSkipped}, ` +
+          `unsafeStagingKeysSkipped=${reconciliation.unsafeStagingKeysSkipped}. ` +
+          'Only old, unreferenced staging objects with valid Karban-generated keys are eligible for deletion; private objects are never deleted.',
         );
       }
     } catch {
