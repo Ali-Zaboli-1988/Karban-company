@@ -143,28 +143,67 @@ jobs:
             await pool.end();
           }
           NODE
-      - name: Verify PostgreSQL backup and restore
+      - name: Verify encrypted PostgreSQL backup and restore
         env:
           DATABASE_URL: postgresql://karban:KarbanCI_Password_2026_OnlyForTests@127.0.0.1:5432/karban_ci
         run: |
-          docker run --rm --network host -e DATABASE_URL="$DATABASE_URL" postgres:17-alpine sh -s <<'SCRIPT'
           set -eu
-          target_url="postgresql://karban:KarbanCI_Password_2026_OnlyForTests@127.0.0.1:5432/karban_restore_ci"
+          backup_dir="$RUNNER_TEMP/karban-backup-ci"
+          mkdir -m 700 -p "$backup_dir"
+          backup_key="$(openssl rand -hex 32)"
+          export KARBAN_CI_BACKUP_KEY="$backup_key"
+          docker run --rm --network host -v "$backup_dir:/backup" -e DATABASE_URL="$DATABASE_URL" postgres:17-alpine sh -s <<'SCRIPT'
+          set -eu
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE TABLE public.ci_backup_restore_probe (id integer PRIMARY KEY, payload text NOT NULL)"
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "INSERT INTO public.ci_backup_restore_probe (id, payload) VALUES (1, 'backup-restore-ok')"
-          pg_dump --format=custom --no-owner --no-acl --file=/tmp/karban-ci.dump "$DATABASE_URL"
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE karban_restore_ci"
-          pg_restore --no-owner --no-acl --exit-on-error --dbname="$target_url" /tmp/karban-ci.dump
-          restored_probe=$(psql "$target_url" -XAt -v ON_ERROR_STOP=1 -c "SELECT payload FROM public.ci_backup_restore_probe WHERE id = 1")
-          test "$restored_probe" = "backup-restore-ok"
-          source_migrations=$(psql "$DATABASE_URL" -XAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM public.schema_migrations")
-          restored_migrations=$(psql "$target_url" -XAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM public.schema_migrations")
-          test "$source_migrations" = "$restored_migrations"
-          source_tables=$(psql "$DATABASE_URL" -XAt -v ON_ERROR_STOP=1 -c "SELECT string_agg(tablename, '|' ORDER BY tablename) FROM pg_tables WHERE schemaname = 'public'")
-          restored_tables=$(psql "$target_url" -XAt -v ON_ERROR_STOP=1 -c "SELECT string_agg(tablename, '|' ORDER BY tablename) FROM pg_tables WHERE schemaname = 'public'")
-          test "$source_tables" = "$restored_tables"
-          echo "PostgreSQL backup/restore passed: probe data, $restored_migrations migrations, and public table inventory verified."
+          pg_dump --format=custom --no-owner --no-acl --file=/backup/karban-ci.dump "$DATABASE_URL"
           SCRIPT
+          node <<'NODE'
+          const { createCipheriv, randomBytes } = require('node:crypto');
+          const { readFileSync, writeFileSync } = require('node:fs');
+          const key = Buffer.from(process.env.KARBAN_CI_BACKUP_KEY, 'hex');
+          if (key.length !== 32) throw new Error('CI backup key must be 256 bits.');
+          const nonce = randomBytes(12);
+          const cipher = createCipheriv('aes-256-gcm', key, nonce);
+          const encrypted = Buffer.concat([cipher.update(readFileSync(process.env.RUNNER_TEMP + '/karban-backup-ci/karban-ci.dump')), cipher.final()]);
+          writeFileSync(process.env.RUNNER_TEMP + '/karban-backup-ci/karban-ci.dump.enc', Buffer.concat([nonce, cipher.getAuthTag(), encrypted]), { mode: 0o600 });
+          NODE
+          rm "$backup_dir/karban-ci.dump"
+          node <<'NODE'
+          const { createDecipheriv } = require('node:crypto');
+          const { readFileSync, writeFileSync } = require('node:fs');
+          const key = Buffer.from(process.env.KARBAN_CI_BACKUP_KEY, 'hex');
+          const payload = readFileSync(process.env.RUNNER_TEMP + '/karban-backup-ci/karban-ci.dump.enc');
+          if (key.length !== 32 || payload.length < 29) throw new Error('Encrypted backup is invalid.');
+          const tampered = Buffer.from(payload);
+          tampered[tampered.length - 1] ^= 1;
+          const tamperCheck = createDecipheriv('aes-256-gcm', key, tampered.subarray(0, 12));
+          tamperCheck.setAuthTag(tampered.subarray(12, 28));
+          let tamperingRejected = false;
+          try { tamperCheck.update(tampered.subarray(28)); tamperCheck.final(); } catch { tamperingRejected = true; }
+          if (!tamperingRejected) throw new Error('AES-256-GCM accepted modified backup data.');
+          const decipher = createDecipheriv('aes-256-gcm', key, payload.subarray(0, 12));
+          decipher.setAuthTag(payload.subarray(12, 28));
+          const restored = Buffer.concat([decipher.update(payload.subarray(28)), decipher.final()]);
+          writeFileSync(process.env.RUNNER_TEMP + '/karban-backup-ci/karban-ci-restored.dump', restored, { mode: 0o600 });
+          NODE
+          target_url="postgresql://karban:KarbanCI_Password_2026_OnlyForTests@127.0.0.1:5432/karban_restore_ci"
+          docker run --rm --network host -v "$backup_dir:/backup:ro" -e SOURCE_DATABASE_URL="$DATABASE_URL" -e DATABASE_URL="$target_url" postgres:17-alpine sh -s <<'SCRIPT'
+          set -eu
+          psql "$SOURCE_DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE karban_restore_ci"
+          pg_restore --no-owner --no-acl --exit-on-error --dbname="$DATABASE_URL" /backup/karban-ci-restored.dump
+          restored_probe=$(psql "$DATABASE_URL" -XAt -v ON_ERROR_STOP=1 -c "SELECT payload FROM public.ci_backup_restore_probe WHERE id = 1")
+          test "$restored_probe" = "backup-restore-ok"
+          source_migrations=$(psql "$SOURCE_DATABASE_URL" -XAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM public.schema_migrations")
+          restored_migrations=$(psql "$DATABASE_URL" -XAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM public.schema_migrations")
+          test "$source_migrations" = "$restored_migrations"
+          source_tables=$(psql "$SOURCE_DATABASE_URL" -XAt -v ON_ERROR_STOP=1 -c "SELECT string_agg(tablename, '|' ORDER BY tablename) FROM pg_tables WHERE schemaname = 'public'")
+          restored_tables=$(psql "$DATABASE_URL" -XAt -v ON_ERROR_STOP=1 -c "SELECT string_agg(tablename, '|' ORDER BY tablename) FROM pg_tables WHERE schemaname = 'public'")
+          test "$source_tables" = "$restored_tables"
+          echo "Encrypted PostgreSQL backup/restore passed: AES-256-GCM authentication, probe data, $restored_migrations migrations, and table inventory verified."
+          SCRIPT
+          unset KARBAN_CI_BACKUP_KEY
+          rm -rf "$backup_dir"
       - name: Verify polymorphic moderation reports migration
         env:
           DATABASE_URL: postgresql://karban:KarbanCI_Password_2026_OnlyForTests@127.0.0.1:5432/karban_ci
