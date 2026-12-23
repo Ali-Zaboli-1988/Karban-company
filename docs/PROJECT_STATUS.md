@@ -47,10 +47,12 @@
 | Password reset smoke | موفق؛ token یک‌بارمصرف، جایگزینی hash، ابطال همه نشست‌ها و رد token تکراری |
 | API build | موفق |
 | Web production build | موفق |
-| GitHub Actions Run #61 (`51285780121`) | موفق؛ ۲۳ مرحله شامل migrationهای PostgreSQL، بکاپ رمزنگاری‌شده و restore ایزوله، MFA emergency reset، lint، unit/Redis tests، ClamAV واقعی و تشخیص EICAR، build، Compose config، هر دو Docker image و اجرای non-root |
+| GitHub Actions Run #67 (`51290302083`) برای commit `656c7a0` | موفق؛ تمام ۲۵ مرحلهٔ job شامل migrationهای PostgreSQL، بکاپ رمزنگاری‌شده و restore ایزوله، تست تنظیمات backup، probe سلامت Production، MFA emergency reset، lint، unit/Redis tests، ClamAV واقعی و تشخیص EICAR، build، Compose config، هر دو Docker image و اجرای non-root |
 | ClamAV integration در GitHub Actions | موفق؛ daemon واقعی، stream سالم و تشخیص EICAR در Run #61 (`51285780121`) |
 | npm audit | صفر آسیب‌پذیری گزارش‌شده |
 | API readiness | در توسعه PostgreSQL؛ در Production سلامت PostgreSQL، S3 و ClamAV را کنترل می‌کند |
+| ابزار بکاپ Production | تست‌های رمزنگاری، تنظیمات، جداسازی bucket و restore ایزوله در CI run #67 موفق؛ اتصال provider واقعی، زمان‌بندی VPS و restore drill عملیاتی باقی است |
+| Production health probe | تست مسیرهای readiness/status، HTTPS، timeout، redirect و خطاهای شبکه در CI run #67 موفق؛ uptime monitor بیرونی و کانال هشدار هنوز راه‌اندازی نشده‌اند |
 | Marketplace smoke test | موفق؛ شامل فعال‌سازی نقش دوم، جداسازی نشست‌ها، refresh replay و گردش کامل marketplace |
 | Admin candidate profile management | API و پنل ادمین برای جستجو، مشاهده و ویرایش اطلاعات اصلی و مهارت‌ها؛ اعتبارسنجی مهارت‌های جدید، حفظ سطح/سابقه مهارت‌های باقی‌مانده، قفل تراکنشی مشترک با ویرایش داوطلب و ثبت Audit Log؛ بدون نیاز به تأیید انتشار و بدون امکان تغییر وضعیت نظارتی یا رضایت رزومه از مسیر ویرایش |
 | Admin private resume access | فقط در پرونده گزارش باز یا اعتراض باز؛ دلیل اجباری، نرخ محدود ۵ درخواست در دقیقه، لینک حداکثر ۱۲۰ ثانیه، بررسی رزومه فعال و اسکن‌شده، ثبت ادمین/پرونده/IP/دلیل در Audit Log تراکنشی |
@@ -77,7 +79,7 @@
 - `SavedSearchesMaintenanceService`: در Production به‌صورت پیش‌فرض فعال؛ هر ۱ ساعت، حداکثر ۲۰ جستجو در هر اجرا و lease پانزده‌دقیقه‌ای. فقط حساب active با عضویت candidate و ایمیل تأییدشده اعلان می‌گیرد؛ ارسال ناموفق cursor را جلو نمی‌برد. SMTP واقعی هنوز در محیط Production پیکربندی/آزمایش نشده است.
 - هر دو scheduler در محیط development به‌صورت پیش‌فرض خاموش‌اند و با `*_MAINTENANCE_ENABLED` / `AUTH_TOKEN_CLEANUP_ENABLED` قابل توقف‌اند. هیچ‌کدام روی VPS اجرا یا deploy نشده‌اند.
 | DB backup | ابزار stream رمزنگاری‌شدهٔ AES-256-GCM، upload به bucket مستقل، restore فقط به دیتابیس تازه با پیشوند `karban_restore_` و systemd timer اضافه شد. CI رمزنگاری، round-trip، رد tampering/wrong-key و restore archive را آزمایش می‌کند؛ provider واقعی، زمان‌بندی VPS و restore drill عملیاتی هنوز انجام نشده‌اند. |
-| Docker build/Compose config | CI run #61 (`51285780121`) برای commit `6d946fd` موفق شد؛ Compose config، ساخت هر دو image و بررسی non-root/read-only موفق‌اند. اجرای واقعی Compose روی VPS/staging و smoke test هنوز انجام نشده |
+| Docker build/Compose config | CI run #67 (`51290302083`) برای commit `656c7a0` موفق شد؛ Compose config، ساخت هر دو image و بررسی non-root موفق‌اند. اجرای واقعی Compose روی VPS/staging و smoke test هنوز انجام نشده |
 
 ## وضعیت moderation و CI
 
