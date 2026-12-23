@@ -7,7 +7,7 @@ function required(name) {
   return value;
 }
 
-export function createBackupConfig() {
+export function createBackupConfig({ restore = false } = {}) {
   const endpoint = new URL(required('BACKUP_S3_ENDPOINT'));
   if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
     throw new Error('BACKUP_S3_ENDPOINT must be a clean HTTPS URL without embedded credentials, query, or fragment.');
@@ -27,8 +27,8 @@ export function createBackupConfig() {
   }
 
   const keyId = required('BACKUP_ENCRYPTION_KEY_ID');
-  const accessKeyId = required('BACKUP_S3_ACCESS_KEY_ID');
-  const secretAccessKey = required('BACKUP_S3_SECRET_ACCESS_KEY');
+  const accessKeyId = required(restore ? 'BACKUP_RESTORE_S3_ACCESS_KEY_ID' : 'BACKUP_S3_ACCESS_KEY_ID');
+  const secretAccessKey = required(restore ? 'BACKUP_RESTORE_S3_SECRET_ACCESS_KEY' : 'BACKUP_S3_SECRET_ACCESS_KEY');
   const key = parseBackupKey(required('BACKUP_ENCRYPTION_KEY'));
   if (!/^[A-Za-z0-9._-]{1,64}$/.test(keyId)) {
     key.fill(0);

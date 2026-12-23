@@ -61,7 +61,7 @@ async function main() {
     throw new Error('BACKUP_RESTORE_DATABASE must be a new, isolated database name beginning with karban_restore_.');
   }
 
-  const config = createBackupConfig();
+  const config = createBackupConfig({ restore: true });
   let workDir;
   try {
     workDir = await mkdtemp(resolve(tmpdir(), 'karban-db-restore-'));

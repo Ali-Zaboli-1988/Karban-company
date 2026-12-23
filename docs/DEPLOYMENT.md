@@ -146,7 +146,7 @@ npm run db:seed -w apps/api
 ### آماده‌سازی مقصد و کلید
 
 1. یک bucket اختصاصی در S3-compatible provider بسازید؛ Public Access و ACL عمومی خاموش، versioning روشن و lifecycle مطابق سیاست retention مصوب تنظیم شود.
-2. credential مستقلی با حداقل مجوز `PutObject` روی prefix بکاپ بسازید. برای restore، مجوز `GetObject` را فقط به اپراتور/کلید بازیابی بدهید. این credential نباید به bucket فایل‌های کاربران یا حساب مدیریتی provider دسترسی داشته باشد.
+2. دو credential مستقل بسازید: کلید زمان‌بندی بکاپ فقط `PutObject` روی prefix بکاپ داشته باشد؛ کلید بازیابی فقط `GetObject` روی همان prefix داشته باشد و جداگانه نگهداری شود. هیچ‌کدام نباید به bucket فایل‌های کاربران یا حساب مدیریتی provider دسترسی داشته باشند.
 3. کلید ۳۲ بایتی مستقل از `MFA_ENCRYPTION_KEY` بسازید و شناسهٔ نسخهٔ آن را تعیین کنید:
 
 ~~~bash
@@ -192,14 +192,14 @@ Timer روزانه ساعت ۰۱:۳۰ به وقت محلی سرور با حدا�
 
 ### Restore آزمایشی در دیتابیس جدا
 
-ابتدا نام دقیق object را از پنل/provider بردارید. سپس با همان `BACKUP_ENCRYPTION_KEY_ID` و کلید متناظر، نام یک دیتابیس تازه با پیشوند `karban_restore_` تعیین کنید:
+ابتدا نام دقیق object را از پنل/provider بردارید. فایل `/etc/karban/restore.env` را با دو متغیر `BACKUP_RESTORE_S3_ACCESS_KEY_ID` و `BACKUP_RESTORE_S3_SECRET_ACCESS_KEY` (credential فقط-خواندنی) و با permission `0600` آماده کنید. اگر backup با کلید قدیمی‌تری ساخته شده، `BACKUP_ENCRYPTION_KEY` و `BACKUP_ENCRYPTION_KEY_ID` متناظر را نیز در همین فایل قرار دهید؛ فایل دوم مقادیر فایل اول را override می‌کند. سپس با همان `BACKUP_ENCRYPTION_KEY_ID` و کلید متناظر، نام یک دیتابیس تازه با پیشوند `karban_restore_` تعیین کنید:
 
 ~~~bash
 cd /opt/karban
 sudo BACKUP_RESTORE_CONFIRM=RESTORE_TO_SEPARATE_DATABASE \
   BACKUP_RESTORE_DATABASE=karban_restore_YYYYMMDD \
   BACKUP_OBJECT_KEY='karban/database/YYYY/MM/DD/backup-name.dump.krbk' \
-  /usr/bin/node --env-file=/etc/karban/backup.env apps/api/scripts/restore-postgres-backup.mjs
+  /usr/bin/node --env-file=/etc/karban/backup.env --env-file=/etc/karban/restore.env apps/api/scripts/restore-postgres-backup.mjs
 ~~~
 
 اسکریپت metadata و شناسهٔ کلید، اندازه و اصالت AES-GCM را بررسی می‌کند، archive را با `pg_restore --list` اعتبارسنجی می‌کند و فقط یک دیتابیس جدید با پیشوند `karban_restore_` می‌سازد. اگر آن نام از قبل وجود داشته باشد، restore متوقف می‌شود؛ دیتابیس اصلی `karban` هرگز مقصد این ابزار نیست. در صورت شکست restore، دیتابیس آزمایشی ممکن است ناقص باقی بماند؛ پس از بررسی log آن را دستی حذف کنید. موفقیت فرمان به‌تنهایی جایگزین بررسی تعداد migrationها، جدول‌ها و داده‌های کلیدی نیست.

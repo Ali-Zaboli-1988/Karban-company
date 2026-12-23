@@ -5,10 +5,13 @@ const names = [
   'BACKUP_S3_ENDPOINT', 'BACKUP_S3_BUCKET', 'BACKUP_S3_ACCESS_KEY_ID',
   'BACKUP_S3_SECRET_ACCESS_KEY', 'BACKUP_S3_PREFIX', 'BACKUP_ENCRYPTION_KEY',
   'BACKUP_ENCRYPTION_KEY_ID', 'BACKUP_S3_REGION', 'BACKUP_S3_FORCE_PATH_STYLE', 'S3_BUCKET',
+  'BACKUP_RESTORE_S3_ACCESS_KEY_ID', 'BACKUP_RESTORE_S3_SECRET_ACCESS_KEY',
 ];
 const original = new Map(names.map((name) => [name, process.env[name]]));
 
 function configure(overrides = {}) {
+  delete process.env.BACKUP_RESTORE_S3_ACCESS_KEY_ID;
+  delete process.env.BACKUP_RESTORE_S3_SECRET_ACCESS_KEY;
   Object.assign(process.env, {
     BACKUP_S3_ENDPOINT: 'https://s3.example.invalid',
     BACKUP_S3_BUCKET: 'karban-db-backups',
@@ -33,6 +36,14 @@ try {
   config.client.destroy();
   config.key.fill(0);
 
+  configure({ BACKUP_RESTORE_S3_ACCESS_KEY_ID: 'restore-access-key', BACKUP_RESTORE_S3_SECRET_ACCESS_KEY: 'restore-secret-key' });
+  const restoreConfig = createBackupConfig({ restore: true });
+  restoreConfig.client.destroy();
+  restoreConfig.key.fill(0);
+
+  configure();
+  assert.throws(() => createBackupConfig({ restore: true }), /BACKUP_RESTORE_S3_ACCESS_KEY_ID is required/);
+
   configure({ BACKUP_S3_ENDPOINT: 'http://s3.example.invalid' });
   assert.throws(() => createBackupConfig(), /HTTPS URL/);
 
@@ -48,7 +59,7 @@ try {
   configure({ BACKUP_ENCRYPTION_KEY_ID: 'invalid key id' });
   assert.throws(() => createBackupConfig(), /safe identifier characters/);
 
-  process.stdout.write('Backup configuration tests passed: valid setup, HTTPS enforcement, bucket separation, prefix validation, key length, and key ID validation.\n');
+  process.stdout.write('Backup configuration tests passed: separate upload/restore credentials, HTTPS enforcement, bucket separation, prefix validation, key length, and key ID validation.\n');
 } finally {
   for (const [name, value] of original) {
     if (value === undefined) delete process.env[name];
