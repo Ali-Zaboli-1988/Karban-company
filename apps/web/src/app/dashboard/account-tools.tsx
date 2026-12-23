@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useAuth } from "@/lib/auth";
 
 const API = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000/api/v1";
 type Notice = { id: string; title: string; body: string | null; readAt: string | null; createdAt: string };
@@ -25,6 +26,7 @@ const statusLabel: Record<string, string> = {
 };
 
 export function AccountTools({ token }: { token: string }) {
+  const { refreshCurrentUser } = useAuth();
   const headers = useMemo(() => ({ Authorization: "Bearer " + token, "Content-Type": "application/json" }), [token]);
   const [notices, setNotices] = useState<Notice[]>([]);
   const [tickets, setTickets] = useState<Ticket[]>([]);
@@ -137,6 +139,7 @@ export function AccountTools({ token }: { token: string }) {
       setDeletionRequest(created);
       clearDeletionProof();
       setDeletionMessage("درخواست ثبت شد. حساب شما اکنون در وضعیت انتظار برای حذف است.");
+      await refreshCurrentUser();
     } catch (cause) {
       setDeletionError(cause instanceof Error ? cause.message : "ثبت درخواست حذف ناموفق بود.");
     } finally {
@@ -155,7 +158,7 @@ export function AccountTools({ token }: { token: string }) {
       setDeletionRequest((current) => current ? { ...current, status: "cancelled", cancelledAt: new Date().toISOString() } : current);
       clearDeletionProof();
       setDeletionMessage("درخواست حذف لغو شد. حساب فعال شده است؛ پروفایل کارجو همچنان خصوصی می‌ماند.");
-      await load();
+      await refreshCurrentUser();
     } catch (cause) {
       setDeletionError(cause instanceof Error ? cause.message : "لغو درخواست حذف ناموفق بود.");
     } finally {
@@ -172,7 +175,7 @@ export function AccountTools({ token }: { token: string }) {
       {deletionMessage && <p role="status" className="mt-3 rounded-lg bg-[#effaf5] p-3 text-xs text-[#176c58]">{deletionMessage}</p>}
       {deletionError && <p role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-xs text-red-700">{deletionError}</p>}
       {!deletionStatusReady ? <p className="mt-3 text-sm text-[#819096]">در حال دریافت وضعیت درخواست...</p> : deletionStatusError ? <p role="alert" className="mt-3 text-sm text-red-700">{deletionStatusError}</p> : deletionPending ? <>
-        <p className="mt-3 text-sm leading-7 text-[#647780]">درخواست حذف حساب شما ثبت شده است. حساب در وضعیت انتظار قرار دارد، پروفایل کارجو از انتشار عمومی خارج شده و نشست‌های دیگر لغو شده‌اند. برای لغو درخواست، گذرواژه و روش تأیید دومرحله‌ای را دوباره وارد کنید. پس از لغو، پروفایل همچنان خصوصی می‌ماند.</p>
+        <p className="mt-3 text-sm leading-7 text-[#647780]">درخواست حذف حساب شما ثبت شده است. حساب در وضعیت انتظار قرار دارد، پروفایل کارجو از انتشار عمومی خارج شده و نشست‌های دیگر لغو شده‌اند. برای لغو درخواست، گذرواژه و روش تأیید دومرحله‌ای را دوباره وارد کنید. تا زمان لغو، از این نشست خارج نشوید. پس از لغو، پروفایل همچنان خصوصی می‌ماند.</p>
         <p className="mt-2 text-xs text-[#819096]">زمان ثبت: {new Date(deletionRequest.requestedAt).toLocaleString("fa-IR")}</p>
         <form onSubmit={(event) => void cancelDeletion(event)} className="mt-4 space-y-3">
           <input required type="password" minLength={12} maxLength={128} autoComplete="current-password" value={deletionPassword} onChange={(event) => setDeletionPassword(event.target.value)} placeholder="گذرواژه فعلی" className="w-full rounded-xl border border-[#dfe9e5] px-3 py-3 text-sm" />

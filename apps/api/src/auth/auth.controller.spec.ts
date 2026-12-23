@@ -98,8 +98,10 @@ describe('AuthController account deletion endpoints', () => {
     const statusHandler = handlers['accountDeletionStatus'];
     const cancelHandler = handlers['cancelAccountDeletion'];
     const requestHandler = handlers['requestAccountDeletion'];
+    const meHandler = handlers['me'];
     expect(Reflect.getMetadata('allowDeletionPending', statusHandler)).toBe(true);
     expect(Reflect.getMetadata('allowDeletionPending', cancelHandler)).toBe(true);
+    expect(Reflect.getMetadata('allowDeletionPending', meHandler)).toBe(true);
     expect(Reflect.getMetadata('allowDeletionPending', requestHandler)).toBeUndefined();
   });
 

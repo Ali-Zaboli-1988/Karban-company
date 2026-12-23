@@ -198,6 +198,7 @@ export class AuthController {
   }
 
   @Get('me')
+  @AllowDeletionPending()
   @UseGuards(JwtAuthGuard)
   me(@CurrentUser() user: AuthenticatedUser) {
     return this.auth.getUser(user.id, user.role);

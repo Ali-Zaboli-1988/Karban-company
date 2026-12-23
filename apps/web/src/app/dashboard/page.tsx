@@ -48,10 +48,10 @@ export default function DashboardPage() {
     <main className="min-h-screen bg-[#f8fbfa]">
       <header className="site-header bg-white"><div className="container flex items-center justify-between gap-4">
         <Link href="/" className="brand"><span className="brand-mark">ک</span><span>کاربان</span></Link>
-        <div className="flex items-center gap-3"><Link href="/messages" className="nav-link">پیام‌ها</Link><Link href="/appeals" className="nav-link">اعتراض‌ها</Link><span className="hidden text-xs text-[#647780] sm:block" dir="ltr">{user.email}</span><button onClick={async () => { await logout(); router.replace("/"); }} className="btn btn-quiet">خروج</button></div>
+        <div className="flex items-center gap-3"><Link href="/messages" className="nav-link">پیام‌ها</Link><Link href="/appeals" className="nav-link">اعتراض‌ها</Link><span className="hidden text-xs text-[#647780] sm:block" dir="ltr">{user.email}</span>{user.status === "deletion_pending" ? <span className="text-[11px] text-[#8a5b22]">برای لغو درخواست، این نشست را حفظ کنید.</span> : <button onClick={async () => { await logout(); router.replace("/"); }} className="btn btn-quiet">خروج</button>}</div>
       </div></header>
 
-      {(hasCandidate || hasEmployer) ? <section className="container pt-5">
+      {user.status !== "deletion_pending" && (hasCandidate || hasEmployer) ? <section className="container pt-5">
         <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#e3ece8] bg-white p-4">
           <span className="text-sm font-bold text-[#344b44]">نقش فعال:</span>
           {hasCandidate && <button type="button" disabled={roleBusy || user.role === "candidate"} onClick={() => void changeRole("candidate")} className="btn btn-quiet disabled:opacity-50">پنل کارجو</button>}
@@ -66,11 +66,11 @@ export default function DashboardPage() {
         {roleMessage && <p role="alert" className="mt-2 text-sm text-red-700">{roleMessage}</p>}
       </section> : null}
 
-      {user.role === "candidate" && accessToken ? <CandidateDashboard token={accessToken} /> : null}
-      {user.role === "employer" && accessToken ? <EmployerDashboard token={accessToken} /> : null}
-      {user.role === "admin" && accessToken ? <AdminDashboard token={accessToken} userId={user.id} /> : null}
+      {user.status !== "deletion_pending" && user.role === "candidate" && accessToken ? <CandidateDashboard token={accessToken} /> : null}
+      {user.status !== "deletion_pending" && user.role === "employer" && accessToken ? <EmployerDashboard token={accessToken} /> : null}
+      {user.status !== "deletion_pending" && user.role === "admin" && accessToken ? <AdminDashboard token={accessToken} userId={user.id} /> : null}
       {accessToken ? <AccountTools token={accessToken} /> : null}
-      {user.role === "support" && accessToken ? <SupportDashboard token={accessToken} userId={user.id} /> : null}
+      {user.status !== "deletion_pending" && user.role === "support" && accessToken ? <SupportDashboard token={accessToken} userId={user.id} /> : null}
     </main>
   );
 }

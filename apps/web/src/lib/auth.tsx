@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 export type AppRole = "candidate" | "employer" | "admin" | "support";
-export type AuthUser = { id: string; email: string; role: AppRole; roles: AppRole[]; status?: 'active' | 'suspended' };
+export type AuthUser = { id: string; email: string; role: AppRole; roles: AppRole[]; status?: 'active' | 'suspended' | 'deletion_pending' };
 export type LoginOutcome =
   | { kind: "authenticated" }
   | { kind: "mfa_setup"; challengeToken: string }
@@ -19,6 +19,7 @@ type AuthContextValue = {
   user: AuthUser | null;
   accessToken: string | null;
   loading: boolean;
+  refreshCurrentUser: () => Promise<void>;
   login: (email: string, password: string) => Promise<LoginOutcome>;
   beginMfaSetup: (challengeToken: string) => Promise<MfaSetupInfo>;
   completeMfaSetup: (challengeToken: string, code: string) => Promise<string[]>;
@@ -211,6 +212,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     user,
     accessToken,
     loading,
+    refreshCurrentUser: refreshSession,
     login,
     beginMfaSetup,
     completeMfaSetup,
@@ -221,6 +223,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     user,
     accessToken,
     loading,
+    refreshSession,
     login,
     beginMfaSetup,
     completeMfaSetup,
