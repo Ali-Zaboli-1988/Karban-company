@@ -119,6 +119,7 @@ async function main() {
         role: 'employer',
         status: 'suspended',
       }).returning({ id: schema.users.id });
+      await tx.insert(schema.userRoles).values({ userId: user.id, role: 'employer' });
       const [company] = await tx.insert(schema.companies).values({
         ...item,
         verificationStatus: 'unverified',
