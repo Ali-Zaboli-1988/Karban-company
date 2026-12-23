@@ -11,6 +11,7 @@ This document defines the implementation boundary for account/company closure an
 - `users.status` includes `deletion_pending` (migration 0019), distinct from moderation `suspended` and terminal `deleted`. Normal authentication accepts only `active`; only the deletion-status and cancellation endpoints explicitly accept `deletion_pending`.
 - `companies` has no lifecycle status. `company_members` supports one company per user and a company can have multiple members in the schema's intended model, so deleting an owner must not silently remove a company still used by other members.
 - `private_files.owner_user_id` and `company_id` use `ON DELETE RESTRICT`; this correctly prevents deleting their parent rows while file records remain.
+- Company-targeted moderation reports now also use `ON DELETE RESTRICT` (migration 0020); a company cannot be physically deleted while its moderation report remains. The migration has a real-PostgreSQL integration check.
 - Jobs restrict deletion of their company and creator; applications restrict deletion of jobs and candidate profiles; interview appointments restrict deletion of companies and participating users.
 - Messages restrict deletion of their sender. Support tickets/messages and reports/appeals also retain user references. Audit actor references use `SET NULL`, but audit event content must still be reviewed for personal data.
 - Candidate profiles cascade from users, while public candidate visibility is already gated by active account status and profile privacy.
@@ -47,11 +48,12 @@ Transitions must be compare-and-swap/transactional, idempotent, audited, and pro
 ## Company closure sequence
 
 1. Require an authorized owner, recent re-authentication, and explicit confirmation. A member cannot close a company merely by being a member.
-2. If other active members exist, require a documented ownership transfer or explicit member/administrator resolution before closure. Never cascade-delete the company from the departing owner's account.
-3. Close or unpublish company jobs and stop new applications/appointments before any data purge. Existing applications, appointments, messages, reports, support cases, and verification evidence must follow separate retention rules.
-4. Block new company uploads/downloads and revoke or allow expiry of already-issued signed URLs before object deletion. Current private-file download URLs are bearer credentials with a bounded TTL (currently 120 seconds); account/company closure must account for that window.
-5. Preserve verification/audit evidence where required. Delete the company logo and verification documents only after references, legal holds, backup retention, and provider deletion have been verified.
-6. Physically delete the company only after all restrictive FK dependencies are resolved and the deletion worker proves the company is no longer referenced. Prefer an archived/tombstoned company state over cascading deletion where marketplace history must remain.
+2. The current API has no company-member management or ownership-transfer routes. Before implementing closure, add a reviewed transfer/removal workflow and define how multiple active members are resolved; do not infer ownership transfer from `member_role` alone.
+3. If other active members exist, require a documented ownership transfer or explicit member/administrator resolution before closure. Never cascade-delete the company from the departing owner's account.
+4. Close or unpublish company jobs and stop new applications/appointments before any data purge. Existing applications, appointments, messages, reports, support cases, and verification evidence must follow separate retention rules.
+5. Block new company uploads/downloads and revoke or allow expiry of already-issued signed URLs before object deletion. Current private-file download URLs are bearer credentials with a bounded TTL (currently 120 seconds); account/company closure must account for that window.
+6. Preserve verification/audit evidence where required. Delete the company logo and verification documents only after references, legal holds, backup retention, and provider deletion have been verified.
+7. Physically delete the company only after all restrictive FK dependencies are resolved and the deletion worker proves the company is no longer referenced. Prefer an archived/tombstoned company state over cascading deletion where marketplace history must remain.
 
 ## Retention decisions required before enabling purge
 

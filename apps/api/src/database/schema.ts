@@ -360,7 +360,7 @@ export const reports = pgTable('reports', {
   id: uuid('id').defaultRandom().primaryKey(),
   reporterId: uuid('reporter_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
   jobId: uuid('job_id').references(() => jobs.id, { onDelete: 'cascade' }),
-  companyId: uuid('company_id').references(() => companies.id, { onDelete: 'cascade' }),
+  companyId: uuid('company_id').references(() => companies.id, { onDelete: 'restrict' }),
   targetType: varchar('target_type', { length: 20 }).notNull(),
   targetId: uuid('target_id').notNull(),
   reason: varchar('reason', { length: 80 }).notNull(),
