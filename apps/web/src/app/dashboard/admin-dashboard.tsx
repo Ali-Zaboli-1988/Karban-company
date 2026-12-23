@@ -40,6 +40,9 @@ export function AdminDashboard({ token, userId }: { token: string; userId: strin
   const [jobReasons, setJobReasons] = useState<Record<string, string>>({});
   const [reportNotes, setReportNotes] = useState<Record<string, string>>({});
   const [appealNotes, setAppealNotes] = useState<Record<string, string>>({});
+  const [resumeAccessNotes, setResumeAccessNotes] = useState<Record<string, string>>({});
+  const [resumeAccessUrls, setResumeAccessUrls] = useState<Record<string, string>>({});
+  const [resumeAccessBusyId, setResumeAccessBusyId] = useState("");
 
   const load = useCallback(async () => {
     const [summaryRes, jobsRes, companiesRes, reportsRes, appealsRes] = await Promise.all([
@@ -137,6 +140,23 @@ export function AdminDashboard({ token, userId }: { token: string; userId: strin
     finally { setBusyId(""); }
   }
 
+  async function accessCandidateResume(reportId: string) {
+    const reason = resumeAccessNotes[reportId]?.trim() ?? "";
+    if (reason.length < 10 || reason.length > 500) { setError("دلیل دسترسی به رزومه باید بین ۱۰ تا ۵۰۰ نویسه باشد."); return; }
+    setResumeAccessBusyId(reportId); setError(""); setMessage("");
+    setResumeAccessUrls((current) => { const next = { ...current }; delete next[reportId]; return next; });
+    try {
+      const response = await fetch(API + "/admin/reports/" + reportId + "/candidate-resume-access", {
+        method: "POST", headers, body: JSON.stringify({ reason }),
+      });
+      const data = await response.json() as { url?: string; message?: string; expiresInSeconds?: number };
+      if (!response.ok || !data.url) throw new Error(data.message ?? "دریافت دسترسی محدود رزومه ناموفق بود.");
+      setResumeAccessUrls((current) => ({ ...current, [reportId]: data.url! }));
+      setMessage("دسترسی موقت رزومه صادر شد؛ لینک حداکثر ۱۲۰ ثانیه اعتبار دارد و در Audit Log ثبت شده است.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "خطا در صدور دسترسی رزومه."); }
+    finally { setResumeAccessBusyId(""); }
+  }
+
   async function reviewAppeal(id: string, status: "accepted" | "rejected") {
     const decisionNote = appealNotes[id]?.trim() ?? "";
     if (decisionNote.length < 10) { setError("برای تصمیم اعتراض، توضیح حداقل ۱۰ کاراکتری وارد کنید."); return; }
@@ -184,6 +204,11 @@ export function AdminDashboard({ token, userId }: { token: string; userId: strin
           <div className="mt-1 text-xs text-[#647780]">گزارش‌دهنده: {report.reporterEmail} · دلیل: {reasonLabels[report.reason] ?? report.reason} · {new Date(report.createdAt).toLocaleString("fa-IR")}</div>
           {report.details && <p className="mt-2 text-sm leading-7 text-[#526970]">{report.details}</p>}
           <textarea value={reportNotes[report.id] ?? ""} onChange={(event) => setReportNotes((current) => ({ ...current, [report.id]: event.target.value }))} maxLength={2000} rows={2} placeholder="دلیل تصمیم و مستندات بررسی (برای اقدام حداقل ۱۰ نویسه)" className="mt-3 w-full rounded-lg border border-[#dfe9e5] bg-white px-3 py-2 text-xs" />
+          {(report.targetType === "profile" || report.targetType === "user") && <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
+            <p className="text-xs leading-6 text-amber-900">مشاهده رزومه خصوصی فقط برای رسیدگی به همین پرونده مجاز است؛ دلیل مشخص ثبت کنید. لینک صادرشده حداکثر ۱۲۰ ثانیه اعتبار دارد.</p>
+            <textarea value={resumeAccessNotes[report.id] ?? ""} onChange={(event) => setResumeAccessNotes((current) => ({ ...current, [report.id]: event.target.value }))} maxLength={500} rows={2} placeholder="دلیل ضروری مشاهده رزومه (حداقل ۱۰ نویسه)" className="mt-2 w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs" />
+            <div className="mt-2 flex flex-wrap items-center gap-3"><button type="button" disabled={!!busyId || resumeAccessBusyId === report.id || (resumeAccessNotes[report.id] ?? "").trim().length < 10} onClick={() => void accessCandidateResume(report.id)} className="rounded-lg bg-amber-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-40">{resumeAccessBusyId === report.id ? "در حال صدور دسترسی..." : "صدور لینک موقت رزومه"}</button>{resumeAccessUrls[report.id] && <a href={resumeAccessUrls[report.id]} target="_blank" rel="noreferrer" className="text-xs font-bold text-[#087e78]">باز کردن رزومه (لینک موقت)</a>}</div>
+          </div>}
           <div className="mt-3 flex flex-wrap gap-2">
             {report.targetType !== "user" && <button disabled={!!busyId} onClick={() => void reviewReport(report.id, "actioned", "hide_content")} className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">مخفی‌سازی محتوا</button>}
             {(report.targetType === "user" || report.targetType === "profile") && <button disabled={!!busyId} onClick={() => void reviewReport(report.id, "actioned", "suspend_user")} className="rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">تعلیق حساب</button>}
@@ -199,6 +224,11 @@ export function AdminDashboard({ token, userId }: { token: string; userId: strin
         <div className="font-bold">{appeal.targetType}: {appeal.targetLabel ?? appeal.targetId}</div>
         <div className="mt-1 text-xs text-[#647780]">معترض: {appeal.appellantEmail} · نوع اقدام: {appeal.moderationAction ?? "نامشخص"}</div>
         <p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-[#526970]">{appeal.reason}</p>
+        {(appeal.targetType === "profile" || appeal.targetType === "user") && <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
+          <p className="text-xs leading-6 text-amber-900">در صورت ضرورت برای بررسی اعتراض، دلیل مشاهده رزومه را ثبت کنید. لینک موقت حداکثر ۱۲۰ ثانیه معتبر است.</p>
+          <textarea value={resumeAccessNotes[appeal.reportId] ?? ""} onChange={(event) => setResumeAccessNotes((current) => ({ ...current, [appeal.reportId]: event.target.value }))} maxLength={500} rows={2} placeholder="دلیل ضروری مشاهده رزومه (حداقل ۱۰ نویسه)" className="mt-2 w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs" />
+          <div className="mt-2 flex flex-wrap items-center gap-3"><button type="button" disabled={!!busyId || resumeAccessBusyId === appeal.reportId || (resumeAccessNotes[appeal.reportId] ?? "").trim().length < 10} onClick={() => void accessCandidateResume(appeal.reportId)} className="rounded-lg bg-amber-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-40">{resumeAccessBusyId === appeal.reportId ? "در حال صدور دسترسی..." : "صدور لینک موقت رزومه"}</button>{resumeAccessUrls[appeal.reportId] && <a href={resumeAccessUrls[appeal.reportId]} target="_blank" rel="noreferrer" className="text-xs font-bold text-[#087e78]">باز کردن رزومه (لینک موقت)</a>}</div>
+        </div>}
         <textarea value={appealNotes[appeal.id] ?? ""} onChange={(event) => setAppealNotes((current) => ({ ...current, [appeal.id]: event.target.value }))} maxLength={2000} rows={2} placeholder="دلیل تصمیم درباره اعتراض (حداقل ۱۰ نویسه)" className="mt-3 w-full rounded-lg border border-[#dfe9e5] bg-white px-3 py-2 text-xs" />
         <div className="mt-3 flex flex-wrap gap-2"><button disabled={!!busyId} onClick={() => void reviewAppeal(appeal.id, "accepted")} className="btn btn-primary !px-3 !py-2 !text-xs">پذیرش اعتراض و بازگردانی</button><button disabled={!!busyId} onClick={() => void reviewAppeal(appeal.id, "rejected")} className="btn btn-quiet !px-3 !py-2 !text-xs">رد اعتراض</button></div>
       </article>)}{appeals.length === 0 && <p className="text-sm text-[#819096]">اعتراض بازی برای بررسی وجود ندارد.</p>}</div>

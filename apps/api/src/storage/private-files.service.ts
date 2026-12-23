@@ -11,7 +11,7 @@ import {
 import { Inject } from '@nestjs/common';
 import { and, desc, eq, lt, ne, or } from 'drizzle-orm';
 import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
-import { applications, auditLogs, candidateProfiles, companies, companyMembers, jobs, privateFiles } from '../database/schema.js';
+import { applications, auditLogs, candidateProfiles, companies, companyMembers, jobs, privateFiles, reportAppeals, reports } from '../database/schema.js';
 import { FILE_SCANNER, type FileScanner, type ScanStream } from './file-scanner.js';
 import { S3StorageService } from './s3-storage.service.js';
 
@@ -210,6 +210,78 @@ export class PrivateFilesService {
     )).limit(1);
     if (!file?.objectKey) throw new NotFoundException('مدرک قابل دریافت نیست.');
     return this.issueDownloadUrl({ actorUserId: adminId, fileId: file.id, objectKey: file.objectKey, filename: file.originalFilename, contentType: file.contentType, purpose: 'company_verification', audience: 'admin_review' });
+  }
+
+
+  async createAdminCandidateResumeDownload(adminId: string, reportId: string, reason: string, ipAddress?: string) {
+    const normalizedReason = reason.normalize('NFKC').trim();
+    if (normalizedReason.length < 10 || normalizedReason.length > 500) {
+      throw new BadRequestException('دلیل دسترسی باید بین ۱۰ تا ۵۰۰ نویسه باشد.');
+    }
+
+    return this.db.transaction(async (tx) => {
+      const [report] = await tx.select({
+        id: reports.id,
+        targetType: reports.targetType,
+        targetId: reports.targetId,
+        status: reports.status,
+      }).from(reports).where(eq(reports.id, reportId)).for('update').limit(1);
+      if (!report || !['profile', 'user'].includes(report.targetType)) {
+        throw new NotFoundException('پروندهٔ معتبر مربوط به پروفایل کارجو پیدا نشد.');
+      }
+
+      let accessType: 'report_review' | 'appeal_review';
+      if (report.status === 'open') {
+        accessType = 'report_review';
+      } else if (report.status === 'actioned') {
+        const [openAppeal] = await tx.select({ id: reportAppeals.id }).from(reportAppeals).where(and(
+          eq(reportAppeals.reportId, report.id),
+          eq(reportAppeals.status, 'open'),
+        )).limit(1);
+        if (!openAppeal) throw new NotFoundException('پروندهٔ گزارش یا اعتراض باز برای بررسی پیدا نشد.');
+        accessType = 'appeal_review';
+      } else {
+        throw new NotFoundException('پروندهٔ گزارش یا اعتراض باز برای بررسی پیدا نشد.');
+      }
+
+      const [profile] = await tx.select({ objectKey: candidateProfiles.resumeObjectKey })
+        .from(candidateProfiles).where(eq(candidateProfiles.userId, report.targetId)).limit(1);
+      if (!profile?.objectKey) throw new NotFoundException('رزومهٔ فعال کارجو در دسترس نیست.');
+
+      const [file] = await tx.select({
+        id: privateFiles.id,
+        objectKey: privateFiles.objectKey,
+        originalFilename: privateFiles.originalFilename,
+        contentType: privateFiles.contentType,
+      }).from(privateFiles).where(and(
+        eq(privateFiles.ownerUserId, report.targetId),
+        eq(privateFiles.purpose, 'candidate_resume'),
+        eq(privateFiles.objectKey, profile.objectKey),
+        eq(privateFiles.status, 'approved'),
+        eq(privateFiles.scanStatus, 'clean'),
+      )).limit(1);
+      if (!file?.objectKey) throw new NotFoundException('رزومهٔ فعال و تأییدشده برای مشاهده پیدا نشد.');
+
+      const expiresInSeconds = Math.min(120, this.storage.getDownloadUrlTtlSeconds());
+      const url = await this.storage.createDownloadUrl(file.objectKey, file.originalFilename, file.contentType, expiresInSeconds);
+      await tx.insert(auditLogs).values({
+        actorUserId: adminId,
+        action: 'private_file.admin_resume_url_issued',
+        entityType: 'private_file',
+        entityId: file.id,
+        ipAddress,
+        metadata: {
+          purpose: 'candidate_resume',
+          audience: 'admin_case_review',
+          accessType,
+          reportId: report.id,
+          candidateUserId: report.targetId,
+          reason: normalizedReason,
+          expiresInSeconds,
+        },
+      });
+      return { url, expiresInSeconds };
+    });
   }
 
 

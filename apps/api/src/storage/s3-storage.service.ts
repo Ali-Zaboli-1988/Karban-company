@@ -178,7 +178,7 @@ export class S3StorageService implements OnModuleDestroy {
     }));
   }
 
-  async createDownloadUrl(key: string, filename: string, contentType: string): Promise<string> {
+  async createDownloadUrl(key: string, filename: string, contentType: string, expiresInSeconds = this.downloadUrlTtlSeconds): Promise<string> {
     const { client, bucket } = this.requireConfiguration();
     const safeAsciiName = filename.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 120) || 'download';
     const encodedName = encodeURIComponent(filename).replace(/['()*]/g, (char) => '%' + char.charCodeAt(0).toString(16).toUpperCase());
@@ -188,7 +188,7 @@ export class S3StorageService implements OnModuleDestroy {
       ResponseContentType: contentType,
       ResponseContentDisposition: `attachment; filename="${safeAsciiName}"; filename*=UTF-8''${encodedName}`,
       ResponseCacheControl: 'private, no-store, max-age=0',
-    }), { expiresIn: this.downloadUrlTtlSeconds });
+    }), { expiresIn: expiresInSeconds });
   }
 
   async listObjectsPage(input: {

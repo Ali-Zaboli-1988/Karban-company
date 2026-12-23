@@ -136,6 +136,7 @@ submitted → viewed → shortlisted → interview → offered → hired
 - GET /admin/companies/pending
 - PATCH /admin/companies/:id/review — { status: verified | rejected, note? }
 - GET /admin/reports — گزارش‌های باز با نوع و هدف polymorphic
+- POST /admin/reports/:id/candidate-resume-access — `{ reason }`؛ فقط برای گزارش باز پروفایل/حساب یا اعتراض باز مرتبط با گزارش actioned. دلیل ۱۰ تا ۵۰۰ نویسه الزامی است؛ فقط رزومه فعال و اسکن‌شدهٔ کارجو صادر می‌شود، لینک حداکثر ۱۲۰ ثانیه اعتبار دارد و صدور لینک همراه شناسه پرونده، ادمین، IP و دلیل در Audit Log ثبت می‌شود.
 - PATCH /admin/reports/:id — `{ status: reviewed | dismissed | actioned, action?: hide_content | suspend_user, resolutionNote? }`; اقدام اجرایی به دلیل حداقل ۱۰ نویسه نیاز دارد و در همان تراکنش target، notification و audit به‌روزرسانی می‌شوند.
 - GET /admin/appeals — صف اعتراض‌های باز
 - PATCH /admin/appeals/:id — `{ status: accepted | rejected, decisionNote }`; پذیرش، وضعیت قبلی را تا حد مجاز بازمی‌گرداند و در صورت رفع تعلیق حساب، تمام refresh sessionهای قبلی را باطل می‌کند.
@@ -145,7 +146,7 @@ submitted → viewed → shortlisted → interview → offered → hired
 - POST /admin/support/tickets/:id/messages — پاسخ staff؛ فقط مسئول فعلی تیکت
 - PATCH /admin/support/tickets/:id — { status: open | in_progress | resolved | closed }
 
-مسیرهای مدیریتی عادی به نقش admin نیاز دارند؛ صف و گفت‌وگوی `/admin/support/tickets` برای admin و support است. مسیرهای `/support/tickets/:id/messages` فقط مالک تیکت را می‌پذیرند. تخصیص، تغییر وضعیت و پاسخ staff در audit_logs ثبت می‌شوند. دسته و مهارت حذف فیزیکی نمی‌شوند؛ غیرفعال‌سازی، ارتباط‌های تاریخی آگهی و پروفایل را حفظ می‌کند.
+مشاهده رزومه خصوصی توسط ادمین فقط از مسیر پرونده باز گزارش/اعتراض، با دلیل الزامی و لینک حداکثر ۱۲۰ ثانیه‌ای مجاز است؛ دسترسی عمومی یا مستقیم ادمین به رزومه وجود ندارد. مسیرهای مدیریتی عادی به نقش admin نیاز دارند؛ صف و گفت‌وگوی `/admin/support/tickets` برای admin و support است. مسیرهای `/support/tickets/:id/messages` فقط مالک تیکت را می‌پذیرند. تخصیص، تغییر وضعیت و پاسخ staff در audit_logs ثبت می‌شوند. دسته و مهارت حذف فیزیکی نمی‌شوند؛ غیرفعال‌سازی، ارتباط‌های تاریخی آگهی و پروفایل را حفظ می‌کند.
 
 
 مهلت انتشار آگهی پس از تأیید مدیر ۳۰ روز است. آگهی‌های منقضی از جستجوی عمومی حذف می‌شوند و maintenance job وضعیت آن‌ها را به `expired` تغییر می‌دهد.

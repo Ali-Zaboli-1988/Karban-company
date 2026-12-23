@@ -48,6 +48,26 @@ function database(selectResults: unknown[][] = [], updateResults: unknown[][] = 
   };
 }
 
+function transactionalDatabase(selectResults: unknown[][]) {
+  const insertCalls: unknown[] = [];
+  const tx = {
+    select: vi.fn(() => {
+      const query = {
+        for: vi.fn(() => query),
+        limit: vi.fn(async () => selectResults.shift() ?? []),
+      };
+      return { from: vi.fn(() => ({ where: vi.fn(() => query) })) };
+    }),
+    insert: vi.fn(() => ({
+      values: vi.fn(async (values: unknown) => { insertCalls.push(values); }),
+    })),
+  };
+  const db = {
+    transaction: vi.fn(async (callback: (value: unknown) => Promise<unknown>) => callback(tx)),
+  } as unknown as KarbanDatabase;
+  return { db, tx, insertCalls };
+}
+
 function dependencies(overrides: {
   storage?: Partial<S3StorageService>;
   scanner?: Partial<FileScanner>;
@@ -602,5 +622,124 @@ describe('PrivateFilesService resume download authorization', () => {
         expiresInSeconds: 120,
       },
     });
+  });
+});
+
+
+describe('PrivateFilesService admin resume case access', () => {
+  const activeProfile = { objectKey: 'private/candidate_resume/candidate-1/current' };
+  const activeFile = {
+    id: 'file-1',
+    objectKey: activeProfile.objectKey,
+    originalFilename: 'resume.pdf',
+    contentType: 'application/pdf',
+  };
+
+  it('allows a documented access for an open profile report and caps the URL lifetime at 120 seconds', async () => {
+    const db = transactionalDatabase([[
+      { id: 'report-1', targetType: 'profile', targetId: 'candidate-1', status: 'open' },
+    ], [activeProfile], [activeFile]]);
+    const { storage, scanner, storageMock } = dependencies({
+      storage: { getDownloadUrlTtlSeconds: vi.fn(() => 600) },
+    });
+    const service = new PrivateFilesService(db.db, storage, scanner);
+
+    await expect(service.createAdminCandidateResumeDownload(
+      'admin-1', 'report-1', 'بررسی گزارش محتوای پروفایل', '203.0.113.10',
+    )).resolves.toEqual({ url: 'https://storage.example/signed-get', expiresInSeconds: 120 });
+
+    expect(storageMock.createDownloadUrl).toHaveBeenCalledWith(
+      activeFile.objectKey, 'resume.pdf', 'application/pdf', 120,
+    );
+    expect(db.insertCalls).toHaveLength(1);
+    expect(db.insertCalls[0]).toMatchObject({
+      actorUserId: 'admin-1',
+      action: 'private_file.admin_resume_url_issued',
+      entityType: 'private_file',
+      entityId: 'file-1',
+      ipAddress: '203.0.113.10',
+      metadata: {
+        audience: 'admin_case_review',
+        accessType: 'report_review',
+        reportId: 'report-1',
+        candidateUserId: 'candidate-1',
+        reason: 'بررسی گزارش محتوای پروفایل',
+        expiresInSeconds: 120,
+      },
+    });
+  });
+
+  it('allows access during an open appeal for an actioned profile report', async () => {
+    const db = transactionalDatabase([
+      [{ id: 'report-1', targetType: 'user', targetId: 'candidate-1', status: 'actioned' }],
+      [{ id: 'appeal-1' }],
+      [activeProfile],
+      [activeFile],
+    ]);
+    const { storage, scanner } = dependencies();
+    const service = new PrivateFilesService(db.db, storage, scanner);
+
+    await expect(service.createAdminCandidateResumeDownload(
+      'admin-1', 'report-1', 'رسیدگی به اعتراض کارجو',
+    )).resolves.toMatchObject({ expiresInSeconds: 120 });
+    expect(db.insertCalls[0]).toMatchObject({
+      metadata: { accessType: 'appeal_review', reportId: 'report-1' },
+    });
+  });
+
+  it('denies access for report targets other than a candidate profile or account', async () => {
+    const db = transactionalDatabase([[
+      { id: 'report-1', targetType: 'job', targetId: 'job-1', status: 'open' },
+    ]]);
+    const { storage, scanner, storageMock } = dependencies();
+    const service = new PrivateFilesService(db.db, storage, scanner);
+
+    await expect(service.createAdminCandidateResumeDownload(
+      'admin-1', 'report-1', 'بررسی گزارش آگهی',
+    )).rejects.toBeInstanceOf(NotFoundException);
+    expect(db.tx.select).toHaveBeenCalledOnce();
+    expect(storageMock.createDownloadUrl).not.toHaveBeenCalled();
+    expect(db.insertCalls).toHaveLength(0);
+  });
+
+  it('denies access when the candidate has no active approved clean resume', async () => {
+    const db = transactionalDatabase([
+      [{ id: 'report-1', targetType: 'profile', targetId: 'candidate-1', status: 'open' }],
+      [activeProfile],
+      [],
+    ]);
+    const { storage, scanner, storageMock } = dependencies();
+    const service = new PrivateFilesService(db.db, storage, scanner);
+
+    await expect(service.createAdminCandidateResumeDownload(
+      'admin-1', 'report-1', 'بررسی گزارش پروفایل کارجو',
+    )).rejects.toBeInstanceOf(NotFoundException);
+    expect(storageMock.createDownloadUrl).not.toHaveBeenCalled();
+    expect(db.insertCalls).toHaveLength(0);
+  });
+
+  it('denies access when an actioned report has no open appeal', async () => {
+    const db = transactionalDatabase([[
+      { id: 'report-1', targetType: 'profile', targetId: 'candidate-1', status: 'actioned' },
+    ], []]);
+    const { storage, scanner, storageMock } = dependencies();
+    const service = new PrivateFilesService(db.db, storage, scanner);
+
+    await expect(service.createAdminCandidateResumeDownload(
+      'admin-1', 'report-1', 'بررسی پرونده بسته شده',
+    )).rejects.toBeInstanceOf(NotFoundException);
+    expect(storageMock.createDownloadUrl).not.toHaveBeenCalled();
+    expect(db.insertCalls).toHaveLength(0);
+  });
+
+  it('rejects a missing or too-short access reason before querying the database', async () => {
+    const db = transactionalDatabase([]);
+    const { storage, scanner, storageMock } = dependencies();
+    const service = new PrivateFilesService(db.db, storage, scanner);
+
+    await expect(service.createAdminCandidateResumeDownload('admin-1', 'report-1', '   '))
+      .rejects.toBeInstanceOf(BadRequestException);
+    expect(db.tx.select).not.toHaveBeenCalled();
+    expect(storageMock.createDownloadUrl).not.toHaveBeenCalled();
   });
 });

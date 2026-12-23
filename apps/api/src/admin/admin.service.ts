@@ -314,6 +314,10 @@ export class AdminService {
     return this.privateFilesService.createAdminCompanyDocumentDownload(adminId, fileId);
   }
 
+  async candidateResumeAccess(adminId: string, reportId: string, reason: string, ipAddress?: string) {
+    return this.privateFilesService.createAdminCandidateResumeDownload(adminId, reportId, reason, ipAddress);
+  }
+
   async reviewCompany(adminId: string, companyId: string, input: ReviewCompanyDto, ipAddress?: string) {
     if (!input.note?.trim()) throw new BadRequestException('ثبت دلیل بررسی شرکت الزامی است.');
     const [company] = await this.db.select({

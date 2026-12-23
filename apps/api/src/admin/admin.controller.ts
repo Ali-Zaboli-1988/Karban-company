@@ -1,5 +1,6 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
+import { Throttle } from '@nestjs/throttler';
 import { CurrentUser, type AuthenticatedUser } from '../auth/current-user.decorator.js';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
 import { Roles } from '../auth/roles.decorator.js';
@@ -10,6 +11,7 @@ import { ReviewCompanyDto } from './dto/review-company.dto.js';
 import { UpdateReportDto } from './dto/update-report.dto.js';
 import { ReviewAppealDto } from './dto/review-appeal.dto.js';
 import { UpdateAdminCandidateProfileDto } from './dto/update-admin-candidate-profile.dto.js';
+import { AdminResumeAccessDto } from './dto/admin-resume-access.dto.js';
 
 @Controller('admin')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -82,6 +84,17 @@ export class AdminController {
   @Patch('appeals/:id')
   reviewAppeal(@CurrentUser() user: AuthenticatedUser, @Param('id', new ParseUUIDPipe({ version: '4' })) id: string, @Body() dto: ReviewAppealDto) {
     return this.admin.reviewAppeal(user.id, id, dto);
+  }
+
+  @Post('reports/:id/candidate-resume-access')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  candidateResumeAccess(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() dto: AdminResumeAccessDto,
+    @Req() request: Request,
+  ) {
+    return this.admin.candidateResumeAccess(user.id, id, dto.reason, request.ip);
   }
 
   @Patch('reports/:id')

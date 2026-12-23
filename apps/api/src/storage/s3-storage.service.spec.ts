@@ -85,6 +85,15 @@ describe('S3StorageService configuration', () => {
     await storage.onModuleDestroy();
   });
 
+  it('supports a stricter per-link expiry for sensitive administrative downloads', async () => {
+    const storage = new S3StorageService(fakeConfig(validStorageConfig));
+    const url = await storage.createDownloadUrl(
+      'private/candidate_resume/user/file', 'resume.pdf', 'application/pdf', 60,
+    );
+    expect(new URL(url).searchParams.get('X-Amz-Expires')).toBe('60');
+    await storage.onModuleDestroy();
+  });
+
   it('passes scan cancellation signals to S3 object reads', async () => {
     const storage = new S3StorageService(fakeConfig(validStorageConfig));
     const client = (storage as unknown as {
