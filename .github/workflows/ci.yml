@@ -250,6 +250,12 @@ jobs:
         run: |
           node --check apps/api/scripts/test-company-ownership-transfer-migration.mjs
           node apps/api/scripts/test-company-ownership-transfer-migration.mjs
+      - name: Verify company single-owner invariant migration
+        env:
+          DATABASE_URL: postgresql://karban:KarbanCI_Password_2026_OnlyForTests@127.0.0.1:5432/karban_ci
+        run: |
+          node --check apps/api/scripts/test-company-single-owner-migration.mjs
+          node apps/api/scripts/test-company-single-owner-migration.mjs
       - name: Verify company moderation report retention migration
         env:
           DATABASE_URL: postgresql://karban:KarbanCI_Password_2026_OnlyForTests@127.0.0.1:5432/karban_ci

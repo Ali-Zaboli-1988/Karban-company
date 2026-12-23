@@ -60,6 +60,21 @@ async function main() {
           INNER JOIN users u ON u.id = cm.user_id
           WHERE cm.member_role = 'owner' AND u.status <> 'active'
         ) AS inactive_owner_memberships,
+        (
+          SELECT count(*)::int
+          FROM company_members cm
+          INNER JOIN users u ON u.id = cm.user_id
+          WHERE cm.member_role = 'owner' AND u.email_verified_at IS NULL
+        ) AS unverified_owner_memberships,
+        (
+          SELECT count(*)::int
+          FROM company_members cm
+          WHERE cm.member_role = 'owner'
+            AND NOT EXISTS (
+              SELECT 1 FROM user_roles ur
+              WHERE ur.user_id = cm.user_id AND ur.role = 'employer'
+            )
+        ) AS owners_without_employer_role,
         (SELECT users_with_multiple_companies FROM duplicate_memberships) AS users_with_multiple_companies
     `);
 
@@ -70,6 +85,8 @@ async function main() {
       "companies_without_members",
       "invalid_role_memberships",
       "inactive_owner_memberships",
+      "unverified_owner_memberships",
+      "owners_without_employer_role",
       "users_with_multiple_companies",
     ].filter((key) => Number(summary[key]) > 0);
 
