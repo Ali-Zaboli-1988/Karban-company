@@ -6,7 +6,7 @@
 
 ## آخرین وضعیت عملیاتی — ۱۴۰۵/۱۰/۰۳
 
-- مخزن روی شاخه `main` و commit `9c392db` است؛ تغییرات کد push شده و شاخه با `origin/main` همگام است.
+- مخزن روی شاخه `main` و commit مستندات `1eaf763` است؛ آخرین تغییر کد `9c392db` (ارتقای Actions به Node 24) و آخرین اصلاح smoke harness برابر `7c856ee` است. شاخه با `origin/main` همگام و working tree پاک است.
 - GitHub Actions، اجرای CI `51448226925` را برای همین commit با نتیجهٔ `success` تکمیل کرد؛ تمام ۲۴ مرحله موفق بودند، از جمله مهاجرت و تست PostgreSQL، backup/restore، npm audit، lint، تست‌های Redis و ClamAV، build، Compose، Nginx، ساخت هر دو Docker image و اجرای Seed نمایشی همراه audit مالکیت. `actions/checkout@v7` و `actions/setup-node@v7` نیز روی Node 24 اجرا شدند و هشدار deprecation قبلی برطرف شد.
 - قابلیت مدیریت اعضای شرکت، دعوت، حذف عضو غیرمالک و انتقال تأییدشدهٔ مالکیت تکمیل شده است. migration `0025_company_single_owner_invariant.sql` قید حداکثر یک مالک و triggerهای deferred برای الزام دقیقاً یک مالک را اضافه می‌کند؛ migration در صورت مشاهدهٔ anomaly تاریخی fail closed می‌شود. وضعیت suspended/ایمیل تأییدنشدهٔ شرکت‌های نمایشی `is_demo=true` به‌دلیل طراحی Seed از بررسی eligibility مالک واقعی مستثناست، اما الزام دقیقاً یک مالک همچنان برقرار است.
 - دیتابیس توسعهٔ محلی Box پس از ممیزی فقط‌خواندنی (۸ شرکت نمایشی، بدون anomaly ساختاری) migration `0025` را با موفقیت اعمال کرد؛ تست PostgreSQL آن نیز موفق شد. اسکریپت Seed اصلاح شد تا user، نقش `employer` در `user_roles`، company و owner را در یک transaction ثبت کند و با triggerهای deferred سازگار باشد. CI این مسیر را روی PostgreSQL تازه اجرا و audit پس از Seed را موفق کرد. audit دیتابیس واقعی مقصد پیش از اجرای Production همچنان الزامی است.
