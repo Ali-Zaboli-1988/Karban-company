@@ -4,6 +4,7 @@ import { and, asc, count, desc, eq, ilike, inArray, isNull, or, sql } from 'driz
 import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
 import { auditLogs, candidateProfiles, companies, companyMembers, jobs, messages, notifications, privateFiles, refreshSessions, reportAppeals, reports, userRoles, users, candidateSkills, skills } from '../database/schema.js';
 import { PrivateFilesService } from '../storage/private-files.service.js';
+import { findSelectableSkills } from '../taxonomy/selectable-skills.js';
 import type { ReviewJobDto } from './dto/review-job.dto.js';
 import type { ReviewCompanyDto } from './dto/review-company.dto.js';
 
@@ -110,6 +111,7 @@ export class AdminService {
     experienceYears?: number;
     expectedSalaryMinRial?: number | null;
     expectedSalaryMaxRial?: number | null;
+    skillIds?: string[];
   }, ipAddress?: string) {
     const changedFields = Object.keys(input).filter((key) => input[key as keyof typeof input] !== undefined).sort();
     if (changedFields.length === 0) throw new BadRequestException('حداقل یک فیلد برای ویرایش ارسال کنید.');
@@ -155,6 +157,32 @@ export class AdminService {
       const [updated] = await tx.update(candidateProfiles).set(updates)
         .where(eq(candidateProfiles.userId, userId)).returning({ userId: candidateProfiles.userId });
       if (!updated) throw new NotFoundException('پروفایل کارجو پیدا نشد.');
+
+      if (input.skillIds !== undefined) {
+        const existingSkills = await tx.select({
+          skillId: candidateSkills.skillId,
+          proficiency: candidateSkills.proficiency,
+          yearsExperience: candidateSkills.yearsExperience,
+        }).from(candidateSkills).where(eq(candidateSkills.candidateId, userId));
+        const existingById = new Map(existingSkills.map((skill) => [skill.skillId, skill]));
+        const additions = input.skillIds.filter((skillId) => !existingById.has(skillId));
+        const selectableSkills = await findSelectableSkills(tx, additions);
+        if (selectableSkills.length !== additions.length) {
+          throw new BadRequestException('یک یا چند مهارت جدید معتبر یا فعال نیستند.');
+        }
+        await tx.delete(candidateSkills).where(eq(candidateSkills.candidateId, userId));
+        if (input.skillIds.length) {
+          await tx.insert(candidateSkills).values(input.skillIds.map((skillId) => {
+            const existing = existingById.get(skillId);
+            return {
+              candidateId: userId,
+              skillId,
+              proficiency: existing?.proficiency ?? 'intermediate',
+              yearsExperience: existing?.yearsExperience ?? null,
+            };
+          }));
+        }
+      }
 
       await tx.insert(auditLogs).values({
         actorUserId: adminId,

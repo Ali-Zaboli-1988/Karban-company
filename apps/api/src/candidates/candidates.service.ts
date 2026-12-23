@@ -75,6 +75,9 @@ export class CandidatesService {
 
   async setSkills(userId: string, skillIds: string[]) {
     await this.db.transaction(async (tx) => {
+      const [profile] = await tx.select({ userId: candidateProfiles.userId })
+        .from(candidateProfiles).where(eq(candidateProfiles.userId, userId)).for('update').limit(1);
+      if (!profile) throw new NotFoundException('پروفایل کارجو پیدا نشد.');
       if (skillIds.length) {
         const rows = await findSelectableSkills(tx, skillIds);
         if (rows.length !== skillIds.length) throw new BadRequestException('یک یا چند مهارت معتبر نیستند.');

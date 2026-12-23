@@ -1,4 +1,4 @@
-import { IsInt, IsOptional, IsString, Length, Max, MaxLength, Min } from 'class-validator';
+import { ArrayMaxSize, ArrayUnique, IsArray, IsInt, IsOptional, IsString, IsUUID, Length, Max, MaxLength, Min } from 'class-validator';
 
 export class UpdateAdminCandidateProfileDto {
   @IsOptional() @IsString() @Length(2, 120)
@@ -24,4 +24,7 @@ export class UpdateAdminCandidateProfileDto {
 
   @IsOptional() @IsInt() @Min(0) @Max(Number.MAX_SAFE_INTEGER)
   expectedSalaryMaxRial?: number;
+
+  @IsOptional() @IsArray() @ArrayMaxSize(40) @ArrayUnique() @IsUUID('4', { each: true })
+  skillIds?: string[];
 }

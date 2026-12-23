@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import type { KarbanDatabase } from '../database/database.module.js';
-import { auditLogs, candidateProfiles, jobs, messages, notifications, refreshSessions, reportAppeals, reports, users } from '../database/schema.js';
+import { auditLogs, candidateProfiles, candidateSkills, jobs, messages, notifications, refreshSessions, reportAppeals, reports, users } from '../database/schema.js';
 import { AdminService } from './admin.service.js';
 
 type SelectRow = Record<string, unknown>;
@@ -354,5 +354,76 @@ describe('AdminService candidate profile editing safeguards', () => {
     await expect(service(db).updateCandidateProfile('admin-1', 'candidate-1', { fullName: '   ' }))
       .rejects.toBeInstanceOf(BadRequestException);
     expect(transaction).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('AdminService candidate skill editing', () => {
+  it('validates new skills, preserves retained proficiency, and audits the change atomically', async () => {
+    let selectIndex = 0;
+    const select = vi.fn(() => {
+      const index = selectIndex++;
+      if (index === 0) {
+        return { from: vi.fn(() => ({ where: vi.fn(() => ({ for: vi.fn(() => ({ limit: vi.fn(async () => [{ expectedSalaryMinRial: null, expectedSalaryMaxRial: null }]) })) })) })) };
+      }
+      if (index === 1) {
+        return { from: vi.fn(() => ({ where: vi.fn(async () => [{ skillId: 'skill-existing', proficiency: 'advanced', yearsExperience: 7 }]) })) };
+      }
+      return { from: vi.fn(() => ({ where: vi.fn(() => ({ for: vi.fn(async () => [{ id: 'skill-new', categoryId: null, isActive: true }]) })) })) };
+    });
+    const updateReturning = vi.fn(async () => [{ userId: 'candidate-1' }]);
+    const update = vi.fn(() => ({ set: vi.fn(() => ({ where: vi.fn(() => ({ returning: updateReturning })) })) }));
+    const deleteWhere = vi.fn(async () => undefined);
+    const deleteFn = vi.fn(() => ({ where: deleteWhere }));
+    const inserted: Array<{ table: unknown; values: unknown }> = [];
+    const insert = vi.fn((table: unknown) => ({ values: vi.fn(async (values: unknown) => { inserted.push({ table, values }); }) }));
+    const tx = { select, update, delete: deleteFn, insert };
+    const transaction = vi.fn(async (callback: (value: unknown) => Promise<unknown>) => callback(tx));
+    const db = { transaction } as unknown as KarbanDatabase;
+    const adminService = service(db);
+    vi.spyOn(adminService, 'getCandidateProfile').mockResolvedValue({ userId: 'candidate-1' } as never);
+
+    await expect(adminService.updateCandidateProfile('admin-1', 'candidate-1', {
+      skillIds: ['skill-existing', 'skill-new'],
+    }, '127.0.0.1')).resolves.toEqual({ userId: 'candidate-1' });
+
+    expect(select).toHaveBeenCalledTimes(3);
+    expect(deleteFn).toHaveBeenCalledOnce();
+    expect(inserted).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        table: candidateSkills,
+        values: [
+          { candidateId: 'candidate-1', skillId: 'skill-existing', proficiency: 'advanced', yearsExperience: 7 },
+          { candidateId: 'candidate-1', skillId: 'skill-new', proficiency: 'intermediate', yearsExperience: null },
+        ],
+      }),
+      expect.objectContaining({
+        table: auditLogs,
+        values: expect.objectContaining({
+          actorUserId: 'admin-1', action: 'candidate_profile.admin_updated',
+          entityId: 'candidate-1', metadata: { changedFields: ['skillIds'] }, ipAddress: '127.0.0.1',
+        }),
+      }),
+    ]));
+    expect(transaction).toHaveBeenCalledOnce();
+  });
+
+  it('rejects an inactive new skill without replacing existing skills or writing an audit event', async () => {
+    let selectIndex = 0;
+    const select = vi.fn(() => {
+      const index = selectIndex++;
+      if (index === 0) return { from: vi.fn(() => ({ where: vi.fn(() => ({ for: vi.fn(() => ({ limit: vi.fn(async () => [{ expectedSalaryMinRial: null, expectedSalaryMaxRial: null }]) })) })) })) };
+      if (index === 1) return { from: vi.fn(() => ({ where: vi.fn(async () => []) })) };
+      return { from: vi.fn(() => ({ where: vi.fn(() => ({ for: vi.fn(async () => [{ id: 'skill-disabled', categoryId: null, isActive: false }]) })) })) };
+    });
+    const deleteFn = vi.fn();
+    const insert = vi.fn();
+    const tx = { select, update: vi.fn(() => ({ set: vi.fn(() => ({ where: vi.fn(() => ({ returning: vi.fn(async () => [{ userId: 'candidate-1' }]) })) })) })), delete: deleteFn, insert };
+    const db = { transaction: vi.fn(async (callback: (value: unknown) => Promise<unknown>) => callback(tx)) } as unknown as KarbanDatabase;
+
+    await expect(service(db).updateCandidateProfile('admin-1', 'candidate-1', { skillIds: ['skill-disabled'] }))
+      .rejects.toBeInstanceOf(BadRequestException);
+    expect(deleteFn).not.toHaveBeenCalled();
+    expect(insert).not.toHaveBeenCalled();
   });
 });

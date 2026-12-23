@@ -124,7 +124,7 @@ submitted → viewed → shortlisted → interview → offered → hired
 - GET /admin/overview
 - GET /admin/candidates?search=&limit=1..100&offset=0..1000000 — فهرست صفحه‌بندی‌شده پروفایل‌ها برای ادمین؛ جستجو در نام، ایمیل و شهر
 - GET /admin/candidates/:id — جزئیات پروفایل و مهارت‌ها؛ اطلاعات تماس فقط در مسیر محافظت‌شده ادمین
-- PATCH /admin/candidates/:id — ویرایش نام، عنوان، معرفی، شهر، استان، سابقه و بازه حقوق مورد انتظار؛ هر تغییر در audit_logs با شناسه ادمین و نام فیلدهای تغییرکرده ثبت می‌شود. این endpoint اجازه تغییر وضعیت انتشار، محدودیت نظارتی، رضایت رزومه یا حساب کاربر را نمی‌دهد.
+- PATCH /admin/candidates/:id — ویرایش نام، عنوان، معرفی، شهر، استان، سابقه، بازه حقوق مورد انتظار و `skillIds` (حداکثر ۴۰ شناسه UUID یکتا). مهارت‌های جدید باید فعال و قابل انتخاب باشند؛ مهارت‌های موجود که حفظ می‌شوند، سطح و سابقه مهارتشان را نگه می‌دارند. تغییر پروفایل، مهارت‌ها و Audit Log در یک تراکنش ثبت می‌شود. این endpoint اجازه تغییر وضعیت انتشار، محدودیت نظارتی، رضایت رزومه یا حساب کاربر را نمی‌دهد.
 - GET /admin/taxonomy/categories — همه دسته‌ها، شامل موارد غیرفعال
 - POST /admin/taxonomy/categories — { name, slug, parentId?, sortOrder? }
 - PATCH /admin/taxonomy/categories/:id — { name?, slug?, sortOrder?, isActive? }

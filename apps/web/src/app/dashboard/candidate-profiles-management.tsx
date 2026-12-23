@@ -14,6 +14,7 @@ type CandidateProfile = CandidateListItem & {
   moderationHiddenByUserId: string | null; createdAt: string;
   skills: Array<{ id: string; name: string; proficiency: string; yearsExperience: number | null }>;
 };
+type SkillOption = { id: string; name: string; categoryId: string | null };
 type ProfileForm = {
   fullName: string; headline: string; bio: string; city: string; province: string;
   experienceYears: string; expectedSalaryMinRial: string; expectedSalaryMaxRial: string;
@@ -30,6 +31,9 @@ export function CandidateProfilesManagement({ token }: { token: string }) {
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<CandidateProfile | null>(null);
   const [form, setForm] = useState<ProfileForm>(emptyForm);
+  const [skillCatalog, setSkillCatalog] = useState<SkillOption[]>([]);
+  const [skillSearch, setSkillSearch] = useState("");
+  const [selectedSkillIds, setSelectedSkillIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -50,6 +54,20 @@ export function CandidateProfilesManagement({ token }: { token: string }) {
     return () => window.clearTimeout(timer);
   }, [load]);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const params = new URLSearchParams({ q: skillSearch.trim() });
+      void fetch(API + "/skills?" + params.toString())
+        .then(async (response) => {
+          const data = await response.json() as SkillOption[] | { message?: string };
+          if (!response.ok) throw new Error("دریافت فهرست مهارت‌ها ناموفق بود.");
+          setSkillCatalog(Array.isArray(data) ? data : []);
+        })
+        .catch((cause) => setError(cause instanceof Error ? cause.message : "خطا در دریافت مهارت‌ها."));
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [skillSearch]);
+
   async function openProfile(userId: string) {
     setBusy(true); setError(""); setMessage("");
     try {
@@ -57,6 +75,7 @@ export function CandidateProfilesManagement({ token }: { token: string }) {
       const data = await response.json() as CandidateProfile & { message?: string };
       if (!response.ok) throw new Error(data.message ?? "دریافت پروفایل ناموفق بود.");
       setSelected(data);
+      setSelectedSkillIds(data.skills.map((skill) => skill.id));
       setForm({
         fullName: data.fullName ?? "", headline: data.headline ?? "", bio: data.bio ?? "",
         city: data.city ?? "", province: data.province ?? "", experienceYears: String(data.experienceYears ?? 0),
@@ -80,13 +99,15 @@ export function CandidateProfilesManagement({ token }: { token: string }) {
       experienceYears: Number(form.experienceYears),
       expectedSalaryMinRial: form.expectedSalaryMinRial.trim() === "" ? null : Number(form.expectedSalaryMinRial),
       expectedSalaryMaxRial: form.expectedSalaryMaxRial.trim() === "" ? null : Number(form.expectedSalaryMaxRial),
+      skillIds: selectedSkillIds,
     };
     try {
       const response = await fetch(API + "/admin/candidates/" + selected.userId, { method: "PATCH", headers, body: JSON.stringify(payload) });
       const data = await response.json() as CandidateProfile & { message?: string };
       if (!response.ok) throw new Error(data.message ?? "ذخیره تغییرات پروفایل ناموفق بود.");
       setSelected(data);
-      setMessage("تغییرات پروفایل ذخیره شد و در گزارش ممیزی ثبت شد.");
+      setSelectedSkillIds(data.skills.map((skill) => skill.id));
+      setMessage("تغییرات پروفایل و مهارت‌ها ذخیره شد و در گزارش ممیزی ثبت شد.");
       await load();
     } catch (cause) { setError(cause instanceof Error ? cause.message : "ذخیره پروفایل ناموفق بود."); }
     finally { setBusy(false); }
@@ -133,8 +154,18 @@ export function CandidateProfilesManagement({ token }: { token: string }) {
               <label className="block text-xs font-semibold text-[#526970]">حداقل حقوق مورد انتظار (ریال)<input type="number" min={0} step={1} value={form.expectedSalaryMinRial} onChange={(event) => updateField("expectedSalaryMinRial", event.target.value)} className="mt-1 w-full rounded-lg border border-[#dfe9e5] bg-white px-3 py-2 text-sm" /></label>
               <label className="block text-xs font-semibold text-[#526970] sm:col-span-2">حداکثر حقوق مورد انتظار (ریال)<input type="number" min={0} step={1} value={form.expectedSalaryMaxRial} onChange={(event) => updateField("expectedSalaryMaxRial", event.target.value)} className="mt-1 w-full rounded-lg border border-[#dfe9e5] bg-white px-3 py-2 text-sm" /></label>
             </div>
-            {selected.skills.length > 0 && <div className="rounded-lg border border-[#e5edeb] bg-white p-3"><div className="text-xs font-bold">مهارت‌های ثبت‌شده</div><div className="mt-2 flex flex-wrap gap-2">{selected.skills.map((skill) => <span key={skill.id} className="rounded-full bg-[#eef4f1] px-2 py-1 text-xs text-[#526970]">{skill.name}</span>)}</div><p className="mt-2 text-[11px] text-[#819096]">ویرایش مهارت‌ها در این مرحله از این فرم انجام نمی‌شود.</p></div>}
-            <div className="flex flex-wrap gap-2"><button type="submit" disabled={busy || form.fullName.trim().length < 2 || !Number.isInteger(Number(form.experienceYears)) || Number(form.experienceYears) < 0 || Number(form.experienceYears) > 60} className="btn btn-primary disabled:opacity-50">{busy ? "در حال ذخیره..." : "ذخیره تغییرات"}</button><button type="button" disabled={busy} onClick={() => { setSelected(null); setForm(emptyForm); }} className="btn btn-quiet">بستن</button></div>
+            <div className="rounded-lg border border-[#e5edeb] bg-white p-3">
+              <div className="text-xs font-bold">مدیریت مهارت‌ها</div>
+              <p className="mt-1 text-[11px] leading-5 text-[#819096]">مهارت‌های ثبت‌شده را نگه دارید یا حذف کنید و برای افزودن موارد جدید، فهرست مهارت‌های فعال را جستجو کنید.</p>
+              <input value={skillSearch} onChange={(event) => setSkillSearch(event.target.value)} maxLength={100} placeholder="جستجوی مهارت برای افزودن" className="mt-3 w-full rounded-lg border border-[#dfe9e5] bg-white px-3 py-2 text-sm" />
+              <div className="mt-2 max-h-48 space-y-1 overflow-auto">
+                {selected.skills.map((skill) => <label key={skill.id} className="flex items-center gap-2 rounded-md px-2 py-2 text-xs text-[#526970]"><input type="checkbox" checked={selectedSkillIds.includes(skill.id)} onChange={(event) => setSelectedSkillIds((current) => event.target.checked ? [...current, skill.id] : current.filter((id) => id !== skill.id))} />{skill.name}</label>)}
+                {skillCatalog.filter((skill) => !selected.skills.some((current) => current.id === skill.id)).map((skill) => <label key={skill.id} className="flex items-center gap-2 rounded-md px-2 py-2 text-xs text-[#526970] hover:bg-[#f5f8f7]"><input type="checkbox" checked={selectedSkillIds.includes(skill.id)} onChange={(event) => setSelectedSkillIds((current) => event.target.checked ? [...current, skill.id] : current.filter((id) => id !== skill.id))} />{skill.name}</label>)}
+                {skillCatalog.length === 0 && <p className="px-2 py-2 text-xs text-[#819096]">مهارت فعالی با این عبارت پیدا نشد.</p>}
+              </div>
+              <p className="mt-2 text-[11px] text-[#819096]">{new Intl.NumberFormat("fa-IR").format(selectedSkillIds.length)} مهارت انتخاب شده · حداکثر ۴۰ مهارت</p>
+            </div>
+            <div className="flex flex-wrap gap-2"><button type="submit" disabled={busy || selectedSkillIds.length > 40 || form.fullName.trim().length < 2 || !Number.isInteger(Number(form.experienceYears)) || Number(form.experienceYears) < 0 || Number(form.experienceYears) > 60} className="btn btn-primary disabled:opacity-50">{busy ? "در حال ذخیره..." : "ذخیره تغییرات"}</button><button type="button" disabled={busy} onClick={() => { setSelected(null); setForm(emptyForm); setSelectedSkillIds([]); setSkillSearch(""); }} className="btn btn-quiet">بستن</button></div>
           </form>
         </>}
       </div>

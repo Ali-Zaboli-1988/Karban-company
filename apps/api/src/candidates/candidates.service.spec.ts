@@ -6,13 +6,17 @@ function createHarness(
   skillRows: Array<{ id: string; categoryId: string | null; isActive: boolean }>,
   categoryRows: Array<{ id: string }> = [],
 ) {
-  const queryResults = [skillRows, categoryRows];
+  const queryResults = [[{ userId: 'candidate-1' }], skillRows, categoryRows];
+  let selectCount = 0;
   const select = vi.fn(() => {
-    const rows = queryResults.shift() ?? [];
+    const rows = queryResults[selectCount] ?? [];
+    const index = selectCount++;
     return {
       from: vi.fn(() => ({
         where: vi.fn(() => ({
-          for: vi.fn(async () => rows),
+          for: vi.fn(() => index === 0
+            ? { limit: vi.fn(async () => rows) }
+            : Promise.resolve(rows)),
         })),
       })),
     };
@@ -41,7 +45,7 @@ describe('CandidatesService skill selection', () => {
     await expect(service.setSkills('candidate-1', ['skill-1']))
       .resolves.toEqual({ userId: 'candidate-1' });
 
-    expect(harness.select).toHaveBeenCalledTimes(2);
+    expect(harness.select).toHaveBeenCalledTimes(3);
     expect(harness.transaction).toHaveBeenCalledOnce();
     expect(harness.tx.delete).toHaveBeenCalledOnce();
     expect(harness.tx.insert).toHaveBeenCalledOnce();
@@ -71,7 +75,7 @@ describe('CandidatesService skill selection', () => {
 
     await expect(service.setSkills('candidate-1', [])).resolves.toEqual({ userId: 'candidate-1' });
 
-    expect(harness.select).not.toHaveBeenCalled();
+    expect(harness.select).toHaveBeenCalledOnce();
     expect(harness.tx.delete).toHaveBeenCalledOnce();
     expect(harness.tx.insert).not.toHaveBeenCalled();
   });
