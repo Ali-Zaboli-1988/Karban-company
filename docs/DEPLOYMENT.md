@@ -139,30 +139,74 @@ Seed نمایشی فقط برای Development یا محیط Demo است. روی 
 npm run db:seed -w apps/api
 ~~~
 
-## ۸. Backup و Restore
+## ۸. Backup و Restore رمزنگاری‌شده
 
-حداقل:
-- هر روز pg_dump با فرمت custom.
-- رمزنگاری backup پیش از انتقال به فضای خارج از VPS.
-- نگهداری چند نسخه روزانه/هفتگی.
-- backup فایل‌ها پس از اضافه‌شدن S3 با versioning/lifecycle.
-- تست restore ماهانه در محیط جدا.
+ابزارهای مخزن برای بکاپ PostgreSQL به‌صورت stream طراحی شده‌اند؛ dump خام روی دیسک نوشته نمی‌شود و خروجی `pg_dump` مستقیماً با AES-256-GCM رمزنگاری می‌شود. فایل رمزنگاری‌شده فقط موقتاً با permission محدود ساخته و پس از upload حذف می‌شود. مقصد باید یک bucket خصوصی و مستقل از bucket فایل‌های کاربران باشد.
 
-نمونه dump:
+### آماده‌سازی مقصد و کلید
 
-~~~bash
-umask 077
-docker compose exec -T postgres pg_dump -U karban -Fc karban > /secure-backup/karban-$(date +%F).dump
-~~~
-
-این فایل به‌تنهایی backup کافی نیست؛ باید رمزنگاری و به مقصد خارج از سرور منتقل شود. Restore را فقط در دیتابیس جداگانه تمرین کنید:
+1. یک bucket اختصاصی در S3-compatible provider بسازید؛ Public Access و ACL عمومی خاموش، versioning روشن و lifecycle مطابق سیاست retention مصوب تنظیم شود.
+2. credential مستقلی با حداقل مجوز `PutObject` روی prefix بکاپ بسازید. برای restore، مجوز `GetObject` را فقط به اپراتور/کلید بازیابی بدهید. این credential نباید به bucket فایل‌های کاربران یا حساب مدیریتی provider دسترسی داشته باشد.
+3. کلید ۳۲ بایتی مستقل از `MFA_ENCRYPTION_KEY` بسازید و شناسهٔ نسخهٔ آن را تعیین کنید:
 
 ~~~bash
-docker compose exec -T postgres createdb -U karban karban_restore_test
-cat /secure-backup/karban-YYYY-MM-DD.dump | docker compose exec -T postgres pg_restore -U karban -d karban_restore_test --no-owner
+openssl rand -hex 32
 ~~~
 
-هرگز برای پاک‌سازی از docker compose down -v استفاده نکنید؛ این دستور می‌تواند volume دیتابیس را حذف کند.
+4. مقادیر `BACKUP_S3_ENDPOINT`، `BACKUP_S3_REGION`، `BACKUP_S3_BUCKET`، `BACKUP_S3_ACCESS_KEY_ID`، `BACKUP_S3_SECRET_ACCESS_KEY`، `BACKUP_S3_FORCE_PATH_STYLE`، `BACKUP_S3_PREFIX`، `BACKUP_ENCRYPTION_KEY` و `BACKUP_ENCRYPTION_KEY_ID` را در فایل خارج از Repository مانند `/etc/karban/backup.env` قرار دهید. دسترسی فایل فقط برای root باشد:
+
+~~~bash
+sudo install -d -m 0700 /etc/karban
+sudo install -m 0600 /dev/null /etc/karban/backup.env
+sudoedit /etc/karban/backup.env
+~~~
+
+کلید رمزنگاری را در محل امن مستقل و offline نیز نگهداری کنید. بدون کلید صحیح، backup قابل بازیابی نیست. هنگام rotation، کلیدهای قدیمی و شناسهٔ آن‌ها را تا پایان دورهٔ نگهداری تمام backupهای مربوطه حفظ کنید. کلید را در Git، issue، log یا پیام‌رسان قرار ندهید.
+
+### اجرای دستی بکاپ
+
+از ریشهٔ پروژه اجرا کنید:
+
+~~~bash
+cd /opt/karban
+sudo /usr/bin/node --env-file=/etc/karban/backup.env apps/api/scripts/backup-postgres.mjs
+~~~
+
+اسکریپت از `docker compose exec` برای اجرای `pg_dump` داخل سرویس PostgreSQL استفاده می‌کند، خروجی را stream و رمزنگاری می‌کند و سپس در bucket اختصاصی قرار می‌دهد. نام object یکتا و زمان‌دار است؛ اسکریپت هیچ backup قدیمی را حذف نمی‌کند. خطای dump یا upload باعث خروج با کد غیرصفر می‌شود. نسخهٔ فعلی برای یک `PutObject` تا سقف ۵ GiB طراحی شده و پیش از عبور دیتابیس از این حد باید multipart upload اضافه شود.
+
+### زمان‌بندی روزانه با systemd
+
+فایل‌های آماده در `infra/systemd/` قرار دارند. پس از clone کد در `/opt/karban` و آماده‌سازی فایل secrets:
+
+~~~bash
+sudo install -m 0644 infra/systemd/karban-backup.service /etc/systemd/system/
+sudo install -m 0644 infra/systemd/karban-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now karban-backup.timer
+sudo systemctl start karban-backup.service
+sudo systemctl status karban-backup.service
+sudo systemctl list-timers karban-backup.timer
+~~~
+
+Timer روزانه ساعت ۰۱:۳۰ به وقت محلی سرور با حداکثر ۱۵ دقیقه تأخیر تصادفی اجرا می‌شود و اجرای ازدست‌رفته پس از روشن‌شدن مجدد سرور را جبران می‌کند. سرویس با root اجرا می‌شود تا به Docker socket دسترسی داشته باشد؛ عضویت در گروه `docker` نیز عملاً دسترسی root-equivalent است. دسترسی به unit و فایل `/etc/karban/backup.env` را محدود کنید. لاگ اجرا با `journalctl -u karban-backup.service` قابل بررسی است.
+
+### Restore آزمایشی در دیتابیس جدا
+
+ابتدا نام دقیق object را از پنل/provider بردارید. سپس با همان `BACKUP_ENCRYPTION_KEY_ID` و کلید متناظر، نام یک دیتابیس تازه با پیشوند `karban_restore_` تعیین کنید:
+
+~~~bash
+cd /opt/karban
+sudo BACKUP_RESTORE_CONFIRM=RESTORE_TO_SEPARATE_DATABASE \
+  BACKUP_RESTORE_DATABASE=karban_restore_YYYYMMDD \
+  BACKUP_OBJECT_KEY='karban/database/YYYY/MM/DD/backup-name.dump.krbk' \
+  /usr/bin/node --env-file=/etc/karban/backup.env apps/api/scripts/restore-postgres-backup.mjs
+~~~
+
+اسکریپت metadata و شناسهٔ کلید، اندازه و اصالت AES-GCM را بررسی می‌کند، archive را با `pg_restore --list` اعتبارسنجی می‌کند و فقط یک دیتابیس جدید با پیشوند `karban_restore_` می‌سازد. اگر آن نام از قبل وجود داشته باشد، restore متوقف می‌شود؛ دیتابیس اصلی `karban` هرگز مقصد این ابزار نیست. در صورت شکست restore، دیتابیس آزمایشی ممکن است ناقص باقی بماند؛ پس از بررسی log آن را دستی حذف کنید. موفقیت فرمان به‌تنهایی جایگزین بررسی تعداد migrationها، جدول‌ها و داده‌های کلیدی نیست.
+
+**محدودیت فعلی:** رمزنگاری stream، رد tampering و wrong-key و round-trip در CI تست می‌شوند؛ اما اتصال به provider واقعی، اجرای timer روی VPS و restore ماهانه در محیط جدا هنوز باید پس از provision مقصد انجام شوند. برای حذف نسخه‌های قدیمی فقط lifecycle مصوب provider را به‌کار ببرید؛ این اسکریپت هیچ حذف خودکاری انجام نمی‌دهد.
+
+هرگز برای پاک‌سازی از `docker compose down -v` استفاده نکنید؛ این دستور می‌تواند volume دیتابیس را حذف کند.
 
 ## ۹. به‌روزرسانی
 
@@ -193,5 +237,5 @@ free -h
 - SMTP adapter آماده است؛ credentials، DNS و تحویل واقعی باید تست شوند.
 - کد S3-compatible و جریان private upload/download پیاده‌سازی شده‌اند؛ اما provider، bucket، credentials محدود، CORS و IAM واقعی هنوز تنظیم نشده‌اند.
 - ClamAV در Compose تعریف شده است؛ دریافت signatureها و آزمون daemon واقعی در staging باید انجام شود. تا تکمیل این تنظیمات، مسیر upload عمداً fail-closed و غیرقابل استفاده است.
-- backup زمان‌بندی‌شده و metrics/alerting هنوز باید روی VPS نصب شوند.
+- ابزار بکاپ رمزنگاری‌شده، restore ایزوله و systemd timer در مخزن آماده‌اند؛ نصب timer، اتصال bucket واقعی و restore drill روی VPS/staging هنوز انجام نشده‌اند. metrics/alerting نیز هنوز باید راه‌اندازی شوند.
 - Docker build و `docker compose config` در GitHub Actions اجرا می‌شوند؛ اجرای کامل Compose، بررسی runtime، TLS واقعی و smoke test روی سرور staging هنوز الزامی است.

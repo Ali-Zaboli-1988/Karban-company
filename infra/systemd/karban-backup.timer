@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily encrypted Karban PostgreSQL backup
+
+[Timer]
+OnCalendar=*-*-* 01:30:00
+Persistent=true
+RandomizedDelaySec=15m
+Unit=karban-backup.service
+
+[Install]
+WantedBy=timers.target

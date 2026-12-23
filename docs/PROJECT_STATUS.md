@@ -47,8 +47,8 @@
 | Password reset smoke | موفق؛ token یک‌بارمصرف، جایگزینی hash، ابطال همه نشست‌ها و رد token تکراری |
 | API build | موفق |
 | Web production build | موفق |
-| GitHub Actions Run #49 | موفق؛ migrationهای PostgreSQL، MFA emergency reset، lint، unit/Redis tests، ClamAV واقعی و تشخیص EICAR، build، Compose config، هر دو Docker image و اجرای non-root |
-| ClamAV integration در GitHub Actions | موفق؛ daemon واقعی، stream سالم و تشخیص EICAR در Run #49 (`51271121376`) |
+| GitHub Actions Run #61 (`51285780121`) | موفق؛ ۲۳ مرحله شامل migrationهای PostgreSQL، بکاپ رمزنگاری‌شده و restore ایزوله، MFA emergency reset، lint، unit/Redis tests، ClamAV واقعی و تشخیص EICAR، build، Compose config، هر دو Docker image و اجرای non-root |
+| ClamAV integration در GitHub Actions | موفق؛ daemon واقعی، stream سالم و تشخیص EICAR در Run #61 (`51285780121`) |
 | npm audit | صفر آسیب‌پذیری گزارش‌شده |
 | API readiness | در توسعه PostgreSQL؛ در Production سلامت PostgreSQL، S3 و ClamAV را کنترل می‌کند |
 | Marketplace smoke test | موفق؛ شامل فعال‌سازی نقش دوم، جداسازی نشست‌ها، refresh replay و گردش کامل marketplace |
@@ -76,7 +76,7 @@
 - `AuthMaintenanceService`: در Production به‌صورت پیش‌فرض فعال؛ هر ۶ ساعت، batch پیش‌فرض ۵۰۰. refresh session، email verification، password reset و MFA login challenge را فقط ۳۰ روز پس از expiry پاک می‌کند؛ replay-detection retention حفظ می‌شود.
 - `SavedSearchesMaintenanceService`: در Production به‌صورت پیش‌فرض فعال؛ هر ۱ ساعت، حداکثر ۲۰ جستجو در هر اجرا و lease پانزده‌دقیقه‌ای. فقط حساب active با عضویت candidate و ایمیل تأییدشده اعلان می‌گیرد؛ ارسال ناموفق cursor را جلو نمی‌برد. SMTP واقعی هنوز در محیط Production پیکربندی/آزمایش نشده است.
 - هر دو scheduler در محیط development به‌صورت پیش‌فرض خاموش‌اند و با `*_MAINTENANCE_ENABLED` / `AUTH_TOKEN_CLEANUP_ENABLED` قابل توقف‌اند. هیچ‌کدام روی VPS اجرا یا deploy نشده‌اند.
-| DB backup | dump توسعهٔ تاریخی `karban-db-pre-multirole-20261222.dump` با موفقیت در دیتابیس ایزوله `karban_restore_validation` بازیابی شد؛ ۲۱ جدول، extensionهای `pgcrypto`/`pg_trgm` و داده‌های نمونه قابل خواندن بودند. این dump فقط شامل migrationهای 0001 تا 0004 و پیش از multi-role است؛ backup جدیدِ schema فعلی، رمزنگاری/off-site و restore دوره‌ای Production هنوز لازم‌اند. |
+| DB backup | ابزار stream رمزنگاری‌شدهٔ AES-256-GCM، upload به bucket مستقل، restore فقط به دیتابیس تازه با پیشوند `karban_restore_` و systemd timer اضافه شد. CI رمزنگاری، round-trip، رد tampering/wrong-key و restore archive را آزمایش می‌کند؛ provider واقعی، زمان‌بندی VPS و restore drill عملیاتی هنوز انجام نشده‌اند. |
 | Docker build/Compose config | CI run `51134840149` برای commit `230696f` موفق شد؛ lint، ۱۴۵ تست با Redis integration، build، Compose config، ساخت هر دو image و بررسی non-root/read-only موفق‌اند. اجرای واقعی Compose روی VPS/staging و smoke test هنوز انجام نشده |
 
 ## وضعیت moderation و CI
@@ -114,7 +114,7 @@
 3. ~~پیاده‌سازی مسیرهای private upload/download~~ انجام شد؛ انتخاب و پیکربندی provider واقعی S3، CORS، bucket policy خصوصی، استقرار daemon ClamAV در محیط Production و آزمون end-to-end در staging همچنان P0 است. اتصال به image واقعی ClamAV و تشخیص نمونه سالم/EICAR در GitHub Actions تأیید شده است؛ این تست جایگزین راه‌اندازی Production نیست.
 4. فعال‌سازی OTP موبایل با provider داخلی و محدودیت نرخ.
 5. ~~اعتبارسنجی startup secretهای Production و SMTP TLS در کد~~ انجام شد؛ TLS واقعی Nginx، تنظیم `.env` دامنهٔ واقعی، اجرای Compose و استقرار staging باقی است.
-6. backup رمزنگاری‌شده خارج از VPS و تست restore واقعی.
+6. ~~ابزار بکاپ رمزنگاری‌شده و restore ایزوله~~ پیاده‌سازی و در CI آزمایش شد؛ provision bucket مستقل، نصب systemd timer روی VPS و restore drill دوره‌ای در staging/Production باقی است.
 7. ~~job دوره‌ای پایه و S3 reconciliation فقط‌خواندنی با cursor پایدار~~ انجام شد: uploadهای منقضی رد، scanهای stale بازیابی و صفحه‌های محدود از prefixهای `staging/` و `private/` با cursor ذخیره‌شده در PostgreSQL، قفل advisory چند replica و بازیابی token نامعتبر با DB تطبیق داده می‌شوند. باقی‌مانده: سیاست retention، حذف امن و قابل‌ممیزی objectهای orphan، inventory نهایی/restore و فرایند حذف حساب/شرکت.
 8. ~~بازبینی code-level IDOR، RBAC، session/refresh و private upload~~ انجام شد و مسیرهای اصلی تست دارند؛ تست نفوذ مستقل/شخص ثالث و بازبینی امنیتی پیش از عرضه همچنان الزامی است.
 9. بازبینی حقوقی اسناد Terms/Privacy و انتقال داده برون‌مرزی.
@@ -145,7 +145,7 @@
 - Redis در مسیر برنامه برای distributed rate limiting فعال است؛ cache و queue عمومی هنوز طراحی/پیاده‌سازی نشده‌اند.
 - کد اتصال S3-compatible و ClamAV به API اضافه شده است. GitHub Actions با image واقعی `clamav/clamav:1.5_base` اتصال daemon، اسکن stream سالم و تشخیص امضای EICAR را آزمایش می‌کند؛ اما daemon هنوز در محیط Production مستقر/پیکربندی نشده است. bucket/credentials/CORS واقعی S3 نیز تنظیم نشده‌اند، بنابراین آپلود تا زمان تنظیم وابستگی‌های محیط مقصد عمداً fail-closed و غیرقابل‌فعال‌سازی است. `.env.example` برای توسعه، تنظیمات S3 را خالی می‌گذارد؛ Production بدون S3 معتبر و HTTPS بالا نمی‌آید. SMS و پرداخت هنوز متصل نیستند.
 - پنل ادمین صف گزارش‌های آگهی/شرکت/پروفایل/پیام/حساب و مسیر رسیدگی/اعتراض را دارد؛ صف مستقل بازبینی تغییرات پروفایل یا شرکت و گزارش مستقل فایل هنوز تعریف نشده است. CRUD دسته‌بندی و مهارت نیز پیاده‌سازی شده است.
-- بکاپ‌های محیط توسعه در `.backups/` نگهداری می‌شوند و از Git/Docker build context مستثنا شده‌اند.
+- بکاپ‌های محیط توسعه در `.backups/` نگهداری می‌شوند و از Git/Docker build context مستثنا شده‌اند. ابزار Production در `apps/api/scripts/backup-postgres.mjs` و `restore-postgres-backup.mjs` از کلید مستقل AES-256-GCM و bucket مستقل استفاده می‌کند؛ هنوز روی VPS نصب یا به provider واقعی متصل نشده است.
 - سرویس ClamAV، شبکه egress اختصاصی FreshClam، healthcheck و readiness وابسته به S3/ClamAV در Compose/API تعریف شده‌اند. image و دریافت signatureها در GitHub Actions اجرا و با اسکن واقعی stream آزمایش شده‌اند؛ اجرای Compose و deployment روی staging هنوز انجام نشده است.
 - محیط فعلی Production نیست؛ تا تکمیل P0، آن را در اینترنت عمومی عرضه نکنید.
 - برای ادامه کار، ابتدا این سند و PRODUCT_BLUEPRINT.md را بخوانید و از وضعیت فعلی ادامه دهید؛ پروژه را از ابتدا نسازید.

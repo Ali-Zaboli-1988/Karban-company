@@ -201,6 +201,16 @@ jobs:
           test "$source_tables" = "$restored_tables"
           echo "Encrypted PostgreSQL backup/restore passed: AES-256-GCM authentication, probe data, $restored_migrations migrations, and table inventory verified."
           SCRIPT
+      - name: Verify production backup tooling
+        run: |
+          node --check apps/api/scripts/backup-crypto.mjs
+          node --check apps/api/scripts/backup-config.mjs
+          node --check apps/api/scripts/backup-postgres.mjs
+          node --check apps/api/scripts/restore-postgres-backup.mjs
+          node --check apps/api/scripts/test-backup-crypto.mjs
+          node --check apps/api/scripts/test-backup-config.mjs
+          node apps/api/scripts/test-backup-crypto.mjs
+          node apps/api/scripts/test-backup-config.mjs
       - name: Verify polymorphic moderation reports migration
         env:
           DATABASE_URL: postgresql://karban:KarbanCI_Password_2026_OnlyForTests@127.0.0.1:5432/karban_ci
