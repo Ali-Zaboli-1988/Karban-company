@@ -9,7 +9,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
-import { and, desc, eq, lt, ne, or } from 'drizzle-orm';
+import { and, desc, eq, lt, ne, notInArray, or } from 'drizzle-orm';
 import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
 import { applications, auditLogs, candidateProfiles, companies, companyMembers, jobs, privateFiles, reportAppeals, reports } from '../database/schema.js';
 import { FILE_SCANNER, type FileScanner, type ScanStream } from './file-scanner.js';
@@ -124,32 +124,53 @@ export class PrivateFilesService {
   }
 
   async createEmployerResumeDownload(employerId: string, applicationId: string) {
-    const [file] = await this.db.select({
-      id: privateFiles.id,
-      objectKey: privateFiles.objectKey,
-      originalFilename: privateFiles.originalFilename,
-      contentType: privateFiles.contentType,
-      purpose: privateFiles.purpose,
-    }).from(applications)
-      .innerJoin(jobs, eq(applications.jobId, jobs.id))
-      .innerJoin(companies, eq(companies.id, jobs.companyId))
-      .innerJoin(companyMembers, eq(companyMembers.companyId, jobs.companyId))
-      .innerJoin(candidateProfiles, eq(candidateProfiles.userId, applications.candidateId))
-      .innerJoin(privateFiles, and(
-        eq(privateFiles.ownerUserId, applications.candidateId),
-        eq(privateFiles.objectKey, candidateProfiles.resumeObjectKey),
-        eq(privateFiles.purpose, 'candidate_resume'),
-        eq(privateFiles.status, 'approved'),
-        eq(privateFiles.scanStatus, 'clean'),
-      ))
-      .where(and(
-        eq(applications.id, applicationId),
-        eq(companyMembers.userId, employerId),
-        eq(companies.verificationStatus, 'verified'),
-        eq(candidateProfiles.shareResumeWithEmployers, true),
-      )).limit(1);
-    if (!file?.objectKey) throw new NotFoundException('رزومه برای این درخواست در دسترس نیست.');
-    return this.issueDownloadUrl({ actorUserId: employerId, fileId: file.id, objectKey: file.objectKey, filename: file.originalFilename, contentType: file.contentType, purpose: 'candidate_resume', audience: 'employer_application' });
+    return this.db.transaction(async (tx) => {
+      // Lock the application and candidate profile while checking consent. This serializes
+      // link issuance with application closure and candidate consent changes.
+      const [file] = await tx.select({
+        id: privateFiles.id,
+        objectKey: privateFiles.objectKey,
+        originalFilename: privateFiles.originalFilename,
+        contentType: privateFiles.contentType,
+      }).from(applications)
+        .innerJoin(jobs, eq(applications.jobId, jobs.id))
+        .innerJoin(companies, eq(companies.id, jobs.companyId))
+        .innerJoin(companyMembers, eq(companyMembers.companyId, jobs.companyId))
+        .innerJoin(candidateProfiles, eq(candidateProfiles.userId, applications.candidateId))
+        .innerJoin(privateFiles, and(
+          eq(privateFiles.ownerUserId, applications.candidateId),
+          eq(privateFiles.objectKey, candidateProfiles.resumeObjectKey),
+          eq(privateFiles.purpose, 'candidate_resume'),
+          eq(privateFiles.status, 'approved'),
+          eq(privateFiles.scanStatus, 'clean'),
+        ))
+        .where(and(
+          eq(applications.id, applicationId),
+          notInArray(applications.status, ['withdrawn', 'rejected']),
+          eq(companyMembers.userId, employerId),
+          eq(companies.verificationStatus, 'verified'),
+          eq(candidateProfiles.shareResumeWithEmployers, true),
+        )).for('update').limit(1);
+      if (!file?.objectKey) throw new NotFoundException('رزومه برای این درخواست در دسترس نیست.');
+
+      const expiresInSeconds = this.storage.getDownloadUrlTtlSeconds();
+      const url = await this.storage.createDownloadUrl(
+        file.objectKey, file.originalFilename, file.contentType, expiresInSeconds,
+      );
+      await tx.insert(auditLogs).values({
+        actorUserId: employerId,
+        action: 'private_file.download_url_issued',
+        entityType: 'private_file',
+        entityId: file.id,
+        metadata: {
+          purpose: 'candidate_resume',
+          audience: 'employer_application',
+          expiresInSeconds,
+          applicationId,
+        },
+      });
+      return { url, expiresInSeconds };
+    });
   }
 
   async listCompanyDocuments(userId: string) {

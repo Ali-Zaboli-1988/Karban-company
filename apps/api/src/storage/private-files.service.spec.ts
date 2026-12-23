@@ -68,6 +68,42 @@ function transactionalDatabase(selectResults: unknown[][]) {
   return { db, tx, insertCalls };
 }
 
+
+function employerDownloadHarness(rows: unknown[][]) {
+  const lockModes: string[] = [];
+  const insertCalls: Array<{ table: unknown; values: unknown }> = [];
+  const query = {
+    from: vi.fn(),
+    innerJoin: vi.fn(),
+    where: vi.fn(),
+    for: vi.fn(),
+    limit: vi.fn(),
+  };
+  query.from.mockReturnValue(query);
+  query.innerJoin.mockReturnValue(query);
+  query.where.mockReturnValue(query);
+  query.for.mockImplementation((mode: string) => {
+    lockModes.push(mode);
+    return query;
+  });
+  query.limit.mockImplementation(async () => rows.shift() ?? []);
+  const tx = {
+    select: vi.fn(() => query),
+    insert: vi.fn((table: unknown) => ({
+      values: vi.fn(async (values: unknown) => { insertCalls.push({ table, values }); }),
+    })),
+  };
+  const transaction = vi.fn(async (callback: (value: unknown) => Promise<unknown>) => callback(tx));
+  return {
+    db: { transaction } as unknown as KarbanDatabase,
+    transaction,
+    tx,
+    query,
+    lockModes,
+    insertCalls,
+  };
+}
+
 function dependencies(overrides: {
   storage?: Partial<S3StorageService>;
   scanner?: Partial<FileScanner>;
@@ -741,5 +777,59 @@ describe('PrivateFilesService admin resume case access', () => {
       .rejects.toBeInstanceOf(BadRequestException);
     expect(db.tx.select).not.toHaveBeenCalled();
     expect(storageMock.createDownloadUrl).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('PrivateFilesService employer resume download authorization', () => {
+  it('locks authorization rows and atomically audits a short-lived employer resume URL', async () => {
+    const harness = employerDownloadHarness([[
+      {
+        id: 'file-1',
+        objectKey: 'private/candidate_resume/candidate-1/current',
+        originalFilename: 'resume.pdf',
+        contentType: 'application/pdf',
+      },
+    ]]);
+    const { storage, scanner, storageMock } = dependencies();
+    const service = new PrivateFilesService(harness.db, storage, scanner);
+
+    await expect(service.createEmployerResumeDownload('employer-1', 'application-1'))
+      .resolves.toEqual({ url: 'https://storage.example/signed-get', expiresInSeconds: 120 });
+
+    expect(harness.transaction).toHaveBeenCalledOnce();
+    expect(harness.lockModes).toEqual(['update']);
+    expect(harness.query.where).toHaveBeenCalledWith(expect.anything());
+    expect(storageMock.createDownloadUrl).toHaveBeenCalledWith(
+      'private/candidate_resume/candidate-1/current', 'resume.pdf', 'application/pdf', 120,
+    );
+    expect(harness.insertCalls).toEqual([expect.objectContaining({
+      table: auditLogs,
+      values: expect.objectContaining({
+        actorUserId: 'employer-1',
+        action: 'private_file.download_url_issued',
+        entityType: 'private_file',
+        entityId: 'file-1',
+        metadata: {
+          purpose: 'candidate_resume',
+          audience: 'employer_application',
+          expiresInSeconds: 120,
+          applicationId: 'application-1',
+        },
+      }),
+    })]);
+  });
+
+  it('fails closed without issuing a URL or audit event when authorization no longer matches', async () => {
+    const harness = employerDownloadHarness([[]]);
+    const { storage, scanner, storageMock } = dependencies();
+    const service = new PrivateFilesService(harness.db, storage, scanner);
+
+    await expect(service.createEmployerResumeDownload('employer-1', 'application-1'))
+      .rejects.toBeInstanceOf(NotFoundException);
+
+    expect(harness.lockModes).toEqual(['update']);
+    expect(storageMock.createDownloadUrl).not.toHaveBeenCalled();
+    expect(harness.insertCalls).toHaveLength(0);
   });
 });
