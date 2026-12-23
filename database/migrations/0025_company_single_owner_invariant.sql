@@ -24,15 +24,19 @@ BEGIN
   SELECT count(*)::integer
   INTO inactive_owner_count
   FROM company_members membership
+  INNER JOIN companies company ON company.id = membership.company_id
   INNER JOIN users owner_user ON owner_user.id = membership.user_id
   WHERE membership.member_role = 'owner'
+    AND NOT company.is_demo
     AND owner_user.status <> 'active';
 
   SELECT count(*)::integer
   INTO unverified_owner_count
   FROM company_members membership
+  INNER JOIN companies company ON company.id = membership.company_id
   INNER JOIN users owner_user ON owner_user.id = membership.user_id
   WHERE membership.member_role = 'owner'
+    AND NOT company.is_demo
     AND owner_user.email_verified_at IS NULL;
 
   SELECT count(*)::integer

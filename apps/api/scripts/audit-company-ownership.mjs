@@ -57,14 +57,16 @@ async function main() {
         (
           SELECT count(*)::int
           FROM company_members cm
+          INNER JOIN companies c ON c.id = cm.company_id
           INNER JOIN users u ON u.id = cm.user_id
-          WHERE cm.member_role = 'owner' AND u.status <> 'active'
+          WHERE cm.member_role = 'owner' AND NOT c.is_demo AND u.status <> 'active'
         ) AS inactive_owner_memberships,
         (
           SELECT count(*)::int
           FROM company_members cm
+          INNER JOIN companies c ON c.id = cm.company_id
           INNER JOIN users u ON u.id = cm.user_id
-          WHERE cm.member_role = 'owner' AND u.email_verified_at IS NULL
+          WHERE cm.member_role = 'owner' AND NOT c.is_demo AND u.email_verified_at IS NULL
         ) AS unverified_owner_memberships,
         (
           SELECT count(*)::int

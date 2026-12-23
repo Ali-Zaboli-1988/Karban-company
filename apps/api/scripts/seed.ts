@@ -112,20 +112,23 @@ async function main() {
   const employerIds: string[] = [];
   for (let i = 0; i < companyData.length; i++) {
     const item = companyData[i];
-    const [user] = await db.insert(schema.users).values({
-      email: 'demo-employer-' + (i + 1) + '@karban.invalid',
-      passwordHash: demoPasswordHash,
-      role: 'employer',
-      status: 'suspended',
-    }).returning({ id: schema.users.id });
-    const [company] = await db.insert(schema.companies).values({
-      ...item,
-      verificationStatus: 'unverified',
-      isDemo: true,
-    }).returning({ id: schema.companies.id });
-    await db.insert(schema.companyMembers).values({ companyId: company.id, userId: user.id, memberRole: 'owner' });
-    companyIds.push(company.id);
-    employerIds.push(user.id);
+    const created = await db.transaction(async (tx) => {
+      const [user] = await tx.insert(schema.users).values({
+        email: 'demo-employer-' + (i + 1) + '@karban.invalid',
+        passwordHash: demoPasswordHash,
+        role: 'employer',
+        status: 'suspended',
+      }).returning({ id: schema.users.id });
+      const [company] = await tx.insert(schema.companies).values({
+        ...item,
+        verificationStatus: 'unverified',
+        isDemo: true,
+      }).returning({ id: schema.companies.id });
+      await tx.insert(schema.companyMembers).values({ companyId: company.id, userId: user.id, memberRole: 'owner' });
+      return { companyId: company.id, userId: user.id };
+    });
+    companyIds.push(created.companyId);
+    employerIds.push(created.userId);
   }
 
   for (const item of jobData) {
