@@ -1,15 +1,17 @@
 # وضعیت اجرایی پروژه کاربان
 
-**آخرین به‌روزرسانی:** ۱۴۰۵/۱۰/۰۳ (پس از CI run `51445076887`)
+**آخرین به‌روزرسانی:** ۱۴۰۵/۱۰/۰۳ (پس از CI run `51448226925`)
 **نسخه:** 0.1  
 **محیط توسعه:** Box، مسیر پروژه /workspace
 
 ## آخرین وضعیت عملیاتی — ۱۴۰۵/۱۰/۰۳
 
-- مخزن روی شاخه `main` و commit `44a247a` است؛ تغییرات کد push شده و شاخه با `origin/main` همگام است.
-- GitHub Actions، اجرای CI `51445076887` را برای همین commit با نتیجهٔ `success` تکمیل کرد؛ تمام ۲۴ مرحله موفق بودند، از جمله مهاجرت و تست PostgreSQL، backup/restore، npm audit، lint، تست‌های Redis و ClamAV، build، Compose، Nginx، ساخت هر دو Docker image و اجرای Seed نمایشی همراه audit مالکیت.
+- مخزن روی شاخه `main` و commit `9c392db` است؛ تغییرات کد push شده و شاخه با `origin/main` همگام است.
+- GitHub Actions، اجرای CI `51448226925` را برای همین commit با نتیجهٔ `success` تکمیل کرد؛ تمام ۲۴ مرحله موفق بودند، از جمله مهاجرت و تست PostgreSQL، backup/restore، npm audit، lint، تست‌های Redis و ClamAV، build، Compose، Nginx، ساخت هر دو Docker image و اجرای Seed نمایشی همراه audit مالکیت. `actions/checkout@v7` و `actions/setup-node@v7` نیز روی Node 24 اجرا شدند و هشدار deprecation قبلی برطرف شد.
 - قابلیت مدیریت اعضای شرکت، دعوت، حذف عضو غیرمالک و انتقال تأییدشدهٔ مالکیت تکمیل شده است. migration `0025_company_single_owner_invariant.sql` قید حداکثر یک مالک و triggerهای deferred برای الزام دقیقاً یک مالک را اضافه می‌کند؛ migration در صورت مشاهدهٔ anomaly تاریخی fail closed می‌شود. وضعیت suspended/ایمیل تأییدنشدهٔ شرکت‌های نمایشی `is_demo=true` به‌دلیل طراحی Seed از بررسی eligibility مالک واقعی مستثناست، اما الزام دقیقاً یک مالک همچنان برقرار است.
 - دیتابیس توسعهٔ محلی Box پس از ممیزی فقط‌خواندنی (۸ شرکت نمایشی، بدون anomaly ساختاری) migration `0025` را با موفقیت اعمال کرد؛ تست PostgreSQL آن نیز موفق شد. اسکریپت Seed اصلاح شد تا user، نقش `employer` در `user_roles`، company و owner را در یک transaction ثبت کند و با triggerهای deferred سازگار باشد. CI این مسیر را روی PostgreSQL تازه اجرا و audit پس از Seed را موفق کرد. audit دیتابیس واقعی مقصد پیش از اجرای Production همچنان الزامی است.
+- Marketplace smoke test روی Box با موفقیت تمام ۲۵ جریان اصلی را اجرا کرد: ثبت‌نام/تأیید ایمیل، چرخش و revoke نشست، چندنقشی، پروفایل، شرکت، آگهی و moderation، درخواست استخدام، پیام‌رسانی، اعلان، گزارش، پشتیبانی، پیشنهادها و fail-closed فایل خصوصی. cleanup نیز تأیید شد؛ صفر کاربر/شرکت/آگهی/تیکت آزمایشی باقی ماند.
+- پیش‌نمایش توسعه روی Box فعال است: Web روی پورت ۳۰۰۰ با HTTP 200 و API روی پورت ۴۰۰۰ با health/readiness موفق. این فقط محیط توسعه است، نه Production. جستجوی عمومی فعلاً صفر آگهی نشان می‌دهد، چون تمام شرکت‌های نمونه عمداً unverified هستند و آگهی‌های آن‌ها برای رعایت سیاست تأیید شرکت منتشر نمی‌شوند.
 - bucket خصوصی `karban-company-private-files-20261223` در پنل آروان موجود و در Region ایران مرکزی است؛ فهرست اشیا خالی است. endpoint فعال منطقه `s3.ir-central1.arvanstorage.ir` است. تست قبلی `HeadBucket` موفق و `PutObject` با HTTP 403 `AccessDenied` ناموفق بوده؛ upload واقعی هنوز تأیید نشده است.
 - تیکت آروان `22C-32BE7958-00CF` هنوز `In progress` است. Request ID تشخیصی برای بررسی سمت سرویس ارسال شده و در آخرین مشاهده، پاسخ کارشناس انسانی ثبت نشده بود؛ زمان باقی‌ماندهٔ اعلام‌شده در پنل ۱۵ ساعت از SLA بیست‌وچهارساعته بود.
 - هیچ پرداختی انجام نشده و هیچ استقرار یا migration روی VPS/Production اجرا نشده است. تا موفقیت آزمون end-to-end ذخیره‌سازی و تکمیل پیش‌نیازهای P0، عرضهٔ عمومی مجاز نیست.
@@ -58,7 +60,9 @@
 | API lint | موفق؛ صفر خطا و هشدار |
 | API unit tests (Box، ۱۴۰۵/۱۰/۰۳) | ۳۲۸ موفق، ۱ مورد skip؛ ۴۸ فایل تست |
 | Web lint | موفق |
-| GitHub Actions run `51445076887` برای commit `44a247a` | موفق؛ تمام ۲۴ مرحله شامل migration/test PostgreSQL، backup/restore، npm audit، lint، Redis، ClamAV، build، Compose، Nginx، هر دو Docker image و Seed نمایشی + audit مالکیت |
+| GitHub Actions run `51448226925` برای commit `9c392db` | موفق؛ تمام ۲۴ مرحله شامل migration/test PostgreSQL، backup/restore، npm audit، lint، Redis، ClamAV، build، Compose، Nginx، هر دو Docker image و Seed نمایشی + audit مالکیت؛ Actions روی Node 24 |
+| Marketplace smoke test (Box local) | موفق؛ ۲۵ جریان end-to-end؛ cleanup تأیید شد و هیچ رکورد آزمایشی باقی نماند |
+| Web/API local readiness | Web HTTP 200؛ API health و readiness هر دو موفق |
 | Unit tests | ۲۴۹ تست موفق در ۳۷ فایل در GitHub Actions run #76؛ lint و build کامل موفق |
 | Password reset smoke | موفق؛ token یک‌بارمصرف، جایگزینی hash، ابطال همه نشست‌ها و رد token تکراری |
 | API build | موفق |
