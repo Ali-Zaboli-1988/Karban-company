@@ -305,6 +305,10 @@ jobs:
             await pool.end();
           }
           NODE
+      - name: Verify public candidate profile privacy against PostgreSQL
+        env:
+          DATABASE_URL: postgresql://karban:KarbanCI_Password_2026_OnlyForTests@127.0.0.1:5432/karban_ci
+        run: npm exec --workspace=apps/api -- tsx scripts/test-public-candidate-profile.ts
       - run: npm run lint
       - name: Run unit and Redis integration tests
         env:
