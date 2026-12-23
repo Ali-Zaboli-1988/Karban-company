@@ -9,9 +9,9 @@ This document defines the implementation boundary for account/company closure an
 ## Current schema constraints
 
 - `users.status` includes `deletion_pending` (migration 0019), distinct from moderation `suspended` and terminal `deleted`. Normal authentication accepts only `active`; only the deletion-status and cancellation endpoints explicitly accept `deletion_pending`.
-- `companies` has no lifecycle status. `company_members` supports one company per user and a company can have multiple members in the schema's intended model, so deleting an owner must not silently remove a company still used by other members.
+- `companies` has no lifecycle status. `company_members` supports one company per user and a company can have multiple members in the schema's intended model, so deleting an owner must not silently remove a company still used by other members. The `member_role` column currently defaults to `owner`, but company authorization paths use membership checks rather than a defined role policy; no member invitation, removal, or ownership-transfer API exists. Do not treat the role column as a complete ownership workflow.
 - `private_files.owner_user_id` and `company_id` use `ON DELETE RESTRICT`; this correctly prevents deleting their parent rows while file records remain.
-- Company-targeted moderation reports now also use `ON DELETE RESTRICT` (migration 0020); a company cannot be physically deleted while its moderation report remains. The migration has a real-PostgreSQL integration check.
+- Company- and job-targeted moderation reports use `ON DELETE RESTRICT` (migrations 0020 and 0021); neither a company nor a job can be physically deleted while its moderation report remains. A real-PostgreSQL integration check verifies both constraints and confirms both reports remain intact.
 - Jobs restrict deletion of their company and creator; applications restrict deletion of jobs and candidate profiles; interview appointments restrict deletion of companies and participating users.
 - Messages restrict deletion of their sender. Support tickets/messages and reports/appeals also retain user references. Audit actor references use `SET NULL`, but audit event content must still be reviewed for personal data.
 - Candidate profiles cascade from users, while public candidate visibility is already gated by active account status and profile privacy.

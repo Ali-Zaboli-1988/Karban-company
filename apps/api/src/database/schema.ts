@@ -359,7 +359,7 @@ export const notifications = pgTable('notifications', {
 export const reports = pgTable('reports', {
   id: uuid('id').defaultRandom().primaryKey(),
   reporterId: uuid('reporter_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
-  jobId: uuid('job_id').references(() => jobs.id, { onDelete: 'cascade' }),
+  jobId: uuid('job_id').references(() => jobs.id, { onDelete: 'restrict' }),
   companyId: uuid('company_id').references(() => companies.id, { onDelete: 'restrict' }),
   targetType: varchar('target_type', { length: 20 }).notNull(),
   targetId: uuid('target_id').notNull(),
