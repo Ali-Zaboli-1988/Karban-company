@@ -174,6 +174,7 @@ export const companyMembers = pgTable('company_members', {
   primaryKey({ columns: [t.companyId, t.userId] }),
   index('company_members_user_idx').on(t.userId),
   uniqueIndex('company_members_single_company_uq').on(t.userId),
+  check('company_members_member_role_check', sql`${t.memberRole} IN ('owner', 'recruiter', 'viewer')`),
 ]);
 
 export const categories = pgTable('categories', {
