@@ -18,6 +18,7 @@ import {
   mfaLoginChallenges,
   mfaRecoveryCodes,
   deletionRequests,
+  companyMembers,
 } from '../database/schema.js';
 import {
   decryptTotpSecret,
@@ -386,6 +387,17 @@ export class AuthService {
     try {
       return await this.db.transaction(async (tx) => {
         await this.verifyAccountDeletionProof(tx, userId, proof, now);
+        const [companyMembership] = await tx.select({ companyId: companyMembers.companyId })
+          .from(companyMembers)
+          .where(eq(companyMembers.userId, userId))
+          .for('update')
+          .limit(1);
+        if (companyMembership) {
+          throw new ConflictException(
+            'حساب شما هنوز به یک شرکت متصل است. پیش از درخواست حذف حساب، وضعیت عضویت و مالکیت شرکت را از طریق انتقال مالکیت یا پشتیبانی تعیین تکلیف کنید.',
+          );
+        }
+
         const [existing] = await tx.select({ id: deletionRequests.id })
           .from(deletionRequests)
           .where(and(
