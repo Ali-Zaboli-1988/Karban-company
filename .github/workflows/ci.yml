@@ -323,6 +323,10 @@ jobs:
       - run: npm run build
       - run: cp .env.example .env
       - run: docker compose config
+      - name: Verify Web container receives only required non-secret environment
+        run: |
+          set -eu
+          docker compose config --format json | node -e "const config = JSON.parse(require('node:fs').readFileSync(0, 'utf8')); const environment = config.services?.web?.environment ?? {}; const allowed = new Set(['NODE_ENV', 'PORT', 'API_INTERNAL_URL', 'NEXT_PUBLIC_API_BASE_URL']); const unexpected = Object.keys(environment).filter((key) => !allowed.has(key)); const missing = [...allowed].filter((key) => !(key in environment)); if (unexpected.length || missing.length) throw new Error('Web environment allowlist mismatch. Unexpected: ' + (unexpected.join(', ') || 'none') + '; missing: ' + (missing.join(', ') || 'none')); if (config.services?.web?.env_file) throw new Error('Web service must not load the full .env file.'); process.stdout.write('Web environment allowlist verified.\n');"
       - name: Verify Nginx HTTP and TLS configurations
         run: |
           set -eu
