@@ -3,6 +3,7 @@ import { basename } from 'node:path';
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -52,11 +53,12 @@ export class PrivateFilesService {
   }
 
   async createCompanyVerificationUpload(userId: string, input: UploadInput) {
-    const [membership] = await this.db.select({ companyId: companies.id, verificationStatus: companies.verificationStatus })
+    const [membership] = await this.db.select({ companyId: companies.id, verificationStatus: companies.verificationStatus, memberRole: companyMembers.memberRole })
       .from(companyMembers)
       .innerJoin(companies, eq(companyMembers.companyId, companies.id))
       .where(eq(companyMembers.userId, userId)).limit(1);
     if (!membership) throw new NotFoundException('شرکتی برای این حساب پیدا نشد.');
+    if (membership.memberRole !== 'owner') throw new ForbiddenException('فقط مالک شرکت اجازه مدیریت مدارک تأیید را دارد.');
     if (membership.verificationStatus === 'verified') {
       throw new ConflictException('شرکت قبلاً تأیید شده است؛ برای تغییر مدارک با پشتیبانی تماس بگیرید.');
     }
@@ -74,10 +76,12 @@ export class PrivateFilesService {
     const [membership] = await this.db.select({
       companyId: companies.id,
       verificationStatus: companies.verificationStatus,
+      memberRole: companyMembers.memberRole,
     }).from(companyMembers)
       .innerJoin(companies, eq(companyMembers.companyId, companies.id))
       .where(eq(companyMembers.userId, userId)).limit(1);
     if (!membership) throw new NotFoundException('شرکتی برای این حساب پیدا نشد.');
+    if (membership.memberRole !== 'owner') throw new ForbiddenException('فقط مالک شرکت اجازه مدیریت مدارک تأیید را دارد.');
     if (membership.verificationStatus === 'verified' || membership.verificationStatus === 'rejected') {
       throw new ConflictException('وضعیت شرکت برای تکمیل بارگذاری مدرک قابل تغییر نیست.');
     }
@@ -174,7 +178,7 @@ export class PrivateFilesService {
   }
 
   async listCompanyDocuments(userId: string) {
-    const companyId = await this.getCompanyId(userId);
+    const companyId = await this.getOwnerCompanyId(userId);
     return this.db.select({
       id: privateFiles.id,
       originalFilename: privateFiles.originalFilename,
@@ -191,7 +195,7 @@ export class PrivateFilesService {
   }
 
   async createCompanyDocumentDownload(userId: string, fileId: string) {
-    const companyId = await this.getCompanyId(userId);
+    const companyId = await this.getOwnerCompanyId(userId);
     const [file] = await this.db.select().from(privateFiles).where(and(
       eq(privateFiles.id, fileId),
       eq(privateFiles.companyId, companyId),
@@ -606,10 +610,15 @@ export class PrivateFilesService {
     }
   }
 
-  private async getCompanyId(userId: string): Promise<string> {
-    const [membership] = await this.db.select({ companyId: companyMembers.companyId })
-      .from(companyMembers).where(eq(companyMembers.userId, userId)).limit(1);
+  private async getOwnerCompanyId(userId: string): Promise<string> {
+    const [membership] = await this.db.select({
+      companyId: companyMembers.companyId,
+      memberRole: companyMembers.memberRole,
+    }).from(companyMembers).where(eq(companyMembers.userId, userId)).limit(1);
     if (!membership) throw new NotFoundException('شرکتی برای این حساب پیدا نشد.');
+    if (membership.memberRole !== 'owner') {
+      throw new ForbiddenException('فقط مالک شرکت اجازه دسترسی به مدارک تأیید را دارد.');
+    }
     return membership.companyId;
   }
 

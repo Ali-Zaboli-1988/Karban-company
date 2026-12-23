@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import type { KarbanDatabase } from '../database/database.module.js';
 import { auditLogs, candidateProfiles, privateFiles } from '../database/schema.js';
 import type { FileScanner } from './file-scanner.js';
@@ -831,5 +831,78 @@ describe('PrivateFilesService employer resume download authorization', () => {
     expect(harness.lockModes).toEqual(['update']);
     expect(storageMock.createDownloadUrl).not.toHaveBeenCalled();
     expect(harness.insertCalls).toHaveLength(0);
+  });
+});
+
+describe('PrivateFilesService company verification document authorization', () => {
+  function companyMemberHarness(rows: unknown[][]) {
+    const query = {
+      from: vi.fn(),
+      innerJoin: vi.fn(),
+      where: vi.fn(),
+      limit: vi.fn(),
+      orderBy: vi.fn(),
+    };
+    query.from.mockReturnValue(query);
+    query.innerJoin.mockReturnValue(query);
+    query.where.mockReturnValue(query);
+    query.limit.mockImplementation(async () => rows.shift() ?? []);
+    query.orderBy.mockImplementation(async () => []);
+    const selectMock = vi.fn(() => query);
+    const db = { select: selectMock } as unknown as KarbanDatabase;
+    return { db, query, selectMock };
+  }
+
+  it('blocks non-owner members from creating company verification upload intents', async () => {
+    const harness = companyMemberHarness([[
+      { companyId: 'company-1', verificationStatus: 'pending', memberRole: 'member' },
+    ]]);
+    const { storage, scanner, storageMock, scannerMock } = dependencies();
+    const service = new PrivateFilesService(harness.db, storage, scanner);
+
+    await expect(service.createCompanyVerificationUpload('member-1', {
+      filename: 'registration.pdf', contentType: 'application/pdf', sizeBytes: 1024,
+    })).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(storageMock.checkConnection).not.toHaveBeenCalled();
+    expect(scannerMock.checkConnection).not.toHaveBeenCalled();
+  });
+
+  it('blocks non-owner members from completing company verification uploads', async () => {
+    const harness = companyMemberHarness([[
+      { companyId: 'company-1', verificationStatus: 'pending', memberRole: 'member' },
+    ]]);
+    const { storage, scanner, storageMock } = dependencies();
+    const service = new PrivateFilesService(harness.db, storage, scanner);
+
+    await expect(service.completeCompanyVerificationUpload('member-1', 'file-1'))
+      .rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(storageMock.headObject).not.toHaveBeenCalled();
+  });
+
+  it('blocks non-owner members from listing or downloading company verification documents', async () => {
+    const harness = companyMemberHarness([
+      [{ companyId: 'company-1', memberRole: 'member' }],
+      [{ companyId: 'company-1', memberRole: 'member' }],
+    ]);
+    const { storage, scanner, storageMock } = dependencies();
+    const service = new PrivateFilesService(harness.db, storage, scanner);
+
+    await expect(service.listCompanyDocuments('member-1')).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.createCompanyDocumentDownload('member-1', 'file-1'))
+      .rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(harness.selectMock).toHaveBeenCalledTimes(2);
+    expect(storageMock.createDownloadUrl).not.toHaveBeenCalled();
+  });
+
+  it('returns no company membership when the caller has no membership', async () => {
+    const harness = companyMemberHarness([[]]);
+    const { storage, scanner } = dependencies();
+    const service = new PrivateFilesService(harness.db, storage, scanner);
+
+    await expect(service.listCompanyDocuments('outsider-1')).rejects.toBeInstanceOf(NotFoundException);
+    expect(harness.selectMock).toHaveBeenCalledOnce();
   });
 });
