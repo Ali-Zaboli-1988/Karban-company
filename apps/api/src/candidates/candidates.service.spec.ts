@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import type { KarbanDatabase } from '../database/database.module.js';
 import { CandidatesService } from './candidates.service.js';
 
@@ -74,5 +74,49 @@ describe('CandidatesService skill selection', () => {
     expect(harness.select).not.toHaveBeenCalled();
     expect(harness.tx.delete).toHaveBeenCalledOnce();
     expect(harness.tx.insert).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('CandidatesService moderation visibility', () => {
+  it('locks the profile row and does not allow republishing content hidden by moderation', async () => {
+    const profile = { expectedSalaryMinRial: null, expectedSalaryMaxRial: null, moderationHiddenAt: new Date() };
+    const limit = vi.fn(async () => [profile]);
+    const forUpdate = vi.fn(() => ({ limit }));
+    const where = vi.fn(() => ({ for: forUpdate }));
+    const from = vi.fn(() => ({ where }));
+    const select = vi.fn(() => ({ from }));
+    const update = vi.fn();
+    const tx = { select, update };
+    const transaction = vi.fn(async (callback: (value: unknown) => Promise<unknown>) => callback(tx));
+    const service = new CandidatesService({ transaction } as unknown as KarbanDatabase);
+
+    await expect(service.updateProfile('candidate-1', { isPublic: true }))
+      .rejects.toBeInstanceOf(ConflictException);
+    expect(transaction).toHaveBeenCalledOnce();
+    expect(forUpdate).toHaveBeenCalledWith('update');
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('updates an ordinary profile inside the same row-locked transaction', async () => {
+    const profile = { expectedSalaryMinRial: null, expectedSalaryMaxRial: null, moderationHiddenAt: null };
+    const limit = vi.fn(async () => [profile]);
+    const forUpdate = vi.fn(() => ({ limit }));
+    const where = vi.fn(() => ({ for: forUpdate }));
+    const from = vi.fn(() => ({ where }));
+    const select = vi.fn(() => ({ from }));
+    const returning = vi.fn(async () => [{ userId: 'candidate-1' }]);
+    const updateWhere = vi.fn(() => ({ returning }));
+    const set = vi.fn(() => ({ where: updateWhere }));
+    const update = vi.fn(() => ({ set }));
+    const tx = { select, update };
+    const transaction = vi.fn(async (callback: (value: unknown) => Promise<unknown>) => callback(tx));
+    const service = new CandidatesService({ transaction } as unknown as KarbanDatabase);
+    vi.spyOn(service, 'getProfile').mockResolvedValue({ userId: 'candidate-1', isPublic: true } as never);
+
+    await expect(service.updateProfile('candidate-1', { isPublic: true }))
+      .resolves.toMatchObject({ userId: 'candidate-1', isPublic: true });
+    expect(forUpdate).toHaveBeenCalledWith('update');
+    expect(set).toHaveBeenCalledWith(expect.objectContaining({ isPublic: true, updatedAt: expect.any(Date) }));
   });
 });

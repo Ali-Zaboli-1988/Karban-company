@@ -140,6 +140,8 @@ export const candidateProfiles = pgTable('candidate_profiles', {
   resumeObjectKey: text('resume_object_key'),
   shareResumeWithEmployers: boolean('share_resume_with_employers').notNull().default(false),
   isPublic: boolean('is_public').notNull().default(false),
+  moderationHiddenAt: timestamp('moderation_hidden_at', { withTimezone: true }),
+  moderationHiddenByUserId: uuid('moderation_hidden_by_user_id').references(() => users.id, { onDelete: 'set null' }),
   ...timestamps,
 }, (t) => [index('candidate_profiles_city_idx').on(t.city)]);
 
@@ -339,6 +341,8 @@ export const messages = pgTable('messages', {
   body: varchar('body', { length: 5000 }).notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   readAt: timestamp('read_at', { withTimezone: true }),
+  moderationHiddenAt: timestamp('moderation_hidden_at', { withTimezone: true }),
+  moderationHiddenByUserId: uuid('moderation_hidden_by_user_id').references(() => users.id, { onDelete: 'set null' }),
 }, (t) => [index('messages_conversation_created_idx').on(t.conversationId, t.createdAt)]);
 
 export const notifications = pgTable('notifications', {
@@ -357,13 +361,41 @@ export const reports = pgTable('reports', {
   reporterId: uuid('reporter_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
   jobId: uuid('job_id').references(() => jobs.id, { onDelete: 'cascade' }),
   companyId: uuid('company_id').references(() => companies.id, { onDelete: 'cascade' }),
+  targetType: varchar('target_type', { length: 20 }).notNull(),
+  targetId: uuid('target_id').notNull(),
   reason: varchar('reason', { length: 80 }).notNull(),
   details: varchar('details', { length: 2000 }),
   status: varchar('status', { length: 30 }).notNull().default('open'),
+  moderationAction: varchar('moderation_action', { length: 30 }),
+  moderationPreviousState: jsonb('moderation_previous_state').$type<Record<string, unknown>>(),
+  resolutionNote: varchar('resolution_note', { length: 2000 }),
   reviewedByUserId: uuid('reviewed_by_user_id').references(() => users.id, { onDelete: 'set null' }),
   reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-}, (t) => [index('reports_status_created_idx').on(t.status, t.createdAt)]);
+}, (t) => [
+  check('reports_target_type_check', sql`${t.targetType} IN ('job', 'company', 'profile', 'message', 'user')`),
+  check('reports_target_reference_check', sql`(${t.targetType} = 'job' AND ${t.jobId} = ${t.targetId} AND ${t.companyId} IS NULL) OR (${t.targetType} = 'company' AND ${t.companyId} = ${t.targetId} AND ${t.jobId} IS NULL) OR (${t.targetType} IN ('profile', 'message', 'user') AND ${t.jobId} IS NULL AND ${t.companyId} IS NULL)`),
+  check('reports_moderation_action_check', sql`${t.moderationAction} IS NULL OR ${t.moderationAction} IN ('hide_content', 'suspend_user')`),
+  index('reports_status_created_idx').on(t.status, t.createdAt),
+  index('reports_target_created_idx').on(t.targetType, t.targetId, t.createdAt),
+]);
+
+export const reportAppeals = pgTable('report_appeals', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  reportId: uuid('report_id').notNull().references(() => reports.id, { onDelete: 'restrict' }),
+  appellantUserId: uuid('appellant_user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  reason: varchar('reason', { length: 2000 }).notNull(),
+  status: varchar('status', { length: 20 }).notNull().default('open'),
+  decisionNote: varchar('decision_note', { length: 2000 }),
+  reviewedByUserId: uuid('reviewed_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+  ...timestamps,
+}, (t) => [
+  check('report_appeals_reason_check', sql`length(btrim(${t.reason})) BETWEEN 10 AND 2000`),
+  check('report_appeals_status_check', sql`${t.status} IN ('open', 'accepted', 'rejected')`),
+  uniqueIndex('report_appeals_one_open_per_report_uq').on(t.reportId).where(sql`${t.status} = 'open'`),
+  index('report_appeals_status_created_idx').on(t.status, t.createdAt),
+]);
 
 export const auditLogs = pgTable('audit_logs', {
   id: uuid('id').defaultRandom().primaryKey(),

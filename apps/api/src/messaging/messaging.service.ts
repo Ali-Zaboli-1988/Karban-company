@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
 import { applications, candidateProfiles, companies, conversationMembers, conversations, jobs, messages, notifications } from '../database/schema.js';
 
@@ -17,6 +17,7 @@ export class MessagingService {
       jobTitle: jobs.title,
       companyName: companies.name,
       candidateName: candidateProfiles.fullName,
+      counterpartUserId: sql<string>`(SELECT member.user_id FROM conversation_members AS member WHERE member.conversation_id = ${conversations.id} AND member.user_id <> ${userId} LIMIT 1)`,
     }).from(conversationMembers)
       .innerJoin(conversations, eq(conversationMembers.conversationId, conversations.id))
       .leftJoin(applications, eq(conversations.applicationId, applications.id))
@@ -42,9 +43,10 @@ export class MessagingService {
     const rows = await this.db.select({
       id: messages.id,
       senderId: messages.senderId,
-      body: messages.body,
+      body: sql<string>`CASE WHEN ${messages.moderationHiddenAt} IS NOT NULL THEN 'این پیام توسط ناظر مخفی شده است.' ELSE ${messages.body} END`,
       createdAt: messages.createdAt,
       readAt: messages.readAt,
+      moderationHiddenAt: messages.moderationHiddenAt,
     }).from(messages)
       .where(eq(messages.conversationId, conversationId))
       .orderBy(desc(messages.createdAt))

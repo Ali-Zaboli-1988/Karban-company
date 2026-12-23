@@ -8,6 +8,7 @@ import { AdminService } from './admin.service.js';
 import { ReviewJobDto } from './dto/review-job.dto.js';
 import { ReviewCompanyDto } from './dto/review-company.dto.js';
 import { UpdateReportDto } from './dto/update-report.dto.js';
+import { ReviewAppealDto } from './dto/review-appeal.dto.js';
 
 @Controller('admin')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -50,8 +51,16 @@ export class AdminController {
   @Get('reports')
   reports() { return this.admin.listReports(); }
 
+  @Get('appeals')
+  appeals() { return this.admin.listAppeals(); }
+
+  @Patch('appeals/:id')
+  reviewAppeal(@CurrentUser() user: AuthenticatedUser, @Param('id', new ParseUUIDPipe({ version: '4' })) id: string, @Body() dto: ReviewAppealDto) {
+    return this.admin.reviewAppeal(user.id, id, dto);
+  }
+
   @Patch('reports/:id')
   updateReport(@CurrentUser() user: AuthenticatedUser, @Param('id', new ParseUUIDPipe({ version: '4' })) id: string, @Body() dto: UpdateReportDto) {
-    return this.admin.updateReport(user.id, id, dto.status);
+    return this.admin.updateReport(user.id, id, dto);
   }
 }

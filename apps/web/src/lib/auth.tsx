@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 export type AppRole = "candidate" | "employer" | "admin" | "support";
-export type AuthUser = { id: string; email: string; role: AppRole; roles: AppRole[] };
+export type AuthUser = { id: string; email: string; role: AppRole; roles: AppRole[]; status?: 'active' | 'suspended' };
 export type LoginOutcome =
   | { kind: "authenticated" }
   | { kind: "mfa_setup"; challengeToken: string }
@@ -43,12 +43,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
     if (!response.ok) throw new Error("نشست منقضی شده است.");
     const refreshed = await response.json() as { accessToken: string };
-    const me = await fetch(API + "/auth/me", {
-      headers: { Authorization: "Bearer " + refreshed.accessToken },
-      credentials: "include",
-    });
-    if (!me.ok) throw new Error("بازیابی نشست ناموفق بود.");
-    const current = await me.json() as AuthUser;
+    const authHeaders = { Authorization: "Bearer " + refreshed.accessToken };
+    const me = await fetch(API + "/auth/me", { headers: authHeaders, credentials: "include" });
+    let current: AuthUser;
+    if (me.ok) {
+      current = await me.json() as AuthUser;
+    } else {
+      const appealMe = await fetch(API + "/auth/appeal-me", { headers: authHeaders, credentials: "include" });
+      if (!appealMe.ok) throw new Error("بازیابی نشست ناموفق بود.");
+      current = await appealMe.json() as AuthUser;
+    }
     setAccessToken(refreshed.accessToken);
     setUser(current);
   }, []);
@@ -65,6 +69,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [refreshSession]);
 
   useEffect(() => { void Promise.resolve().then(loadSession); }, [loadSession]);
+
+  useEffect(() => {
+    if (user?.status === 'suspended' && window.location.pathname !== '/appeals') {
+      window.location.replace('/appeals');
+    }
+  }, [user]);
 
   useEffect(() => {
     if (!user || !accessToken) return;

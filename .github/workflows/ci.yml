@@ -133,6 +133,10 @@ jobs:
             await pool.end();
           }
           NODE
+      - name: Verify polymorphic moderation reports migration
+        env:
+          DATABASE_URL: postgresql://karban:KarbanCI_Password_2026_OnlyForTests@127.0.0.1:5432/karban_ci
+        run: node apps/api/scripts/test-moderation-migration.mjs
       - name: Verify privileged MFA emergency reset
         env:
           DATABASE_URL: postgresql://karban:KarbanCI_Password_2026_OnlyForTests@127.0.0.1:5432/karban_ci

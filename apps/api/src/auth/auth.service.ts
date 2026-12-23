@@ -808,7 +808,7 @@ export class AuthService {
       .where(eq(userRoles.userId, session.userId));
     const roleMembership = roleRows.some((row) => row.role === session.activeRole);
     const isPrivileged = roleRows.some((row) => PRIVILEGED_ROLES.includes(row.role));
-    if (!user || user.status !== 'active' || !roleMembership) {
+    if (!user || (user.status !== 'active' && user.status !== 'suspended') || !roleMembership) {
       await this.db.update(refreshSessions).set({ revokedAt: new Date() })
         .where(eq(refreshSessions.id, session.id));
       throw new UnauthorizedException();
@@ -865,7 +865,7 @@ export class AuthService {
       .where(and(eq(refreshSessions.tokenHash, sha256(rawToken)), isNull(refreshSessions.revokedAt)));
   }
 
-  async getUser(userId: string, activeRole?: AppRole) {
+  async getUser(userId: string, activeRole?: AppRole, allowSuspended = false) {
     const [user] = await this.db.select({
       id: users.id,
       email: users.email,
@@ -874,7 +874,7 @@ export class AuthService {
       status: users.status,
       emailVerifiedAt: users.emailVerifiedAt,
     }).from(users).where(eq(users.id, userId)).limit(1);
-    if (!user || user.status !== 'active') throw new UnauthorizedException();
+    if (!user || (user.status !== 'active' && !(allowSuspended && user.status === 'suspended'))) throw new UnauthorizedException();
 
     const roleRows = await this.db.select({ role: userRoles.role }).from(userRoles)
       .where(eq(userRoles.userId, userId));

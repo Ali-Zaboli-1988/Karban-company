@@ -13,7 +13,7 @@ type JobDetail = {
   benefits: string | null; employmentType: string; workplaceMode: string; city: string | null;
   province: string | null; salaryMinRial: number | null; salaryMaxRial: number | null;
   salaryIsNegotiable: boolean; experienceMinYears: number; publishedAt: string | null;
-  companyName: string; companySlug: string; companyDescription: string | null;
+  companyId: string; companyName: string; companySlug: string; companyDescription: string | null;
   companyIndustry: string | null; companyVerified: string; isDemo: boolean;
   requiredSkills: { id: string; name: string }[];
 };
@@ -57,7 +57,7 @@ export default async function JobDetailPage({ params }: { params: Promise<{ slug
             </div>
             <aside className="h-fit rounded-2xl border border-[#e5edeb] p-5">
               <div className="text-xs text-[#819096]">حقوق پیشنهادی</div><div className="mt-2 text-lg font-extrabold">{salaryLabel(job)}</div>
-              <JobActions jobId={job.id} />
+              <JobActions jobId={job.id} companyId={job.companyId} />
               <p className="mt-4 text-xs leading-6 text-[#87969a]">برای ارسال درخواست، ابتدا باید وارد حساب کاربری کارجو شوید.</p>
             </aside>
           </div>

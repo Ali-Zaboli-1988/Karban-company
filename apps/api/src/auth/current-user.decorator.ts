@@ -6,6 +6,8 @@ export interface AuthenticatedUser {
   id: string;
   role: AppRole;
   roles: AppRole[];
+  email?: string;
+  status?: 'active' | 'suspended';
   sessionId?: string;
 }
 

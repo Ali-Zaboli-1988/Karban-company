@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import type { KarbanDatabase } from '../database/database.module.js';
-import { auditLogs, jobs, reports } from '../database/schema.js';
+import { auditLogs, candidateProfiles, jobs, messages, notifications, refreshSessions, reportAppeals, reports, users } from '../database/schema.js';
 import { AdminService } from './admin.service.js';
 
 type SelectRow = Record<string, unknown>;
@@ -21,15 +21,15 @@ function transactionHarness(input: {
   const updateRows = [...(input.updateRows ?? [[{ id: 'job-1' }]])];
   const updateValues: unknown[] = [];
   const auditValues: unknown[] = [];
-  const select = vi.fn(() => ({
-    from: vi.fn(() => ({
-      where: vi.fn(() => ({
-        for: vi.fn(() => ({
-          limit: vi.fn(async () => selectRows.shift() ?? []),
-        })),
-      })),
-    })),
-  }));
+  const select = vi.fn(() => {
+    const query = {
+      limit: vi.fn(async () => selectRows.shift() ?? []),
+      for: vi.fn(() => query),
+    };
+    return {
+      from: vi.fn(() => ({ where: vi.fn(() => query) })),
+    };
+  });
   const update = vi.fn((table: unknown) => ({
     set: vi.fn((values: unknown) => {
       updateValues.push({ table, values });
@@ -152,13 +152,13 @@ describe('AdminService job review concurrency', () => {
 
   it('updates a report and writes its audit event atomically', async () => {
     const harness = transactionHarness({
-      selectRows: [],
+      selectRows: [[{ id: 'report-1', targetType: 'job', targetId: 'job-1', status: 'open' }]],
       updateRows: [[{ id: 'report-1' }]],
     });
 
-    const result = await service(harness.db).updateReport('admin-1', 'report-1', 'dismissed');
+    const result = await service(harness.db).updateReport('admin-1', 'report-1', { status: 'dismissed' });
 
-    expect(result).toEqual({ id: 'report-1', status: 'dismissed' });
+    expect(result).toEqual({ id: 'report-1', status: 'dismissed', action: null });
     expect(harness.updateValues[0]).toMatchObject({
       table: reports,
       values: { status: 'dismissed', reviewedByUserId: 'admin-1' },
@@ -177,12 +177,140 @@ describe('AdminService job review concurrency', () => {
   });
 
   it('does not write a report audit event if it is no longer open', async () => {
-    const harness = transactionHarness({ selectRows: [], updateRows: [[]] });
+    const harness = transactionHarness({ selectRows: [[{ id: 'report-1', targetType: 'job', targetId: 'job-1', status: 'reviewed' }]], updateRows: [[]] });
 
-    await expect(service(harness.db).updateReport('admin-1', 'report-1', 'reviewed'))
+    await expect(service(harness.db).updateReport('admin-1', 'report-1', { status: 'reviewed' }))
       .rejects.toBeInstanceOf(NotFoundException);
 
     expect(harness.insert).not.toHaveBeenCalled();
+  });
+
+  it('hides a reported job, records its previous state, notifies its owner, and audits atomically', async () => {
+    const harness = transactionHarness({
+      selectRows: [
+        [{ id: 'report-1', targetType: 'job', targetId: 'job-1', status: 'open' }],
+        [{ status: 'published' }],
+        [{ userId: 'employer-1' }],
+      ],
+      updateRows: [[{ id: 'report-1' }]],
+    });
+
+    await expect(service(harness.db).updateReport('admin-1', 'report-1', {
+      status: 'actioned', action: 'hide_content', resolutionNote: 'این آگهی اطلاعات گمراه‌کننده دارد.',
+    })).resolves.toEqual({ id: 'report-1', status: 'actioned', action: 'hide_content' });
+
+    expect(harness.updateValues[0]).toMatchObject({ table: jobs, values: { status: 'rejected' } });
+    expect(harness.updateValues[1]).toMatchObject({
+      table: reports,
+      values: { status: 'actioned', moderationAction: 'hide_content', moderationPreviousState: { status: 'published' } },
+    });
+    expect(harness.auditValues).toEqual(expect.arrayContaining([
+      expect.objectContaining({ table: notifications, values: [expect.objectContaining({ userId: 'employer-1', type: 'moderation_action_taken' })] }),
+      expect.objectContaining({ table: auditLogs, values: expect.objectContaining({ action: 'report.actioned' }) }),
+    ]));
+  });
+
+  it('hides a reported message and redacts its existing notification preview', async () => {
+    const harness = transactionHarness({
+      selectRows: [
+        [{ id: 'report-3', targetType: 'message', targetId: 'message-1', status: 'open' }],
+        [{ moderationHiddenAt: null }],
+        [{ userId: 'sender-1' }],
+      ],
+      updateRows: [[{ id: 'report-3' }]],
+    });
+
+    await service(harness.db).updateReport('admin-1', 'report-3', {
+      status: 'actioned', action: 'hide_content', resolutionNote: 'این پیام حاوی محتوای آزاردهنده است.',
+    });
+    expect(harness.updateValues[0]).toMatchObject({ table: messages, values: { moderationHiddenByUserId: 'admin-1' } });
+    expect(harness.updateValues[1]).toMatchObject({ table: notifications, values: { body: 'این پیام توسط ناظر مخفی شده است.' } });
+  });
+
+  it('suspends a reported user but protects privileged admin/support accounts', async () => {
+    const harness = transactionHarness({
+      selectRows: [
+        [{ id: 'report-1', targetType: 'user', targetId: 'candidate-1', status: 'open' }],
+        [{ id: 'candidate-1', status: 'active' }],
+        [],
+        [{ isPublic: true }],
+      ],
+      updateRows: [[{ id: 'report-1' }]],
+    });
+
+    await service(harness.db).updateReport('admin-1', 'report-1', {
+      status: 'actioned', action: 'suspend_user', resolutionNote: 'تخلف جدی از مقررات ثبت شد.',
+    });
+    expect(harness.updateValues[0]).toMatchObject({ table: users, values: { status: 'suspended' } });
+    expect(harness.updateValues[1]).toMatchObject({ table: candidateProfiles, values: { isPublic: false } });
+
+    const privileged = transactionHarness({
+      selectRows: [
+        [{ id: 'report-2', targetType: 'user', targetId: 'admin-target', status: 'open' }],
+        [{ id: 'admin-target', status: 'active' }],
+        [{ role: 'admin' }],
+      ],
+    });
+    await expect(service(privileged.db).updateReport('admin-1', 'report-2', {
+      status: 'actioned', action: 'suspend_user', resolutionNote: 'دلیل ثبت‌شده برای تعلیق حساب.',
+    })).rejects.toBeInstanceOf(ConflictException);
+    expect(privileged.update).not.toHaveBeenCalled();
+  });
+
+  it('restores profile visibility when an appeal is accepted', async () => {
+    const harness = transactionHarness({
+      selectRows: [
+        [{ reportId: 'report-1' }],
+        [{ id: 'report-1', targetType: 'profile', targetId: 'candidate-1', status: 'actioned', moderationAction: 'hide_content', moderationPreviousState: { isPublic: true } }],
+        [{ id: 'appeal-1', reportId: 'report-1', appellantUserId: 'candidate-1', status: 'open' }],
+      ],
+    });
+
+    await expect(service(harness.db).reviewAppeal('admin-1', 'appeal-1', {
+      status: 'accepted', decisionNote: 'بررسی مجدد نشان داد گزارش معتبر نبوده است.',
+    })).resolves.toEqual({ id: 'appeal-1', status: 'accepted' });
+    expect(harness.updateValues[0]).toMatchObject({
+      table: candidateProfiles,
+      values: { isPublic: true, moderationHiddenAt: null, moderationHiddenByUserId: null },
+    });
+    expect(harness.updateValues[1]).toMatchObject({ table: reportAppeals, values: { status: 'accepted' } });
+    expect(harness.updateValues[2]).toMatchObject({ table: reports, values: { status: 'appeal_accepted' } });
+  });
+
+  it('revokes every prior refresh session when an appeal restores a suspended account', async () => {
+    const harness = transactionHarness({
+      selectRows: [
+        [{ reportId: 'report-2' }],
+        [{ id: 'report-2', targetType: 'user', targetId: 'candidate-2', status: 'actioned', moderationAction: 'suspend_user', moderationPreviousState: { userStatus: 'active', profileIsPublic: true } }],
+        [{ id: 'appeal-2', reportId: 'report-2', appellantUserId: 'candidate-2', status: 'open' }],
+        [{ status: 'suspended' }],
+      ],
+    });
+
+    await expect(service(harness.db).reviewAppeal('admin-1', 'appeal-2', {
+      status: 'accepted', decisionNote: 'بازبینی انجام شد و تعلیق حساب اشتباه تشخیص داده شد.',
+    })).resolves.toEqual({ id: 'appeal-2', status: 'accepted' });
+
+    expect(harness.updateValues).toEqual(expect.arrayContaining([
+      expect.objectContaining({ table: users, values: { status: 'active', updatedAt: expect.any(Date) } }),
+      expect.objectContaining({ table: refreshSessions, values: { revokedAt: expect.any(Date), replacedBySessionId: null } }),
+    ]));
+  });
+
+  it('does not reactivate an account whose status changed after the moderation action', async () => {
+    const harness = transactionHarness({
+      selectRows: [
+        [{ reportId: 'report-3' }],
+        [{ id: 'report-3', targetType: 'user', targetId: 'candidate-3', status: 'actioned', moderationAction: 'suspend_user', moderationPreviousState: { userStatus: 'active' } }],
+        [{ id: 'appeal-3', reportId: 'report-3', appellantUserId: 'candidate-3', status: 'open' }],
+        [{ status: 'deleted' }],
+      ],
+    });
+
+    await expect(service(harness.db).reviewAppeal('admin-1', 'appeal-3', {
+      status: 'accepted', decisionNote: 'بررسی مجدد انجام شد و نیازمند رسیدگی دستی است.',
+    })).rejects.toBeInstanceOf(ConflictException);
+    expect(harness.updateValues).toHaveLength(0);
   });
 
   it('returns not found for an unknown job without reading company state', async () => {

@@ -1,8 +1,8 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
-import { and, asc, count, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
-import { auditLogs, companies, jobs, privateFiles, reports, users } from '../database/schema.js';
+import { auditLogs, candidateProfiles, companies, companyMembers, jobs, messages, notifications, privateFiles, refreshSessions, reportAppeals, reports, userRoles, users } from '../database/schema.js';
 import { PrivateFilesService } from '../storage/private-files.service.js';
 import type { ReviewJobDto } from './dto/review-job.dto.js';
 import type { ReviewCompanyDto } from './dto/review-company.dto.js';
@@ -218,9 +218,19 @@ export class AdminService {
   async listReports() {
     return this.db.select({
       id: reports.id,
+      targetType: reports.targetType,
+      targetId: reports.targetId,
+      targetLabel: sql<string | null>`CASE
+        WHEN ${reports.targetType} = 'job' THEN (SELECT title FROM jobs WHERE id = ${reports.targetId})
+        WHEN ${reports.targetType} = 'company' THEN (SELECT name FROM companies WHERE id = ${reports.targetId})
+        WHEN ${reports.targetType} IN ('profile', 'user') THEN (SELECT email FROM users WHERE id = ${reports.targetId})
+        WHEN ${reports.targetType} = 'message' THEN (SELECT left(body, 160) FROM messages WHERE id = ${reports.targetId})
+        ELSE NULL END`,
       reason: reports.reason,
       details: reports.details,
       status: reports.status,
+      moderationAction: reports.moderationAction,
+      resolutionNote: reports.resolutionNote,
       createdAt: reports.createdAt,
       reporterEmail: users.email,
       jobTitle: jobs.title,
@@ -233,23 +243,292 @@ export class AdminService {
       .orderBy(asc(reports.createdAt)).limit(100);
   }
 
-  async updateReport(adminId: string, reportId: string, status: 'reviewed' | 'dismissed') {
+  async updateReport(adminId: string, reportId: string, input: {
+    status: 'reviewed' | 'dismissed' | 'actioned';
+    action?: 'hide_content' | 'suspend_user';
+    resolutionNote?: string;
+  }) {
+    const resolutionNote = input.resolutionNote?.normalize('NFKC').trim() || null;
+    if (input.status === 'actioned' && (!input.action || (resolutionNote?.length ?? 0) < 10)) {
+      throw new BadRequestException('برای اقدام اجرایی، نوع اقدام و دلیل ثبت‌شده الزامی است.');
+    }
+    if (input.status !== 'actioned' && input.action) {
+      throw new BadRequestException('نوع اقدام فقط همراه وضعیت actioned مجاز است.');
+    }
+
     return this.db.transaction(async (tx) => {
+      const [report] = await tx.select({
+        id: reports.id,
+        targetType: reports.targetType,
+        targetId: reports.targetId,
+        status: reports.status,
+      }).from(reports).where(eq(reports.id, reportId)).for('update').limit(1);
+      if (!report || report.status !== 'open') throw new NotFoundException('گزارش باز برای بررسی پیدا نشد.');
+
+      let previousState: Record<string, unknown> | null = null;
+      if (input.status === 'actioned' && input.action === 'hide_content') {
+        previousState = await this.hideReportedContent(tx, adminId, report.targetType, report.targetId);
+      } else if (input.status === 'actioned' && input.action === 'suspend_user') {
+        if (report.targetType !== 'user' && report.targetType !== 'profile') {
+          throw new BadRequestException('تعلیق حساب فقط برای گزارش مستقیم حساب یا پروفایل مجاز است.');
+        }
+        const [target] = await tx.select({ id: users.id, status: users.status }).from(users)
+          .where(eq(users.id, report.targetId)).for('update').limit(1);
+        if (!target) throw new NotFoundException('حساب گزارش‌شده پیدا نشد.');
+        if (target.status !== 'active') throw new ConflictException('حساب در وضعیت فعلی قابل تعلیق نیست.');
+        const [privilegedMembership] = await tx.select({ role: userRoles.role }).from(userRoles).where(and(
+          eq(userRoles.userId, report.targetId),
+          inArray(userRoles.role, ['admin', 'support']),
+        )).limit(1);
+        if (privilegedMembership) throw new ConflictException('تعلیق حساب‌های مدیریتی از مسیر گزارش عمومی مجاز نیست.');
+        const [profile] = await tx.select({ isPublic: candidateProfiles.isPublic }).from(candidateProfiles)
+          .where(eq(candidateProfiles.userId, report.targetId)).limit(1);
+        previousState = { userStatus: target.status, profileIsPublic: profile?.isPublic ?? null };
+        const now = new Date();
+        await tx.update(users).set({ status: 'suspended', updatedAt: now }).where(eq(users.id, report.targetId));
+        if (profile) await tx.update(candidateProfiles).set({ isPublic: false, updatedAt: now })
+          .where(eq(candidateProfiles.userId, report.targetId));
+      }
+
+      const now = new Date();
       const [updated] = await tx.update(reports).set({
-        status,
+        status: input.status,
+        moderationAction: input.action ?? null,
+        moderationPreviousState: previousState,
+        resolutionNote,
         reviewedByUserId: adminId,
-        reviewedAt: new Date(),
+        reviewedAt: now,
       }).where(and(eq(reports.id, reportId), eq(reports.status, 'open')))
         .returning({ id: reports.id });
-      if (!updated) throw new NotFoundException('گزارش باز پیدا نشد.');
+      if (!updated) throw new ConflictException('وضعیت گزارش هم‌زمان تغییر کرده است.');
+      if (input.status === 'actioned') {
+        let recipientIds: string[] = [];
+        if (report.targetType === 'job') {
+          const [job] = await tx.select({ userId: jobs.createdByUserId }).from(jobs).where(eq(jobs.id, report.targetId)).limit(1);
+          if (job) recipientIds = [job.userId];
+        } else if (report.targetType === 'company') {
+          const members = await tx.select({ userId: companyMembers.userId }).from(companyMembers)
+            .where(eq(companyMembers.companyId, report.targetId));
+          recipientIds = members.map((member) => member.userId);
+        } else if (report.targetType === 'message') {
+          const [message] = await tx.select({ userId: messages.senderId }).from(messages).where(eq(messages.id, report.targetId)).limit(1);
+          if (message) recipientIds = [message.userId];
+        } else {
+          recipientIds = [report.targetId];
+        }
+        const recipients = [...new Set(recipientIds)].filter((id) => id !== adminId);
+        if (recipients.length) {
+          await tx.insert(notifications).values(recipients.map((userId) => ({
+            userId,
+            type: 'moderation_action_taken',
+            title: 'اقدام نظارتی درباره محتوا یا حساب شما',
+            body: (resolutionNote ?? 'یک اقدام نظارتی درباره محتوای مرتبط با حساب شما ثبت شد.').slice(0, 500),
+            data: { reportId, targetType: report.targetType, targetId: report.targetId, action: input.action },
+          })));
+        }
+      }
+
       await tx.insert(auditLogs).values({
         actorUserId: adminId,
-        action: 'report.' + status,
+        action: input.status === 'actioned' ? 'report.actioned' : 'report.' + input.status,
         entityType: 'report',
         entityId: reportId,
-        metadata: { status },
+        metadata: { status: input.status, action: input.action ?? null, targetType: report.targetType, targetId: report.targetId, resolutionNote, previousState },
       });
-      return { id: reportId, status };
+      return { id: reportId, status: input.status, action: input.action ?? null };
     });
   }
+
+  async listAppeals() {
+    return this.db.select({
+      id: reportAppeals.id,
+      reportId: reportAppeals.reportId,
+      appellantUserId: reportAppeals.appellantUserId,
+      appellantEmail: users.email,
+      reason: reportAppeals.reason,
+      status: reportAppeals.status,
+      createdAt: reportAppeals.createdAt,
+      targetType: reports.targetType,
+      targetId: reports.targetId,
+      targetLabel: sql<string | null>`CASE
+        WHEN ${reports.targetType} = 'job' THEN (SELECT title FROM jobs WHERE id = ${reports.targetId})
+        WHEN ${reports.targetType} = 'company' THEN (SELECT name FROM companies WHERE id = ${reports.targetId})
+        WHEN ${reports.targetType} IN ('profile', 'user') THEN (SELECT email FROM users WHERE id = ${reports.targetId})
+        WHEN ${reports.targetType} = 'message' THEN (SELECT left(body, 160) FROM messages WHERE id = ${reports.targetId})
+        ELSE NULL END`,
+      moderationAction: reports.moderationAction,
+    }).from(reportAppeals)
+      .innerJoin(users, eq(reportAppeals.appellantUserId, users.id))
+      .innerJoin(reports, eq(reportAppeals.reportId, reports.id))
+      .where(eq(reportAppeals.status, 'open'))
+      .orderBy(asc(reportAppeals.createdAt)).limit(100);
+  }
+
+  async reviewAppeal(adminId: string, appealId: string, input: { status: 'accepted' | 'rejected'; decisionNote: string }) {
+    const decisionNote = input.decisionNote.normalize('NFKC').trim();
+    if (decisionNote.length < 10) throw new BadRequestException('دلیل تصمیم باید حداقل ۱۰ نویسه پس از پاک‌سازی داشته باشد.');
+    return this.db.transaction(async (tx) => {
+      const [appealReference] = await tx.select({ reportId: reportAppeals.reportId })
+        .from(reportAppeals).where(eq(reportAppeals.id, appealId)).limit(1);
+      if (!appealReference) throw new NotFoundException('اعتراض پیدا نشد.');
+      const [report] = await tx.select({
+        id: reports.id,
+        targetType: reports.targetType,
+        targetId: reports.targetId,
+        status: reports.status,
+        moderationAction: reports.moderationAction,
+        moderationPreviousState: reports.moderationPreviousState,
+      }).from(reports).where(eq(reports.id, appealReference.reportId)).for('update').limit(1);
+      if (!report || report.status !== 'actioned' || !report.moderationAction) {
+        throw new ConflictException('تصمیم قابل اعتراض دیگر فعال نیست.');
+      }
+      const [appeal] = await tx.select({
+        id: reportAppeals.id,
+        reportId: reportAppeals.reportId,
+        appellantUserId: reportAppeals.appellantUserId,
+        status: reportAppeals.status,
+      }).from(reportAppeals).where(eq(reportAppeals.id, appealId)).for('update').limit(1);
+      if (!appeal || appeal.status !== 'open') throw new NotFoundException('اعتراض باز برای بررسی پیدا نشد.');
+
+      if (input.status === 'accepted') {
+        await this.restoreModeratedTarget(tx, adminId, report.targetType, report.targetId, report.moderationAction, report.moderationPreviousState);
+        if (report.moderationAction === 'suspend_user') {
+          // Do not let pre-suspension sessions regain full access after an appeal restores the account.
+          // The user can sign in again after the appeal decision; all old refresh sessions are revoked atomically.
+          await tx.update(refreshSessions).set({ revokedAt: new Date(), replacedBySessionId: null }).where(and(
+            eq(refreshSessions.userId, report.targetId),
+            isNull(refreshSessions.revokedAt),
+          ));
+        }
+      }
+      const now = new Date();
+      await tx.update(reportAppeals).set({
+        status: input.status,
+        decisionNote,
+        reviewedByUserId: adminId,
+        reviewedAt: now,
+        updatedAt: now,
+      }).where(and(eq(reportAppeals.id, appealId), eq(reportAppeals.status, 'open')));
+      await tx.update(reports).set({
+        status: input.status === 'accepted' ? 'appeal_accepted' : 'appeal_rejected',
+        resolutionNote: input.decisionNote.normalize('NFKC').trim(),
+        reviewedByUserId: adminId,
+        reviewedAt: now,
+      }).where(eq(reports.id, report.id));
+      await tx.insert(auditLogs).values({
+        actorUserId: adminId,
+        action: 'report.appeal_' + input.status,
+        entityType: 'report_appeal',
+        entityId: appealId,
+        metadata: { reportId: report.id, status: input.status, decisionNote },
+      });
+      await tx.insert(notifications).values({
+        userId: appeal.appellantUserId,
+        type: 'moderation_appeal_decided',
+        title: input.status === 'accepted' ? 'اعتراض شما پذیرفته شد' : 'اعتراض شما رد شد',
+        body: decisionNote.slice(0, 500),
+        data: { appealId, reportId: report.id, status: input.status },
+      });
+      return { id: appealId, status: input.status };
+    });
+  }
+
+  private async hideReportedContent(tx: Parameters<KarbanDatabase['transaction']>[0] extends (tx: infer T) => unknown ? T : never, adminId: string, targetType: string, targetId: string): Promise<Record<string, unknown>> {
+    const now = new Date();
+    if (targetType === 'job') {
+      const [job] = await tx.select({ status: jobs.status }).from(jobs).where(eq(jobs.id, targetId)).for('update').limit(1);
+      if (!job) throw new NotFoundException('آگهی گزارش‌شده پیدا نشد.');
+      if (job.status === 'rejected') throw new ConflictException('آگهی از قبل در وضعیت ردشده است.');
+      await tx.update(jobs).set({ status: 'rejected', updatedAt: now }).where(eq(jobs.id, targetId));
+      return { status: job.status };
+    }
+    if (targetType === 'company') {
+      const [company] = await tx.select({ verificationStatus: companies.verificationStatus, verifiedAt: companies.verifiedAt })
+        .from(companies).where(eq(companies.id, targetId)).for('update').limit(1);
+      if (!company) throw new NotFoundException('شرکت گزارش‌شده پیدا نشد.');
+      if (company.verificationStatus === 'rejected') throw new ConflictException('شرکت از قبل رد شده است.');
+      await tx.update(companies).set({ verificationStatus: 'rejected', verifiedAt: null, updatedAt: now }).where(eq(companies.id, targetId));
+      return { verificationStatus: company.verificationStatus, verifiedAt: company.verifiedAt?.toISOString() ?? null };
+    }
+    if (targetType === 'profile') {
+      const [profile] = await tx.select({ isPublic: candidateProfiles.isPublic, moderationHiddenAt: candidateProfiles.moderationHiddenAt, moderationHiddenByUserId: candidateProfiles.moderationHiddenByUserId }).from(candidateProfiles)
+        .where(eq(candidateProfiles.userId, targetId)).for('update').limit(1);
+      if (!profile) throw new NotFoundException('پروفایل گزارش‌شده پیدا نشد.');
+      if (!profile.isPublic) throw new ConflictException('پروفایل از قبل عمومی نیست.');
+      await tx.update(candidateProfiles).set({ isPublic: false, moderationHiddenAt: now, moderationHiddenByUserId: adminId, updatedAt: now }).where(eq(candidateProfiles.userId, targetId));
+      return { isPublic: profile.isPublic, moderationHiddenAt: profile.moderationHiddenAt?.toISOString() ?? null, moderationHiddenByUserId: profile.moderationHiddenByUserId };
+    }
+    if (targetType === 'message') {
+      const [message] = await tx.select({ moderationHiddenAt: messages.moderationHiddenAt })
+        .from(messages).where(eq(messages.id, targetId)).for('update').limit(1);
+      if (!message) throw new NotFoundException('پیام گزارش‌شده پیدا نشد.');
+      if (message.moderationHiddenAt) throw new ConflictException('پیام از قبل مخفی شده است.');
+      await tx.update(messages).set({ moderationHiddenAt: now, moderationHiddenByUserId: adminId })
+        .where(eq(messages.id, targetId));
+      await tx.update(notifications).set({ body: 'این پیام توسط ناظر مخفی شده است.' }).where(and(
+        eq(notifications.type, 'new_message'),
+        sql`${notifications.data}->>'messageId' = ${targetId}`,
+      ));
+      return { moderationHiddenAt: null, moderationHiddenByUserId: null };
+    }
+    throw new BadRequestException('این نوع هدف با اقدام مخفی‌سازی پشتیبانی نمی‌شود.');
+  }
+
+  private async restoreModeratedTarget(
+    tx: Parameters<KarbanDatabase['transaction']>[0] extends (tx: infer T) => unknown ? T : never,
+    _adminId: string,
+    targetType: string,
+    targetId: string,
+    action: string,
+    previousState: Record<string, unknown> | null,
+  ): Promise<void> {
+    if (!previousState) throw new ConflictException('اطلاعات وضعیت قبلی برای بازگردانی موجود نیست.');
+    const now = new Date();
+    if (action === 'suspend_user') {
+      if (targetType !== 'user' && targetType !== 'profile') throw new BadRequestException('نوع هدف تعلیق معتبر نیست.');
+      const previousStatus = previousState.userStatus;
+      if (typeof previousStatus !== 'string') throw new ConflictException('وضعیت قبلی حساب ثبت نشده است.');
+      const [currentUser] = await tx.select({ status: users.status }).from(users)
+        .where(eq(users.id, targetId)).for('update').limit(1);
+      if (!currentUser) throw new NotFoundException('حساب موردنظر برای بازگردانی پیدا نشد.');
+      if (currentUser.status !== 'suspended') throw new ConflictException('وضعیت حساب پس از اقدام نظارتی تغییر کرده است؛ بازگردانی خودکار امن نیست.');
+      await tx.update(users).set({ status: previousStatus as typeof users.$inferSelect.status, updatedAt: now }).where(eq(users.id, targetId));
+      if (typeof previousState.profileIsPublic === 'boolean') {
+        await tx.update(candidateProfiles).set({ isPublic: previousState.profileIsPublic, updatedAt: now })
+          .where(eq(candidateProfiles.userId, targetId));
+      }
+      return;
+    }
+    if (action !== 'hide_content') throw new ConflictException('نوع اقدام قبلی قابل بازگردانی نیست.');
+    if (targetType === 'job') {
+      if (typeof previousState.status !== 'string') throw new ConflictException('وضعیت قبلی آگهی ثبت نشده است.');
+      const [job] = await tx.select({ expiresAt: jobs.expiresAt }).from(jobs).where(eq(jobs.id, targetId)).for('update').limit(1);
+      if (!job) throw new NotFoundException('آگهی پیدا نشد.');
+      let status = previousState.status as typeof jobs.$inferSelect.status;
+      if (status === 'published' && job.expiresAt && job.expiresAt.getTime() <= now.getTime()) status = 'expired';
+      await tx.update(jobs).set({ status, updatedAt: now }).where(eq(jobs.id, targetId));
+      return;
+    }
+    if (targetType === 'company') {
+      if (typeof previousState.verificationStatus !== 'string') throw new ConflictException('وضعیت قبلی شرکت ثبت نشده است.');
+      const verifiedAt = typeof previousState.verifiedAt === 'string' ? new Date(previousState.verifiedAt) : null;
+      await tx.update(companies).set({
+        verificationStatus: previousState.verificationStatus as typeof companies.$inferSelect.verificationStatus,
+        verifiedAt: verifiedAt && Number.isFinite(verifiedAt.getTime()) ? verifiedAt : null,
+        updatedAt: now,
+      }).where(eq(companies.id, targetId));
+      return;
+    }
+    if (targetType === 'profile') {
+      if (typeof previousState.isPublic !== 'boolean') throw new ConflictException('وضعیت قبلی پروفایل ثبت نشده است.');
+      await tx.update(candidateProfiles).set({ isPublic: previousState.isPublic, moderationHiddenAt: null, moderationHiddenByUserId: null, updatedAt: now }).where(eq(candidateProfiles.userId, targetId));
+      return;
+    }
+    if (targetType === 'message') {
+      await tx.update(messages).set({ moderationHiddenAt: null, moderationHiddenByUserId: null }).where(eq(messages.id, targetId));
+      return;
+    }
+    throw new BadRequestException('نوع هدف برای بازگردانی پشتیبانی نمی‌شود.');
+  }
+
 }

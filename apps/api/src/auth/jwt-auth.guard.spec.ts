@@ -1,5 +1,6 @@
 import { UnauthorizedException, type ExecutionContext } from '@nestjs/common';
 import type { JwtService } from '@nestjs/jwt';
+import type { Reflector } from '@nestjs/core';
 import type { AuthenticatedUser } from './current-user.decorator.js';
 import { JwtAuthGuard } from './jwt-auth.guard.js';
 import type { AuthService } from './auth.service.js';
@@ -9,6 +10,8 @@ function context(request: { headers: Record<string, string>; user?: Authenticate
     switchToHttp: () => ({
       getRequest: () => request,
     }),
+    getHandler: () => ({}),
+    getClass: () => ({}),
   } as unknown as ExecutionContext;
 }
 
@@ -32,7 +35,7 @@ describe('JwtAuthGuard session binding', () => {
       getUser: vi.fn(async () => currentUser),
       assertAccessSession: vi.fn(async () => undefined),
     };
-    const guard = new JwtAuthGuard(jwt as unknown as JwtService, auth as unknown as AuthService);
+    const guard = new JwtAuthGuard(jwt as unknown as JwtService, auth as unknown as AuthService, { getAllAndOverride: vi.fn(() => false) } as unknown as Reflector);
 
     await expect(guard.canActivate(context({
       headers: { authorization: 'Bearer token' },
@@ -49,7 +52,7 @@ describe('JwtAuthGuard session binding', () => {
       assertAccessSession: vi.fn(async () => undefined),
     };
     const request = { headers: { authorization: 'Bearer token' } };
-    const guard = new JwtAuthGuard(jwt as unknown as JwtService, auth as unknown as AuthService);
+    const guard = new JwtAuthGuard(jwt as unknown as JwtService, auth as unknown as AuthService, { getAllAndOverride: vi.fn(() => false) } as unknown as Reflector);
 
     await expect(guard.canActivate(context(request))).resolves.toBe(true);
 
@@ -59,13 +62,28 @@ describe('JwtAuthGuard session binding', () => {
     expect(request.user?.sessionId).toBe('session-1');
   });
 
+  it('allows a suspended account only when the route explicitly opts into appeal access', async () => {
+    const jwt = { verifyAsync: vi.fn(async () => payload) };
+    const auth = {
+      getUser: vi.fn(async () => currentUser),
+      assertAccessSession: vi.fn(async () => undefined),
+    };
+    const reflector = { getAllAndOverride: vi.fn(() => true) };
+    const request = { headers: { authorization: 'Bearer token' } };
+    const guard = new JwtAuthGuard(jwt as unknown as JwtService, auth as unknown as AuthService, reflector as unknown as Reflector);
+
+    await expect(guard.canActivate(context(request))).resolves.toBe(true);
+    expect(auth.getUser).toHaveBeenCalledWith('user-1', 'candidate', true);
+    expect(auth.assertAccessSession).toHaveBeenCalledWith('user-1', 'session-1', 'candidate');
+  });
+
   it('rejects access tokens whose session has been revoked or switched to another role', async () => {
     const jwt = { verifyAsync: vi.fn(async () => payload) };
     const auth = {
       getUser: vi.fn(async () => currentUser),
       assertAccessSession: vi.fn(async () => { throw new UnauthorizedException(); }),
     };
-    const guard = new JwtAuthGuard(jwt as unknown as JwtService, auth as unknown as AuthService);
+    const guard = new JwtAuthGuard(jwt as unknown as JwtService, auth as unknown as AuthService, { getAllAndOverride: vi.fn(() => false) } as unknown as Reflector);
 
     await expect(guard.canActivate(context({
       headers: { authorization: 'Bearer token' },
@@ -78,7 +96,7 @@ describe('JwtAuthGuard session binding', () => {
       getUser: vi.fn(),
       assertAccessSession: vi.fn(),
     };
-    const guard = new JwtAuthGuard(jwt as unknown as JwtService, auth as unknown as AuthService);
+    const guard = new JwtAuthGuard(jwt as unknown as JwtService, auth as unknown as AuthService, { getAllAndOverride: vi.fn(() => false) } as unknown as Reflector);
 
     await expect(guard.canActivate(context({ headers: {} })))
       .rejects.toBeInstanceOf(UnauthorizedException);

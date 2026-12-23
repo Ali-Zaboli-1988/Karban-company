@@ -30,7 +30,7 @@ type UserRecord = {
   phone: string | null;
   passwordHash: string;
   role: 'admin' | 'support' | 'candidate' | 'employer';
-  status: 'active';
+  status: 'active' | 'suspended';
   emailVerifiedAt: Date;
   lastLoginAt?: Date;
 };
@@ -452,6 +452,37 @@ describe('AuthService privileged MFA flow', () => {
 
     await expect(service(harness.db).assertAccessSession('admin-1', 'mfa-session', 'admin'))
       .resolves.toBeUndefined();
+  });
+
+  it('allows a suspended user to rotate a session for the appeal-only route', async () => {
+    const rawToken = 'suspended-user-refresh-token';
+    const suspendedUser: UserRecord = {
+      id: 'candidate-suspended',
+      email: 'candidate@example.test',
+      phone: null,
+      passwordHash,
+      role: 'candidate',
+      status: 'suspended',
+      emailVerifiedAt: new Date(),
+    };
+    const harness = createHarness({
+      user: suspendedUser,
+      roles: [{ role: 'candidate' }],
+      sessions: [{
+        id: 'suspended-session',
+        userId: 'candidate-suspended',
+        activeRole: 'candidate',
+        tokenHash: createHash('sha256').update(rawToken).digest('hex'),
+        expiresAt: new Date(Date.now() + 60_000),
+        revokedAt: null,
+      }],
+    });
+
+    await expect(service(harness.db).refresh(rawToken, {})).resolves.toMatchObject({
+      accessToken: 'signed-access-token',
+      refreshToken: expect.any(String),
+    });
+    expect(harness.state.sessions).toHaveLength(2);
   });
 
   it('revokes and rejects an old privileged refresh session without MFA verification', async () => {

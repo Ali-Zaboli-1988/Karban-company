@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
 import { DATABASE, type KarbanDatabase } from '../database/database.module.js';
@@ -39,30 +39,37 @@ export class CandidatesService {
   }
 
   async updateProfile(userId: string, input: UpdateProfileDto) {
-    const [current] = await this.db.select({
-      expectedSalaryMinRial: candidateProfiles.expectedSalaryMinRial,
-      expectedSalaryMaxRial: candidateProfiles.expectedSalaryMaxRial,
-    }).from(candidateProfiles).where(eq(candidateProfiles.userId, userId)).limit(1);
-    if (!current) throw new NotFoundException('پروفایل کارجو پیدا نشد.');
-    const nextMin = input.expectedSalaryMinRial !== undefined ? input.expectedSalaryMinRial : current.expectedSalaryMinRial;
-    const nextMax = input.expectedSalaryMaxRial !== undefined ? input.expectedSalaryMaxRial : current.expectedSalaryMaxRial;
-    if (nextMin !== null && nextMax !== null && nextMax < nextMin) {
-      throw new BadRequestException('حداکثر حقوق نمی‌تواند کمتر از حداقل حقوق باشد.');
-    }
-    const [updated] = await this.db.update(candidateProfiles).set({
-      ...(input.fullName !== undefined ? { fullName: input.fullName.trim() } : {}),
-      ...(input.headline !== undefined ? { headline: input.headline.trim() } : {}),
-      ...(input.bio !== undefined ? { bio: input.bio.trim() } : {}),
-      ...(input.city !== undefined ? { city: input.city.trim() } : {}),
-      ...(input.province !== undefined ? { province: input.province.trim() } : {}),
-      ...(input.experienceYears !== undefined ? { experienceYears: input.experienceYears } : {}),
-      ...(input.isPublic !== undefined ? { isPublic: input.isPublic } : {}),
-      ...(input.shareResumeWithEmployers !== undefined ? { shareResumeWithEmployers: input.shareResumeWithEmployers } : {}),
-      ...(input.expectedSalaryMinRial !== undefined ? { expectedSalaryMinRial: input.expectedSalaryMinRial } : {}),
-      ...(input.expectedSalaryMaxRial !== undefined ? { expectedSalaryMaxRial: input.expectedSalaryMaxRial } : {}),
-      updatedAt: new Date(),
-    }).where(eq(candidateProfiles.userId, userId)).returning({ userId: candidateProfiles.userId });
-    if (!updated) throw new NotFoundException('پروفایل کارجو پیدا نشد.');
+    await this.db.transaction(async (tx) => {
+      // Serialize profile edits with moderation actions so a concurrent update cannot republish hidden content.
+      const [current] = await tx.select({
+        expectedSalaryMinRial: candidateProfiles.expectedSalaryMinRial,
+        expectedSalaryMaxRial: candidateProfiles.expectedSalaryMaxRial,
+        moderationHiddenAt: candidateProfiles.moderationHiddenAt,
+      }).from(candidateProfiles).where(eq(candidateProfiles.userId, userId)).for('update').limit(1);
+      if (!current) throw new NotFoundException('پروفایل کارجو پیدا نشد.');
+      if (input.isPublic === true && current.moderationHiddenAt) {
+        throw new ConflictException('نمایش عمومی پروفایل به‌دلیل بررسی نظارتی محدود شده است؛ برای اعتراض از مسیر گزارش‌ها اقدام کنید.');
+      }
+      const nextMin = input.expectedSalaryMinRial !== undefined ? input.expectedSalaryMinRial : current.expectedSalaryMinRial;
+      const nextMax = input.expectedSalaryMaxRial !== undefined ? input.expectedSalaryMaxRial : current.expectedSalaryMaxRial;
+      if (nextMin !== null && nextMax !== null && nextMax < nextMin) {
+        throw new BadRequestException('حداکثر حقوق نمی‌تواند کمتر از حداقل حقوق باشد.');
+      }
+      const [updated] = await tx.update(candidateProfiles).set({
+        ...(input.fullName !== undefined ? { fullName: input.fullName.trim() } : {}),
+        ...(input.headline !== undefined ? { headline: input.headline.trim() } : {}),
+        ...(input.bio !== undefined ? { bio: input.bio.trim() } : {}),
+        ...(input.city !== undefined ? { city: input.city.trim() } : {}),
+        ...(input.province !== undefined ? { province: input.province.trim() } : {}),
+        ...(input.experienceYears !== undefined ? { experienceYears: input.experienceYears } : {}),
+        ...(input.isPublic !== undefined ? { isPublic: input.isPublic } : {}),
+        ...(input.shareResumeWithEmployers !== undefined ? { shareResumeWithEmployers: input.shareResumeWithEmployers } : {}),
+        ...(input.expectedSalaryMinRial !== undefined ? { expectedSalaryMinRial: input.expectedSalaryMinRial } : {}),
+        ...(input.expectedSalaryMaxRial !== undefined ? { expectedSalaryMaxRial: input.expectedSalaryMaxRial } : {}),
+        updatedAt: new Date(),
+      }).where(eq(candidateProfiles.userId, userId)).returning({ userId: candidateProfiles.userId });
+      if (!updated) throw new NotFoundException('پروفایل کارجو پیدا نشد.');
+    });
     return this.getProfile(userId);
   }
 

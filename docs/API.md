@@ -109,7 +109,11 @@ submitted → viewed → shortlisted → interview → offered → hired
 - GET /skills?q=&categoryId=
 - GET /notifications
 - PATCH /notifications/:id/read
-- POST /reports — دقیقاً یکی از jobId یا companyId
+- POST /reports — هدف polymorphic با `targetType` و `targetId` برای job/company/profile/message/user؛ ورودی قدیمی `jobId` یا `companyId` نیز برای سازگاری پذیرفته می‌شود. گزارش‌دهنده نمی‌تواند محتوای متعلق به خود را گزارش کند و گزارش باز تکراری برای همان هدف رد می‌شود.
+- GET /reports/appealable/me — فهرست تصمیم‌های اجرایی مربوط به محتوای/حساب خود کاربر
+- GET /reports/:id/appeals/me — مشاهده اعتراض ثبت‌شده توسط حساب جاری
+- POST /reports/:id/appeals — ثبت اعتراض با دلیل ۱۰ تا ۲۰۰۰ نویسه؛ فقط مالک هدف یا عضو مجاز شرکت
+
 - POST /support/tickets
 - GET /support/tickets/me
 - GET /support/tickets/:id/messages — فقط مالک تیکت؛ ۲۰۰ پیام اخیر
@@ -128,8 +132,10 @@ submitted → viewed → shortlisted → interview → offered → hired
 - PATCH /admin/jobs/:id/review — { action: approve | reject, reason? }
 - GET /admin/companies/pending
 - PATCH /admin/companies/:id/review — { status: verified | rejected, note? }
-- GET /admin/reports
-- PATCH /admin/reports/:id — { status: reviewed | dismissed }
+- GET /admin/reports — گزارش‌های باز با نوع و هدف polymorphic
+- PATCH /admin/reports/:id — `{ status: reviewed | dismissed | actioned, action?: hide_content | suspend_user, resolutionNote? }`; اقدام اجرایی به دلیل حداقل ۱۰ نویسه نیاز دارد و در همان تراکنش target، notification و audit به‌روزرسانی می‌شوند.
+- GET /admin/appeals — صف اعتراض‌های باز
+- PATCH /admin/appeals/:id — `{ status: accepted | rejected, decisionNote }`; پذیرش، وضعیت قبلی را تا حد مجاز بازمی‌گرداند و در صورت رفع تعلیق حساب، تمام refresh sessionهای قبلی را باطل می‌کند.
 - GET /admin/support/tickets — حداکثر ۱۰۰ تیکت فعال؛ support فقط تیکت‌های بدون مسئول یا تخصیص‌یافته به خودش را می‌بیند، admin همه را
 - GET /admin/support/tickets/:id/messages — تاریخچه؛ support فقط تیکت‌های مجاز خودش/صف را می‌بیند، admin همه را
 - POST /admin/support/tickets/:id/claim — تخصیص به خود؛ فقط admin می‌تواند تخصیص همکار دیگر را جابه‌جا کند
@@ -171,3 +177,10 @@ submitted → viewed → shortlisted → interview → offered → hired
 - PATCH /employer/appointments/:id/complete — تکمیل پس از پایان مدت جلسه
 
 زمان‌بندی بین ۳۰ دقیقه تا ۹۰ روز آینده، مدت ۱۵ تا ۱۸۰ دقیقه و لینک جلسه فقط HTTPS است. قفل ردیف کارجو/شرکت و بررسی بازه زمانی از تداخل مصاحبه‌ها جلوگیری می‌کند؛ رد/لغو/تکمیل، امکان برنامه‌ریزی مجدد را باز می‌کند.
+
+
+### Moderation and appeals
+
+گزارش پیام فقط برای عضو همان گفت‌وگو و درباره پیام شخص دیگر مجاز است. گزارش پروفایل فقط برای پروفایل عمومی و گزارش آگهی فقط برای آگهی منتشرشده پذیرفته می‌شود. اقدام `hide_content` آگهی/شرکت/پروفایل/پیام را از مسیر مربوط خارج یا مخفی می‌کند؛ `suspend_user` فقط برای گزارش مستقیم حساب یا پروفایل مجاز است و حساب‌های admin/support از این مسیر قابل تعلیق نیستند. پیام مخفی‌شده برای اعضای گفت‌وگو با متن جایگزین نمایش داده می‌شود.
+
+کاربر تعلیق‌شده فقط از مسیرهای دارای مجوز اعتراض می‌تواند وضعیت و اعتراض خود را پیگیری کند. پذیرش اعتراض وضعیت ذخیره‌شده پیش از اقدام را بازمی‌گرداند؛ برای تعلیق حساب، نشست‌های قبلی باطل می‌شوند و کاربر باید دوباره وارد شود.

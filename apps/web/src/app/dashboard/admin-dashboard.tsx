@@ -20,7 +20,8 @@ type PendingCompany = {
   industry: string | null; sizeRange: string | null; city: string | null; province: string | null; createdAt: string; verificationDocumentCount: number;
 };
 type CompanyDocument = { id: string; originalFilename: string; contentType: string; sizeBytes: number; status: string; scanStatus: string; createdAt: string; ownerUserId: string };
-type AdminReport = { id: string; reason: string; details: string | null; reporterEmail: string; jobTitle: string | null; companyName: string | null; createdAt: string };
+type AdminReport = { id: string; targetType: string; targetId: string; targetLabel: string | null; reason: string; details: string | null; reporterEmail: string; jobTitle: string | null; companyName: string | null; createdAt: string; moderationAction: string | null; resolutionNote: string | null };
+type AdminAppeal = { id: string; reportId: string; appellantUserId: string; appellantEmail: string; reason: string; status: string; createdAt: string; targetType: string; targetId: string; targetLabel: string | null; moderationAction: string | null };
 
 export function AdminDashboard({ token, userId }: { token: string; userId: string }) {
   const headers = useMemo(() => ({ Authorization: "Bearer " + token, "Content-Type": "application/json" }), [token]);
@@ -28,6 +29,7 @@ export function AdminDashboard({ token, userId }: { token: string; userId: strin
   const [jobs, setJobs] = useState<PendingJob[]>([]);
   const [companies, setCompanies] = useState<PendingCompany[]>([]);
   const [reports, setReports] = useState<AdminReport[]>([]);
+  const [appeals, setAppeals] = useState<AdminAppeal[]>([]);
   const [companyDocuments, setCompanyDocuments] = useState<Record<string, CompanyDocument[]>>({});
   const [documentsBusyId, setDocumentsBusyId] = useState("");
   const [error, setError] = useState("");
@@ -35,21 +37,25 @@ export function AdminDashboard({ token, userId }: { token: string; userId: strin
   const [busyId, setBusyId] = useState("");
   const [companyNotes, setCompanyNotes] = useState<Record<string, string>>({});
   const [jobReasons, setJobReasons] = useState<Record<string, string>>({});
+  const [reportNotes, setReportNotes] = useState<Record<string, string>>({});
+  const [appealNotes, setAppealNotes] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
-    const [summaryRes, jobsRes, companiesRes, reportsRes] = await Promise.all([
+    const [summaryRes, jobsRes, companiesRes, reportsRes, appealsRes] = await Promise.all([
       fetch(API + "/admin/overview", { headers }),
       fetch(API + "/admin/jobs/pending", { headers }),
       fetch(API + "/admin/companies/pending", { headers }),
       fetch(API + "/admin/reports", { headers }),
+      fetch(API + "/admin/appeals", { headers }),
     ]);
-    for (const response of [summaryRes, jobsRes, companiesRes, reportsRes]) {
+    for (const response of [summaryRes, jobsRes, companiesRes, reportsRes, appealsRes]) {
       if (!response.ok) throw new Error("دریافت اطلاعات پنل مدیریت ناموفق بود.");
     }
     setSummary(await summaryRes.json() as Summary);
     setJobs(await jobsRes.json() as PendingJob[]);
     setCompanies(await companiesRes.json() as PendingCompany[]);
     setReports(await reportsRes.json() as AdminReport[]);
+    setAppeals(await appealsRes.json() as AdminAppeal[]);
   }, [headers]);
 
   useEffect(() => { void Promise.resolve().then(load).catch((cause) => setError(cause instanceof Error ? cause.message : "خطا در بارگذاری.")); }, [load]);
@@ -113,16 +119,39 @@ export function AdminDashboard({ token, userId }: { token: string; userId: strin
     finally { setBusyId(""); }
   }
 
-  async function reviewReport(id: string, status: "reviewed" | "dismissed") {
+  async function reviewReport(id: string, status: "reviewed" | "dismissed" | "actioned", action?: "hide_content" | "suspend_user") {
+    const resolutionNote = reportNotes[id]?.trim() ?? "";
+    if (status === "actioned" && resolutionNote.length < 10) { setError("برای اقدام نظارتی، دلیل حداقل ۱۰ کاراکتری وارد کنید."); return; }
     setBusyId(id); setError(""); setMessage("");
     try {
-      const response = await fetch(API + "/admin/reports/" + id, { method: "PATCH", headers, body: JSON.stringify({ status }) });
+      const response = await fetch(API + "/admin/reports/" + id, {
+        method: "PATCH", headers,
+        body: JSON.stringify({ status, action, resolutionNote: resolutionNote || undefined }),
+      });
       const data = await response.json() as { message?: string };
       if (!response.ok) throw new Error(data.message ?? "رسیدگی به گزارش ناموفق بود.");
-      setMessage("گزارش رسیدگی شد."); await load();
+      setMessage(status === "actioned" ? "اقدام نظارتی ثبت شد و امکان اعتراض برای مالک محتوا فراهم شد." : "گزارش رسیدگی شد.");
+      await load();
     } catch (cause) { setError(cause instanceof Error ? cause.message : "خطا."); }
     finally { setBusyId(""); }
   }
+
+  async function reviewAppeal(id: string, status: "accepted" | "rejected") {
+    const decisionNote = appealNotes[id]?.trim() ?? "";
+    if (decisionNote.length < 10) { setError("برای تصمیم اعتراض، توضیح حداقل ۱۰ کاراکتری وارد کنید."); return; }
+    setBusyId(id); setError(""); setMessage("");
+    try {
+      const response = await fetch(API + "/admin/appeals/" + id, {
+        method: "PATCH", headers, body: JSON.stringify({ status, decisionNote }),
+      });
+      const data = await response.json() as { message?: string };
+      if (!response.ok) throw new Error(data.message ?? "بررسی اعتراض ناموفق بود.");
+      setMessage(status === "accepted" ? "اعتراض پذیرفته شد و وضعیت قبلی تا حد مجاز بازگردانده شد." : "اعتراض رد شد.");
+      await load();
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "خطا."); }
+    finally { setBusyId(""); }
+  }
+
 
 
   return <section className="container py-10">
@@ -145,7 +174,32 @@ export function AdminDashboard({ token, userId }: { token: string; userId: strin
     </section>
     <section className="mt-8 rounded-2xl border border-[#e5edeb] bg-white p-6">
       <div className="flex items-center justify-between"><h2 className="text-lg font-extrabold">گزارش‌های تخلف</h2><span className="text-xs text-[#819096]">{reports.length} مورد</span></div>
-      <div className="mt-4 space-y-3">{reports.map((report) => <article key={report.id} className="rounded-xl bg-[#f7faf9] p-4"><div className="font-bold">{report.jobTitle ?? report.companyName ?? "گزارش محتوا"}</div><div className="mt-1 text-xs text-[#647780]">گزارش‌دهنده: {report.reporterEmail} · نوع: {report.reason}</div>{report.details && <p className="mt-2 text-sm leading-7 text-[#526970]">{report.details}</p>}<div className="mt-3 flex gap-2"><button disabled={!!busyId} onClick={() => reviewReport(report.id, "reviewed")} className="btn btn-primary !px-3 !py-2 !text-xs">رسیدگی شد</button><button disabled={!!busyId} onClick={() => reviewReport(report.id, "dismissed")} className="btn btn-quiet !px-3 !py-2 !text-xs">رد گزارش</button></div></article>)}{reports.length === 0 && <p className="text-sm text-[#819096]">گزارش بازی برای بررسی وجود ندارد.</p>}</div>
+      <div className="mt-4 space-y-3">{reports.map((report) => {
+        const targetLabels: Record<string, string> = { job: "آگهی", company: "شرکت", profile: "پروفایل کارجو", message: "پیام", user: "حساب کاربری" };
+        const reasonLabels: Record<string, string> = { fake_job: "آگهی جعلی", discrimination: "تبعیض", payment_request: "درخواست وجه", misleading: "اطلاعات گمراه‌کننده", harassment: "آزار و رفتار نامناسب", spam: "هرزنامه", privacy: "نقض حریم خصوصی", impersonation: "جعل هویت", other: "سایر" };
+        return <article key={report.id} className="rounded-xl bg-[#f7faf9] p-4">
+          <div className="font-bold">{targetLabels[report.targetType] ?? report.targetType}: {report.targetLabel ?? report.jobTitle ?? report.companyName ?? report.targetId}</div>
+          <div className="mt-1 text-xs text-[#647780]">گزارش‌دهنده: {report.reporterEmail} · دلیل: {reasonLabels[report.reason] ?? report.reason} · {new Date(report.createdAt).toLocaleString("fa-IR")}</div>
+          {report.details && <p className="mt-2 text-sm leading-7 text-[#526970]">{report.details}</p>}
+          <textarea value={reportNotes[report.id] ?? ""} onChange={(event) => setReportNotes((current) => ({ ...current, [report.id]: event.target.value }))} maxLength={2000} rows={2} placeholder="دلیل تصمیم و مستندات بررسی (برای اقدام حداقل ۱۰ نویسه)" className="mt-3 w-full rounded-lg border border-[#dfe9e5] bg-white px-3 py-2 text-xs" />
+          <div className="mt-3 flex flex-wrap gap-2">
+            {report.targetType !== "user" && <button disabled={!!busyId} onClick={() => void reviewReport(report.id, "actioned", "hide_content")} className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">مخفی‌سازی محتوا</button>}
+            {(report.targetType === "user" || report.targetType === "profile") && <button disabled={!!busyId} onClick={() => void reviewReport(report.id, "actioned", "suspend_user")} className="rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">تعلیق حساب</button>}
+            <button disabled={!!busyId} onClick={() => void reviewReport(report.id, "reviewed")} className="btn btn-primary !px-3 !py-2 !text-xs">بررسی بدون اقدام</button>
+            <button disabled={!!busyId} onClick={() => void reviewReport(report.id, "dismissed")} className="btn btn-quiet !px-3 !py-2 !text-xs">رد گزارش</button>
+          </div>
+        </article>;
+      })}{reports.length === 0 && <p className="text-sm text-[#819096]">گزارش بازی برای بررسی وجود ندارد.</p>}</div>
+    </section>
+    <section className="mt-8 rounded-2xl border border-[#e5edeb] bg-white p-6">
+      <div className="flex items-center justify-between"><h2 className="text-lg font-extrabold">اعتراض‌های نظارتی</h2><span className="text-xs text-[#819096]">{appeals.length} مورد باز</span></div>
+      <div className="mt-4 space-y-3">{appeals.map((appeal) => <article key={appeal.id} className="rounded-xl bg-[#f7faf9] p-4">
+        <div className="font-bold">{appeal.targetType}: {appeal.targetLabel ?? appeal.targetId}</div>
+        <div className="mt-1 text-xs text-[#647780]">معترض: {appeal.appellantEmail} · نوع اقدام: {appeal.moderationAction ?? "نامشخص"}</div>
+        <p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-[#526970]">{appeal.reason}</p>
+        <textarea value={appealNotes[appeal.id] ?? ""} onChange={(event) => setAppealNotes((current) => ({ ...current, [appeal.id]: event.target.value }))} maxLength={2000} rows={2} placeholder="دلیل تصمیم درباره اعتراض (حداقل ۱۰ نویسه)" className="mt-3 w-full rounded-lg border border-[#dfe9e5] bg-white px-3 py-2 text-xs" />
+        <div className="mt-3 flex flex-wrap gap-2"><button disabled={!!busyId} onClick={() => void reviewAppeal(appeal.id, "accepted")} className="btn btn-primary !px-3 !py-2 !text-xs">پذیرش اعتراض و بازگردانی</button><button disabled={!!busyId} onClick={() => void reviewAppeal(appeal.id, "rejected")} className="btn btn-quiet !px-3 !py-2 !text-xs">رد اعتراض</button></div>
+      </article>)}{appeals.length === 0 && <p className="text-sm text-[#819096]">اعتراض بازی برای بررسی وجود ندارد.</p>}</div>
     </section>
 
   </section>;

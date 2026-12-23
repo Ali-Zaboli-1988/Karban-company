@@ -14,6 +14,7 @@ import { MfaVerifyDto } from './dto/mfa-verify.dto.js';
 import { JwtAuthGuard } from './jwt-auth.guard.js';
 import { CurrentUser, type AuthenticatedUser } from './current-user.decorator.js';
 import { Throttle } from '@nestjs/throttler';
+import { AllowSuspended } from './allow-suspended.decorator.js';
 
 @Controller('auth')
 export class AuthController {
@@ -146,6 +147,14 @@ export class AuthController {
   async logout(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
     await this.auth.logout(request.cookies?.[REFRESH_COOKIE] as string | undefined);
     response.clearCookie(REFRESH_COOKIE, this.cookieOptions());
+  }
+
+  @Get('appeal-me')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @UseGuards(JwtAuthGuard)
+  @AllowSuspended()
+  appealMe(@CurrentUser() user: AuthenticatedUser) {
+    return this.auth.getUser(user.id, user.role, true);
   }
 
   @Get('me')
