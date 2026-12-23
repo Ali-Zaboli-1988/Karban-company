@@ -80,6 +80,25 @@ describe('EmailService SMTP transport security', () => {
 });
 
 
+describe('EmailService company invitations', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    transportMocks.createTransport.mockReturnValue({ sendMail: transportMocks.sendMail });
+  });
+
+  it('uses a fragment token and escapes the untrusted company name', async () => {
+    const service = new EmailService(config());
+    await service.sendCompanyInvitation('person@example.test', 'opaque-token', '<Acme & Sons>', 'recruiter');
+
+    const message = transportMocks.sendMail.mock.calls[0]?.[0] as { text: string; html: string; subject: string };
+    expect(message.text).toContain('/company-invitations/accept#token=opaque-token');
+    expect(message.text).toContain('۷ روز');
+    expect(message.html).toContain('&lt;Acme &amp; Sons&gt;');
+    expect(message.html).not.toContain('<Acme & Sons>');
+    expect(message.subject).toBe('دعوت همکاری در کاربان');
+  });
+});
+
 describe('EmailService saved-search digest', () => {
   beforeEach(() => {
     vi.clearAllMocks();

@@ -60,6 +60,34 @@ export class EmailService {
         '<p>اگر این درخواست را شما ثبت نکرده‌اید، پیام را نادیده بگیرید.</p></div>',
     });
   }
+  async sendCompanyInvitation(to: string, token: string, companyName: string, role: 'recruiter' | 'viewer'): Promise<void> {
+    const { from, transporter } = this.createTransporter();
+    const baseUrl = this.baseUrl();
+    const invitationUrl = baseUrl.replace(/\/$/, '') + '/company-invitations/accept#token=' + encodeURIComponent(token);
+    const safeCompanyName = escapeHtml(companyName);
+    const roleLabel = role === 'recruiter' ? 'کارشناس استخدام' : 'مشاهده‌گر';
+    await transporter.sendMail({
+      from,
+      to,
+      subject: 'دعوت همکاری در کاربان',
+      text: [
+        'برای پیوستن به شرکت «' + companyName + '» در کاربان با نقش «' + roleLabel + '»، پیوند زیر را باز کنید:',
+        invitationUrl,
+        '',
+        'برای پذیرش باید با حساب کارفرمایی فعال و ایمیل تأییدشده همین نشانی وارد شوید.',
+        'این دعوت پس از ۷ روز منقضی می‌شود و فقط یک‌بار قابل استفاده است.',
+        'اگر انتظار این دعوت را نداشتید، پیام را نادیده بگیرید.',
+      ].join('\n'),
+      html: '<div dir="rtl" style="font-family:Tahoma,sans-serif;line-height:2;color:#142c36">' +
+        '<h2>دعوت همکاری در کاربان</h2>' +
+        '<p>شما برای پیوستن به شرکت <strong>' + safeCompanyName + '</strong> با نقش «' + roleLabel + '» دعوت شده‌اید.</p>' +
+        '<p><a href="' + invitationUrl + '" style="display:inline-block;padding:12px 20px;background:#087e78;color:#fff;text-decoration:none;border-radius:8px">مشاهده و پذیرش دعوت</a></p>' +
+        '<p>برای پذیرش باید با حساب کارفرمایی فعال و ایمیل تأییدشده همین نشانی وارد شوید.</p>' +
+        '<p>این دعوت پس از ۷ روز منقضی می‌شود و فقط یک‌بار قابل استفاده است.</p>' +
+        '<p>اگر انتظار این دعوت را نداشتید، پیام را نادیده بگیرید.</p></div>',
+    });
+  }
+
   async sendSavedSearchMatches(
     to: string,
     searchName: string,

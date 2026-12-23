@@ -23,6 +23,7 @@ type EmployerStats = {
 };
 type Applicant = { id: string; status: string; coverLetter: string | null; candidateId: string; candidateName: string; headline: string | null; city: string | null; experienceYears: number; canDownloadResume: boolean; conversationId: string | null };
 type EmployerAppointment = { id: string; applicationId: string; candidateId: string; scheduledAt: string; durationMinutes: number; mode: string; location: string | null; meetingUrl: string | null; note: string | null; status: string; jobTitle: string; candidateName: string; candidateCity: string | null };
+type CompanyInvitation = { id: string; email: string; memberRole: "recruiter" | "viewer"; status: string; expiresAt: string; createdAt: string; acceptedAt: string | null; revokedAt: string | null };
 const jobStatus: Record<string, string> = { draft: "پیش‌نویس", pending_review: "در انتظار بازبینی", published: "منتشرشده", paused: "متوقف", closed: "بسته", rejected: "ردشده", expired: "منقضی" };
 const applicationStatusLabels: Record<string, string> = { submitted: "ارسال‌شده", viewed: "مشاهده‌شده", shortlisted: "انتخاب اولیه", interview: "مصاحبه", offered: "پیشنهاد همکاری", hired: "استخدام‌شده", rejected: "ردشده", withdrawn: "انصراف" };
 
@@ -43,6 +44,10 @@ export function EmployerDashboard({ token }: { token: string }) {
   const [selectedJobId, setSelectedJobId] = useState<string>("");
   const [applicants, setApplicants] = useState<Applicant[]>([]);
   const [appointments, setAppointments] = useState<EmployerAppointment[]>([]);
+  const [invitations, setInvitations] = useState<CompanyInvitation[]>([]);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState<"recruiter" | "viewer">("recruiter");
+  const [inviteBusy, setInviteBusy] = useState(false);
   const [skills, setSkills] = useState<Skill[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
@@ -73,10 +78,11 @@ export function EmployerDashboard({ token }: { token: string }) {
       setCompany(companyData);
       const canManageHiring = companyData.memberRole === "owner" || companyData.memberRole === "recruiter";
       const isOwner = companyData.memberRole === "owner";
-      const [documentsRes, statsRes, appointmentsRes] = await Promise.all([
+      const [documentsRes, statsRes, appointmentsRes, invitationsRes] = await Promise.all([
         isOwner ? fetch(API + "/companies/me/documents", { headers }) : Promise.resolve(null),
         fetch(API + "/employer/dashboard/stats", { headers }),
         canManageHiring ? fetch(API + "/employer/appointments", { headers }) : Promise.resolve(null),
+        isOwner ? fetch(API + "/companies/me/invitations", { headers }) : Promise.resolve(null),
       ]);
       const optionalErrors: string[] = [];
       if (documentsRes?.ok) setCompanyDocuments(await documentsRes.json() as CompanyDocument[]);
@@ -91,9 +97,14 @@ export function EmployerDashboard({ token }: { token: string }) {
         setAppointments([]);
         if (appointmentsRes) optionalErrors.push("دریافت زمان‌های مصاحبه ناموفق بود.");
       }
+      if (invitationsRes?.ok) setInvitations(await invitationsRes.json() as CompanyInvitation[]);
+      else {
+        setInvitations([]);
+        if (invitationsRes) optionalErrors.push("دریافت دعوت‌های شرکت ناموفق بود.");
+      }
       if (optionalErrors.length) setError(optionalErrors.join(" "));
     } else if (companyRes.status !== 404) throw new Error("دریافت اطلاعات شرکت ناموفق بود.");
-    else { setCompany(null); setCompanyDocuments([]); setStats(null); setAppointments([]); }
+    else { setCompany(null); setCompanyDocuments([]); setStats(null); setAppointments([]); setInvitations([]); }
     if (jobsRes.ok) setJobs(await jobsRes.json() as Job[]);
     if (skillsRes.ok) setSkills(await skillsRes.json() as Skill[]);
     if (categoriesRes.ok) setCategories(await categoriesRes.json() as Category[]);
@@ -163,6 +174,36 @@ export function EmployerDashboard({ token }: { token: string }) {
     } finally {
       setDocumentBusy(false);
     }
+  }
+
+  async function createInvitation(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setInviteBusy(true); setError(""); setMessage("");
+    try {
+      const response = await fetch(API + "/companies/me/invitations", {
+        method: "POST", headers,
+        body: JSON.stringify({ email: inviteEmail, memberRole: inviteRole }),
+      });
+      const data = await response.json() as { message?: string };
+      if (!response.ok) throw new Error(data.message ?? "ایجاد دعوت‌نامه ناموفق بود.");
+      setInviteEmail("");
+      setMessage("دعوت‌نامه با موفقیت ارسال شد. پذیرش آن به حساب کارفرمایی فعال و ایمیل تأییدشده نیاز دارد.");
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "ارسال دعوت‌نامه ناموفق بود.");
+    } finally { setInviteBusy(false); }
+  }
+
+  async function revokeInvitation(invitationId: string) {
+    setInviteBusy(true); setError(""); setMessage("");
+    try {
+      const response = await fetch(API + "/companies/me/invitations/" + invitationId, { method: "DELETE", headers });
+      const data = await response.json() as { message?: string };
+      if (!response.ok) throw new Error(data.message ?? "لغو دعوت‌نامه ناموفق بود.");
+      setMessage("دعوت‌نامه لغو شد.");
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "لغو دعوت‌نامه ناموفق بود.");
+    } finally { setInviteBusy(false); }
   }
 
   async function createJob(event: FormEvent<HTMLFormElement>) {
@@ -260,6 +301,23 @@ export function EmployerDashboard({ token }: { token: string }) {
         <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-extrabold">{company.name}</h2><p className="mt-1 text-xs text-[#647780]">شناسه شرکت: {company.slug}</p></div><div className="flex flex-wrap gap-2"><span className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800">{company.verificationStatus === "verified" ? "شرکت تأییدشده" : company.verificationStatus === "rejected" ? "درخواست تأیید رد شده" : "در انتظار تأیید شرکت"}</span><span className="rounded-xl bg-[#eef8f4] px-3 py-2 text-xs font-bold text-[#176c58]">{company.memberRole === "owner" ? "مالک شرکت" : company.memberRole === "recruiter" ? "کارشناس استخدام" : company.memberRole === "viewer" ? "مشاهده‌گر" : "نقش محدود"}</span></div></div>
         {company.verificationStatus === "rejected" ? <p className="mt-4 text-sm leading-7 text-red-700">درخواست احراز شرکت رد شده است. برای ثبت اعتراض یا بررسی مجدد با پشتیبانی تماس بگیرید.</p> : company.verificationStatus !== "verified" && <p className="mt-4 text-sm leading-7 text-[#647780]">می‌توانید آگهی را ثبت کنید؛ اما انتشار عمومی آن تا تأیید شرکت انجام نمی‌شود.</p>}
       </div>
+      {isOwner && <section className="mt-6 rounded-2xl border border-[#e5edeb] bg-white p-6">
+        <div><h2 className="text-lg font-extrabold">دعوت اعضای شرکت</h2><p className="mt-1 text-xs leading-6 text-[#819096]">فقط مالک می‌تواند عضو دعوت کند. نقش مالک از طریق دعوت قابل واگذاری نیست؛ انتقال مالکیت فرایند جداگانه‌ای دارد.</p></div>
+        <form onSubmit={createInvitation} className="mt-4 grid gap-3 sm:grid-cols-[1fr_180px_auto]">
+          <label className="text-sm font-semibold">ایمیل دعوت‌شونده<input required type="email" maxLength={254} value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="name@example.com" dir="ltr" className="mt-2 w-full rounded-xl border border-[#dfe9e5] px-3 py-3 text-left" /></label>
+          <label className="text-sm font-semibold">نقش<select value={inviteRole} onChange={(event) => setInviteRole(event.target.value as "recruiter" | "viewer")} className="mt-2 w-full rounded-xl border border-[#dfe9e5] bg-white px-3 py-3"><option value="recruiter">کارشناس استخدام</option><option value="viewer">مشاهده‌گر</option></select></label>
+          <button disabled={inviteBusy || !inviteEmail.trim()} className="btn btn-primary self-end disabled:opacity-40">{inviteBusy ? "در حال ارسال..." : "ارسال دعوت"}</button>
+        </form>
+        <div className="mt-5 space-y-2">{invitations.map((invitation) => {
+          const labels: Record<string, string> = { pending: "در انتظار پذیرش", accepted: "پذیرفته‌شده", revoked: "لغوشده", expired: "منقضی‌شده", delivery_failed: "ارسال ایمیل ناموفق" };
+          const roleLabel = invitation.memberRole === "recruiter" ? "کارشناس استخدام" : "مشاهده‌گر";
+          const isPending = invitation.status === "pending" && new Date(invitation.expiresAt).getTime() > currentTime;
+          return <div key={invitation.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#f7faf9] p-3">
+            <div><div className="text-sm font-semibold" dir="ltr">{invitation.email}</div><div className="mt-1 text-xs text-[#647780]">{roleLabel} · {labels[invitation.status] ?? invitation.status} · انقضا: {new Date(invitation.expiresAt).toLocaleDateString("fa-IR")}</div></div>
+            {isPending && <button type="button" disabled={inviteBusy} onClick={() => void revokeInvitation(invitation.id)} className="rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 disabled:opacity-40">لغو دعوت</button>}
+          </div>;
+        })}{invitations.length === 0 && <p className="text-sm text-[#819096]">هنوز دعوتی برای این شرکت ثبت نشده است.</p>}</div>
+      </section>}
       {stats && <section className="mt-6 rounded-2xl border border-[#e5edeb] bg-white p-6">
         <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-extrabold">آمار استخدام</h2><p className="mt-1 text-xs text-[#819096]">تجمیع آگهی‌ها، بازدیدها و درخواست‌های استخدام شرکت</p></div><span className="text-xs text-[#647780]">به‌روزرسانی با بارگذاری داشبورد</span></div>
         <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-6">

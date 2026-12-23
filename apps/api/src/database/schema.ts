@@ -177,6 +177,33 @@ export const companyMembers = pgTable('company_members', {
   check('company_members_member_role_check', sql`${t.memberRole} IN ('owner', 'recruiter', 'viewer')`),
 ]);
 
+export const companyInvitations = pgTable('company_invitations', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'restrict' }),
+  invitedByUserId: uuid('invited_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  acceptedByUserId: uuid('accepted_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  email: varchar('email', { length: 254 }).notNull(),
+  memberRole: varchar('member_role', { length: 30 }).notNull(),
+  tokenHash: varchar('token_hash', { length: 64 }).notNull(),
+  status: varchar('status', { length: 30 }).notNull().default('pending'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  acceptedAt: timestamp('accepted_at', { withTimezone: true }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  deliveryFailedAt: timestamp('delivery_failed_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  check('company_invitations_email_normalized_check', sql`${t.email} = lower(btrim(${t.email}))`),
+  check('company_invitations_member_role_check', sql`${t.memberRole} IN ('recruiter', 'viewer')`),
+  check('company_invitations_token_hash_check', sql`${t.tokenHash} ~ '^[0-9a-f]{64}$'`),
+  check('company_invitations_status_check', sql`${t.status} IN ('pending', 'accepted', 'revoked', 'expired', 'delivery_failed')`),
+  check('company_invitations_expiry_check', sql`${t.expiresAt} > ${t.createdAt}`),
+  check('company_invitations_terminal_timestamps_check', sql`(${t.status} = 'accepted') = (${t.acceptedAt} IS NOT NULL) AND (${t.status} = 'revoked') = (${t.revokedAt} IS NOT NULL) AND (${t.status} = 'delivery_failed') = (${t.deliveryFailedAt} IS NOT NULL)`),
+  uniqueIndex('company_invitations_token_hash_uq').on(t.tokenHash),
+  uniqueIndex('company_invitations_one_pending_per_email_uq').on(t.companyId, t.email).where(sql`${t.status} = 'pending'`),
+  index('company_invitations_company_created_idx').on(t.companyId, t.createdAt),
+  index('company_invitations_pending_expiry_idx').on(t.expiresAt).where(sql`${t.status} = 'pending'`),
+]);
+
 export const categories = pgTable('categories', {
   id: uuid('id').defaultRandom().primaryKey(),
   name: varchar('name', { length: 100 }).notNull(),

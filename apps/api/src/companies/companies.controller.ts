@@ -1,12 +1,13 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
-import { IsOptional, IsString, IsUUID, Length, MaxLength, IsUrl } from 'class-validator';
+import { IsEmail, IsIn, IsOptional, IsString, IsUUID, Length, MaxLength, IsUrl } from 'class-validator';
 import { CurrentUser, type AuthenticatedUser } from '../auth/current-user.decorator.js';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
 import { Roles } from '../auth/roles.decorator.js';
 import { RolesGuard } from '../auth/roles.guard.js';
 import { CreateCompanyDto } from './dto/create-company.dto.js';
 import { CompaniesService } from './companies.service.js';
+import { CompanyInvitationsService } from './company-invitations.service.js';
 import { PrivateFilesService } from '../storage/private-files.service.js';
 import { CreatePrivateUploadDto } from '../storage/dto/create-private-upload.dto.js';
 
@@ -36,6 +37,21 @@ class UpdateCompanyDto {
   province?: string;
 }
 
+class CreateCompanyInvitationDto {
+  @IsEmail()
+  @Length(3, 254)
+  email!: string;
+
+  @IsIn(['recruiter', 'viewer'])
+  memberRole!: 'recruiter' | 'viewer';
+}
+
+class AcceptCompanyInvitationDto {
+  @IsString()
+  @Length(43, 43)
+  token!: string;
+}
+
 @Controller('companies')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles('employer')
@@ -43,6 +59,7 @@ export class CompaniesController {
   constructor(
     private readonly companies: CompaniesService,
     private readonly privateFiles: PrivateFilesService,
+    private readonly invitations: CompanyInvitationsService,
   ) {}
 
   @Post()
@@ -53,6 +70,32 @@ export class CompaniesController {
   @Get('me')
   mine(@CurrentUser() user: AuthenticatedUser) {
     return this.companies.mine(user.id);
+  }
+
+  @Get('me/invitations')
+  listInvitations(@CurrentUser() user: AuthenticatedUser) {
+    return this.invitations.list(user.id);
+  }
+
+  @Post('me/invitations')
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  createInvitation(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateCompanyInvitationDto) {
+    return this.invitations.create(user.id, dto.email, dto.memberRole);
+  }
+
+  @Delete('me/invitations/:id')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  revokeInvitation(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+  ) {
+    return this.invitations.revoke(user.id, id);
+  }
+
+  @Post('invitations/accept')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  acceptInvitation(@CurrentUser() user: AuthenticatedUser, @Body() dto: AcceptCompanyInvitationDto) {
+    return this.invitations.accept(user.id, dto.token);
   }
 
   @Post('me/documents/upload-intent')
