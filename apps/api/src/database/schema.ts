@@ -462,6 +462,43 @@ export const mfaLoginChallenges = pgTable('mfa_login_challenges', {
   index('mfa_login_challenges_expires_idx').on(t.expiresAt),
 ]);
 
+
+export const deletionRequests = pgTable('deletion_requests', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  subjectType: varchar('subject_type', { length: 16 }).notNull(),
+  subjectId: uuid('subject_id').notNull(),
+  requestedByUserId: uuid('requested_by_user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  status: varchar('status', { length: 24 }).notNull().default('requested'),
+  reasonCode: varchar('reason_code', { length: 32 }),
+  requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
+  scheduledFor: timestamp('scheduled_for', { withTimezone: true }).notNull(),
+  cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+  completedAt: timestamp('completed_at', { withTimezone: true }),
+  holdCode: varchar('hold_code', { length: 32 }),
+  failureCode: varchar('failure_code', { length: 32 }),
+  attemptCount: integer('attempt_count').notNull().default(0),
+  leaseOwner: varchar('lease_owner', { length: 128 }),
+  leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }),
+  version: integer('version').notNull().default(1),
+  ...timestamps,
+}, (t) => [
+  check('deletion_requests_subject_type_check', sql`${t.subjectType} IN ('user', 'company')`),
+  check('deletion_requests_status_check', sql`${t.status} IN ('requested', 'cooling_off', 'queued', 'purging', 'completed', 'cancelled', 'on_hold', 'retryable_failure')`),
+  check('deletion_requests_reason_code_check', sql`${t.reasonCode} IS NULL OR ${t.reasonCode} IN ('user_requested', 'company_closed', 'duplicate_account', 'other')`),
+  check('deletion_requests_hold_code_check', sql`${t.holdCode} IS NULL OR ${t.holdCode} IN ('legal_review', 'open_case', 'ownership_conflict', 'retention_review', 'manual_review')`),
+  check('deletion_requests_failure_code_check', sql`${t.failureCode} IS NULL OR ${t.failureCode} IN ('database_error', 'storage_error', 'reference_conflict', 'verification_failed', 'unknown')`),
+  check('deletion_requests_schedule_check', sql`${t.scheduledFor} >= ${t.requestedAt}`),
+  check('deletion_requests_completion_check', sql`(${t.status} = 'completed') = (${t.completedAt} IS NOT NULL)`),
+  check('deletion_requests_cancellation_check', sql`(${t.status} = 'cancelled') = (${t.cancelledAt} IS NOT NULL)`),
+  check('deletion_requests_attempt_count_check', sql`${t.attemptCount} >= 0 AND ${t.version} > 0`),
+  check('deletion_requests_lease_check', sql`(${t.leaseOwner} IS NULL) = (${t.leaseExpiresAt} IS NULL)`),
+  uniqueIndex('deletion_requests_one_active_subject_uq').on(t.subjectType, t.subjectId)
+    .where(sql`${t.status} IN ('requested', 'cooling_off', 'queued', 'purging', 'on_hold', 'retryable_failure')`),
+  index('deletion_requests_queue_idx').on(t.status, t.scheduledFor, t.createdAt),
+  index('deletion_requests_requester_idx').on(t.requestedByUserId, t.createdAt),
+  index('deletion_requests_lease_expiry_idx').on(t.leaseExpiresAt),
+]);
+
 export const mfaRecoveryCodes = pgTable('mfa_recovery_codes', {
   id: uuid('id').defaultRandom().primaryKey(),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
