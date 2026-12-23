@@ -139,7 +139,8 @@ export function AccountTools({ token }: { token: string }) {
       setDeletionRequest(created);
       clearDeletionProof();
       setDeletionMessage("درخواست ثبت شد. حساب شما اکنون در وضعیت انتظار برای حذف است.");
-      await refreshCurrentUser();
+      try { await refreshCurrentUser(); }
+      catch { setDeletionError("درخواست ثبت شد، اما بازیابی وضعیت نشست کامل نشد. صفحه را تازه‌سازی کنید."); }
     } catch (cause) {
       setDeletionError(cause instanceof Error ? cause.message : "ثبت درخواست حذف ناموفق بود.");
     } finally {
@@ -158,7 +159,8 @@ export function AccountTools({ token }: { token: string }) {
       setDeletionRequest((current) => current ? { ...current, status: "cancelled", cancelledAt: new Date().toISOString() } : current);
       clearDeletionProof();
       setDeletionMessage("درخواست حذف لغو شد. حساب فعال شده است؛ پروفایل کارجو همچنان خصوصی می‌ماند.");
-      await refreshCurrentUser();
+      try { await refreshCurrentUser(); }
+      catch { setDeletionError("درخواست لغو شد، اما بازیابی وضعیت نشست کامل نشد. صفحه را تازه‌سازی کنید."); }
     } catch (cause) {
       setDeletionError(cause instanceof Error ? cause.message : "لغو درخواست حذف ناموفق بود.");
     } finally {

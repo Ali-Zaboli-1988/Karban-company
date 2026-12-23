@@ -105,6 +105,15 @@ describe('AuthController account deletion endpoints', () => {
     expect(Reflect.getMetadata('allowDeletionPending', requestHandler)).toBeUndefined();
   });
 
+  it('returns the authenticated identity for a deletion-pending session through the narrow account-me path', async () => {
+    const getUser = vi.fn(async () => ({ id: 'user-1', status: 'deletion_pending' }));
+    const controller = new AuthController({ getUser } as unknown as AuthService);
+    const user = { id: 'user-1', role: 'candidate', roles: ['candidate'], sessionId: 'session-1' };
+
+    await expect(controller.me(user)).resolves.toEqual({ id: 'user-1', status: 'deletion_pending' });
+    expect(getUser).toHaveBeenCalledWith('user-1', 'candidate', false, true);
+  });
+
   it('passes the authenticated subject, session and fresh-auth proof to the service', async () => {
     const proof = { password: 'StrongPassword123!', code: '123456' };
     const requestAccountDeletion = vi.fn(async () => ({ id: 'request-1', status: 'requested' }));

@@ -48,7 +48,7 @@ export default function DashboardPage() {
     <main className="min-h-screen bg-[#f8fbfa]">
       <header className="site-header bg-white"><div className="container flex items-center justify-between gap-4">
         <Link href="/" className="brand"><span className="brand-mark">ک</span><span>کاربان</span></Link>
-        <div className="flex items-center gap-3"><Link href="/messages" className="nav-link">پیام‌ها</Link><Link href="/appeals" className="nav-link">اعتراض‌ها</Link><span className="hidden text-xs text-[#647780] sm:block" dir="ltr">{user.email}</span>{user.status === "deletion_pending" ? <span className="text-[11px] text-[#8a5b22]">برای لغو درخواست، این نشست را حفظ کنید.</span> : <button onClick={async () => { await logout(); router.replace("/"); }} className="btn btn-quiet">خروج</button>}</div>
+        <div className="flex items-center gap-3">{user.status !== "deletion_pending" ? <><Link href="/messages" className="nav-link">پیام‌ها</Link><Link href="/appeals" className="nav-link">اعتراض‌ها</Link></> : null}<span className="hidden text-xs text-[#647780] sm:block" dir="ltr">{user.email}</span>{user.status === "deletion_pending" ? <span className="text-[11px] text-[#8a5b22]">برای لغو درخواست، این نشست را حفظ کنید.</span> : <button onClick={async () => { await logout(); router.replace("/"); }} className="btn btn-quiet">خروج</button>}</div>
       </div></header>
 
       {user.status !== "deletion_pending" && (hasCandidate || hasEmployer) ? <section className="container pt-5">
