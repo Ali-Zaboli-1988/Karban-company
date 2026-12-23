@@ -42,6 +42,7 @@ function createHarness(options: {
   sessions?: Array<Record<string, unknown>>;
   challenges?: Array<Record<string, unknown>>;
   resetTokens?: Array<Record<string, unknown>>;
+  refreshRotationConflict?: boolean;
 }): {
   db: KarbanDatabase;
   state: {
@@ -189,10 +190,20 @@ function createHarness(options: {
             }
           }
         } else if (table === refreshSessions) {
-          for (const row of state.sessions) {
-            if (!row.revokedAt) {
-              Object.assign(row, values);
-              changed.push(row);
+          if (options.refreshRotationConflict) {
+            const racedSession = state.sessions.find((row) => !row.revokedAt);
+            if (racedSession) {
+              Object.assign(racedSession, {
+                revokedAt: new Date(),
+                replacedBySessionId: 'winning-successor-session',
+              });
+            }
+          } else {
+            for (const row of state.sessions) {
+              if (!row.revokedAt) {
+                Object.assign(row, values);
+                changed.push(row);
+              }
             }
           }
         }
@@ -540,6 +551,38 @@ describe('AuthService privileged MFA flow', () => {
 
     await expect(service(harness.db).refresh(rawToken, {})).rejects.toBeInstanceOf(UnauthorizedException);
 
+    expect(harness.state.sessions[1]?.revokedAt).toBeNull();
+  });
+
+  it('does not revoke the winning session when a concurrent refresh wins the rotation race', async () => {
+    const rawToken = 'concurrent-refresh-token';
+    const harness = createHarness({
+      user: adminUser(),
+      roles: [{ role: 'admin' }],
+      refreshRotationConflict: true,
+      sessions: [
+        {
+          id: 'racing-session',
+          userId: 'admin-1',
+          activeRole: 'admin',
+          tokenHash: createHash('sha256').update(rawToken).digest('hex'),
+          expiresAt: new Date(Date.now() + 60_000),
+          revokedAt: null,
+          replacedBySessionId: null,
+        },
+        {
+          id: 'winning-successor-session',
+          userId: 'admin-1',
+          activeRole: 'admin',
+          expiresAt: new Date(Date.now() + 60_000),
+          revokedAt: null,
+        },
+      ],
+    });
+
+    await expect(service(harness.db).refresh(rawToken, {})).rejects.toBeInstanceOf(UnauthorizedException);
+
+    expect(harness.state.sessions[0]?.revokedAt).toBeInstanceOf(Date);
     expect(harness.state.sessions[1]?.revokedAt).toBeNull();
   });
 

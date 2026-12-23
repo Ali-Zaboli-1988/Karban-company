@@ -831,7 +831,12 @@ export class AuthService {
     await this.db.transaction(async (tx) => {
       const [updated] = await tx.update(refreshSessions)
         .set({ revokedAt: new Date() })
-        .where(and(eq(refreshSessions.id, session.id), isNull(refreshSessions.revokedAt)))
+        .where(and(
+          eq(refreshSessions.id, session.id),
+          eq(refreshSessions.activeRole, session.activeRole),
+          isNull(refreshSessions.revokedAt),
+          gt(refreshSessions.expiresAt, new Date()),
+        ))
         .returning({ id: refreshSessions.id });
       if (!updated) return;
       const [next] = await tx.insert(refreshSessions).values({
@@ -850,9 +855,10 @@ export class AuthService {
       rotated = true;
     });
     if (!rotated || !nextSessionId) {
-      await this.db.update(refreshSessions).set({ revokedAt: new Date() })
-        .where(and(eq(refreshSessions.userId, session.userId), isNull(refreshSessions.revokedAt)));
-      throw new UnauthorizedException('نشست قبلاً استفاده شده است.');
+      // A concurrent refresh or role switch may have won the compare-and-swap.
+      // Revoke the session family only when a later request observes an already
+      // rotated token (handled by the revokedAt + replacedBySessionId branch above).
+      throw new UnauthorizedException('نشست هم‌زمان تغییر کرده است؛ دوباره تلاش کنید.');
     }
 
     return { accessToken: await this.issueAccessToken(user.id, session.activeRole, nextSessionId), refreshToken: nextToken };
