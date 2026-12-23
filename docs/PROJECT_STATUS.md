@@ -46,7 +46,8 @@
 | Password reset smoke | موفق؛ token یک‌بارمصرف، جایگزینی hash، ابطال همه نشست‌ها و رد token تکراری |
 | API build | موفق |
 | Web production build | موفق |
-| ClamAV integration در GitHub Actions | موفق؛ daemon واقعی، stream سالم و تشخیص EICAR در Run #48 |
+| GitHub Actions Run #49 | موفق؛ migrationهای PostgreSQL، MFA emergency reset، lint، unit/Redis tests، ClamAV واقعی و تشخیص EICAR، build، Compose config، هر دو Docker image و اجرای non-root |
+| ClamAV integration در GitHub Actions | موفق؛ daemon واقعی، stream سالم و تشخیص EICAR در Run #49 (`51271121376`) |
 | npm audit | صفر آسیب‌پذیری گزارش‌شده |
 | API readiness | در توسعه PostgreSQL؛ در Production سلامت PostgreSQL، S3 و ClamAV را کنترل می‌کند |
 | Marketplace smoke test | موفق؛ شامل فعال‌سازی نقش دوم، جداسازی نشست‌ها، refresh replay و گردش کامل marketplace |
