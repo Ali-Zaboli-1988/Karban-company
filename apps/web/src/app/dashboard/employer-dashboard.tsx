@@ -5,7 +5,7 @@ import { AppointmentProposalForm } from "./appointment-proposal-form";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 
 const API = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000/api/v1";
-type Company = { id: string; name: string; verificationStatus: string; slug: string };
+type Company = { id: string; name: string; verificationStatus: string; slug: string; memberRole: string };
 type CompanyDocument = { id: string; originalFilename: string; contentType: string; sizeBytes: number; status: string; scanStatus: string; createdAt: string };
 type Skill = { id: string; name: string };
 type Category = { id: string; name: string };
@@ -69,22 +69,31 @@ export function EmployerDashboard({ token }: { token: string }) {
       fetch(API + "/categories"),
     ]);
     if (companyRes.ok) {
-      setCompany(await companyRes.json() as Company);
+      const companyData = await companyRes.json() as Company;
+      setCompany(companyData);
+      const canManageHiring = companyData.memberRole === "owner" || companyData.memberRole === "recruiter";
+      const isOwner = companyData.memberRole === "owner";
       const [documentsRes, statsRes, appointmentsRes] = await Promise.all([
-        fetch(API + "/companies/me/documents", { headers }),
+        isOwner ? fetch(API + "/companies/me/documents", { headers }) : Promise.resolve(null),
         fetch(API + "/employer/dashboard/stats", { headers }),
-        fetch(API + "/employer/appointments", { headers }),
+        canManageHiring ? fetch(API + "/employer/appointments", { headers }) : Promise.resolve(null),
       ]);
       const optionalErrors: string[] = [];
-      if (documentsRes.ok) setCompanyDocuments(await documentsRes.json() as CompanyDocument[]);
-      else { setCompanyDocuments([]); optionalErrors.push("دریافت مدارک شرکت ناموفق بود."); }
+      if (documentsRes?.ok) setCompanyDocuments(await documentsRes.json() as CompanyDocument[]);
+      else {
+        setCompanyDocuments([]);
+        if (documentsRes) optionalErrors.push("دریافت مدارک شرکت ناموفق بود.");
+      }
       if (statsRes.ok) setStats(await statsRes.json() as EmployerStats);
       else { setStats(null); optionalErrors.push("دریافت آمار استخدام ناموفق بود."); }
-      if (appointmentsRes.ok) setAppointments(await appointmentsRes.json() as EmployerAppointment[]);
-      else { setAppointments([]); optionalErrors.push("دریافت زمان‌های مصاحبه ناموفق بود."); }
+      if (appointmentsRes?.ok) setAppointments(await appointmentsRes.json() as EmployerAppointment[]);
+      else {
+        setAppointments([]);
+        if (appointmentsRes) optionalErrors.push("دریافت زمان‌های مصاحبه ناموفق بود.");
+      }
       if (optionalErrors.length) setError(optionalErrors.join(" "));
     } else if (companyRes.status !== 404) throw new Error("دریافت اطلاعات شرکت ناموفق بود.");
-    else { setCompanyDocuments([]); setStats(null); setAppointments([]); }
+    else { setCompany(null); setCompanyDocuments([]); setStats(null); setAppointments([]); }
     if (jobsRes.ok) setJobs(await jobsRes.json() as Job[]);
     if (skillsRes.ok) setSkills(await skillsRes.json() as Skill[]);
     if (categoriesRes.ok) setCategories(await categoriesRes.json() as Category[]);
@@ -226,6 +235,9 @@ export function EmployerDashboard({ token }: { token: string }) {
     finally { setBusy(false); }
   }
 
+  const canManageHiring = company?.memberRole === "owner" || company?.memberRole === "recruiter";
+  const isOwner = company?.memberRole === "owner";
+
   if (companyLoading) return <section className="container py-12 text-sm text-[#647780]">در حال بارگذاری اطلاعات شرکت...</section>;
 
   return <section className="container py-10">
@@ -245,7 +257,7 @@ export function EmployerDashboard({ token }: { token: string }) {
       </form>
     </section> : <>
       <div className="mt-8 rounded-2xl border border-[#e5edeb] bg-white p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-extrabold">{company.name}</h2><p className="mt-1 text-xs text-[#647780]">شناسه شرکت: {company.slug}</p></div><span className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800">{company.verificationStatus === "verified" ? "شرکت تأییدشده" : company.verificationStatus === "rejected" ? "درخواست تأیید رد شده" : "در انتظار تأیید شرکت"}</span></div>
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-extrabold">{company.name}</h2><p className="mt-1 text-xs text-[#647780]">شناسه شرکت: {company.slug}</p></div><div className="flex flex-wrap gap-2"><span className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800">{company.verificationStatus === "verified" ? "شرکت تأییدشده" : company.verificationStatus === "rejected" ? "درخواست تأیید رد شده" : "در انتظار تأیید شرکت"}</span><span className="rounded-xl bg-[#eef8f4] px-3 py-2 text-xs font-bold text-[#176c58]">{company.memberRole === "owner" ? "مالک شرکت" : company.memberRole === "recruiter" ? "کارشناس استخدام" : company.memberRole === "viewer" ? "مشاهده‌گر" : "نقش محدود"}</span></div></div>
         {company.verificationStatus === "rejected" ? <p className="mt-4 text-sm leading-7 text-red-700">درخواست احراز شرکت رد شده است. برای ثبت اعتراض یا بررسی مجدد با پشتیبانی تماس بگیرید.</p> : company.verificationStatus !== "verified" && <p className="mt-4 text-sm leading-7 text-[#647780]">می‌توانید آگهی را ثبت کنید؛ اما انتشار عمومی آن تا تأیید شرکت انجام نمی‌شود.</p>}
       </div>
       {stats && <section className="mt-6 rounded-2xl border border-[#e5edeb] bg-white p-6">
@@ -258,11 +270,11 @@ export function EmployerDashboard({ token }: { token: string }) {
         </div>
         <div className="mt-5 flex flex-wrap gap-2">{Object.entries(stats.applicationStatusCounts).map(([status, count]) => <span key={status} className="rounded-lg bg-[#eef8f4] px-3 py-2 text-xs text-[#176c58]">{applicationStatusLabels[status] ?? status}: {new Intl.NumberFormat("fa-IR").format(count)}</span>)}</div>
         <div className="mt-6 grid gap-5 lg:grid-cols-2">
-          <div><h3 className="text-sm font-bold">درخواست‌های اخیر</h3><div className="mt-3 space-y-2">{stats.recentApplications.map((item) => <div key={item.id} className="rounded-xl bg-[#f7faf9] p-3"><div className="flex flex-wrap items-center justify-between gap-2"><span className="text-sm font-semibold">{item.candidateName}</span><span className="text-xs text-[#647780]">{applicationStatusLabels[item.status] ?? item.status}</span></div><div className="mt-1 text-xs text-[#647780]">{item.jobTitle} · {item.city ?? "شهر نامشخص"}</div><div className="mt-1 text-[11px] text-[#819096]">{new Date(item.createdAt).toLocaleDateString("fa-IR")}</div></div>)}{stats.recentApplications.length === 0 && <p className="text-xs text-[#819096]">هنوز درخواستی ثبت نشده است.</p>}</div></div>
+          <div><h3 className="text-sm font-bold">درخواست‌های اخیر</h3><div className="mt-3 space-y-2">{stats.recentApplications.map((item) => <div key={item.id} className="rounded-xl bg-[#f7faf9] p-3"><div className="flex flex-wrap items-center justify-between gap-2"><span className="text-sm font-semibold">{item.candidateName}</span><span className="text-xs text-[#647780]">{applicationStatusLabels[item.status] ?? item.status}</span></div><div className="mt-1 text-xs text-[#647780]">{item.jobTitle} · {item.city ?? "شهر نامشخص"}</div><div className="mt-1 text-[11px] text-[#819096]">{new Date(item.createdAt).toLocaleDateString("fa-IR")}</div></div>)}{stats.recentApplications.length === 0 && <p className="text-xs text-[#819096]">{company.memberRole === "viewer" ? "جزئیات متقاضیان برای نقش مشاهده‌گر در دسترس نیست." : "هنوز درخواستی ثبت نشده است."}</p>}</div></div>
           <div><h3 className="text-sm font-bold">آگهی‌های پربازدید</h3><div className="mt-3 space-y-2">{stats.topJobs.map((job) => <div key={job.id} className="rounded-xl bg-[#f7faf9] p-3"><div className="font-semibold text-sm">{job.title}</div><div className="mt-2 flex flex-wrap gap-3 text-xs text-[#647780]"><span>{new Intl.NumberFormat("fa-IR").format(job.viewCount)} بازدید</span><span>{new Intl.NumberFormat("fa-IR").format(job.applicationCount)} درخواست</span><span>{jobStatus[job.status] ?? job.status}</span></div></div>)}{stats.topJobs.length === 0 && <p className="text-xs text-[#819096]">هنوز آگهی‌ای برای نمایش وجود ندارد.</p>}</div></div>
         </div>
       </section>}
-      <section className="mt-6 rounded-2xl border border-[#e5edeb] bg-white p-6">
+      {canManageHiring && <section className="mt-6 rounded-2xl border border-[#e5edeb] bg-white p-6">
         <div><h2 className="text-lg font-extrabold">زمان‌های مصاحبه</h2><p className="mt-1 text-xs leading-6 text-[#819096]">پیشنهادها، پاسخ کارجو و تداخل زمانی مصاحبه‌ها در این بخش مدیریت می‌شوند.</p></div>
         <div className="mt-4 space-y-3">{appointments.map((appointment) => {
           const start = new Date(appointment.scheduledAt);
@@ -277,8 +289,8 @@ export function EmployerDashboard({ token }: { token: string }) {
             <div className="mt-3 flex flex-wrap gap-2">{(appointment.status === "proposed" || appointment.status === "accepted") && <button type="button" disabled={busy} onClick={() => void updateAppointment(appointment.id, "cancel")} className="rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">لغو مصاحبه</button>}{appointment.status === "accepted" && end <= currentTime && <button type="button" disabled={busy} onClick={() => void updateAppointment(appointment.id, "complete")} className="rounded-lg bg-[#eaf6f1] px-3 py-2 text-xs font-semibold text-[#087e78]">ثبت تکمیل مصاحبه</button>}</div>
           </article>;
         })}{appointments.length === 0 && <p className="text-sm text-[#819096]">هنوز زمان مصاحبه‌ای برنامه‌ریزی نشده است.</p>}</div>
-      </section>
-      <section className="mt-6 rounded-2xl border border-[#e5edeb] bg-white p-6">
+      </section>}
+      {isOwner && <section className="mt-6 rounded-2xl border border-[#e5edeb] bg-white p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div><h2 className="text-lg font-extrabold">مدارک احراز شرکت</h2><p className="mt-1 text-xs leading-6 text-[#819096]">فایل PDF، JPG یا PNG تا ۱۰ مگابایت. مدارک خصوصی می‌مانند؛ پس از اسکن سالم، مدیر کاربان آن‌ها را بررسی می‌کند.</p></div>
           <span className="text-xs text-[#647780]">{companyDocuments.length} مدرک</span>
@@ -288,9 +300,9 @@ export function EmployerDashboard({ token }: { token: string }) {
           <button type="submit" disabled={documentBusy || !documentFile || company.verificationStatus === "verified" || company.verificationStatus === "rejected"} className="btn btn-primary disabled:opacity-40">{documentBusy ? "در حال بارگذاری و بررسی..." : "بارگذاری مدرک"}</button>
         </form>
         <div className="mt-4 space-y-2">{companyDocuments.map((document) => <div key={document.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#f7faf9] p-3"><div><div className="text-sm font-semibold">{document.originalFilename}</div><div className="mt-1 text-xs text-[#647780]">{(document.sizeBytes / 1024 / 1024).toFixed(2)} مگابایت · {document.scanStatus === "clean" ? "اسکن سالم" : document.scanStatus === "infected" ? "فایل ناسالم" : "در انتظار اسکن"} · {document.status === "approved" ? "تأییدشده" : document.status === "rejected" ? "ردشده" : document.status === "quarantined" ? "در انتظار بازبینی مدیر" : document.status}</div></div>{document.scanStatus === "clean" && document.status !== "rejected" && <button type="button" disabled={documentBusy} onClick={() => void downloadCompanyDocument(document.id)} className="text-xs font-bold text-[#087e78]">دریافت فایل</button>}</div>)}{companyDocuments.length === 0 && <p className="text-sm text-[#819096]">هنوز مدرکی برای بررسی ثبت نشده است.</p>}</div>
-      </section>
-      <div className="mt-8 grid gap-6 lg:grid-cols-[1fr_1fr]">
-        <section className="rounded-2xl border border-[#e5edeb] bg-white p-6">
+      </section>}
+      <div className={"mt-8 grid gap-6 " + (canManageHiring ? "lg:grid-cols-[1fr_1fr]" : "lg:grid-cols-1")}>
+        {canManageHiring && <section className="rounded-2xl border border-[#e5edeb] bg-white p-6">
           <h2 className="text-lg font-extrabold">ثبت آگهی جدید</h2>
           <form onSubmit={createJob} className="mt-5 space-y-3">
             <label className="block text-sm font-semibold">عنوان شغلی<input required minLength={3} maxLength={180} value={title} onChange={(e) => setTitle(e.target.value)} className="mt-2 w-full rounded-xl border border-[#dfe9e5] px-3 py-3" /></label>
@@ -307,13 +319,13 @@ export function EmployerDashboard({ token }: { token: string }) {
             <div><div className="text-sm font-semibold">مهارت‌های موردنیاز</div><div className="mt-2 flex max-h-40 flex-wrap gap-2 overflow-y-auto">{skills.map((skill) => <button key={skill.id} type="button" onClick={() => setSelectedSkills((old) => old.includes(skill.id) ? old.filter((id) => id !== skill.id) : [...old, skill.id])} className={"rounded-lg border px-3 py-2 text-xs " + (selectedSkills.includes(skill.id) ? "border-[#087e78] bg-[#eef8f4] text-[#087e78]" : "border-[#e5edeb] text-[#647780]")}>{skill.name}</button>)}</div></div>
             <button disabled={busy} className="btn btn-primary w-full">{busy ? "در حال ثبت..." : "ارسال آگهی برای بازبینی"}</button>
           </form>
-        </section>
+        </section>}
         <section className="rounded-2xl border border-[#e5edeb] bg-white p-6">
           <h2 className="text-lg font-extrabold">آگهی‌های شرکت</h2>
-          <div className="mt-4 space-y-3">{jobs.map((job) => <div key={job.id} className="rounded-xl bg-[#f7faf9] p-4"><div className="font-bold">{job.title}</div><div className="mt-2 flex flex-wrap items-center justify-between gap-2"><span className="text-xs text-[#647780]">{job.city ?? "بدون شهر"}</span><span className="rounded-lg bg-white px-3 py-2 text-xs font-bold text-[#54716c]">{jobStatus[job.status] ?? job.status}</span></div><button onClick={() => loadApplicants(job.id)} className="mt-3 text-xs font-bold text-[#087e78]">مشاهده متقاضیان ←</button></div>)}{jobs.length === 0 && <p className="text-sm text-[#819096]">هنوز آگهی‌ای ثبت نکرده‌اید.</p>}</div>
+          <div className="mt-4 space-y-3">{jobs.map((job) => <div key={job.id} className="rounded-xl bg-[#f7faf9] p-4"><div className="font-bold">{job.title}</div><div className="mt-2 flex flex-wrap items-center justify-between gap-2"><span className="text-xs text-[#647780]">{job.city ?? "بدون شهر"}</span><span className="rounded-lg bg-white px-3 py-2 text-xs font-bold text-[#54716c]">{jobStatus[job.status] ?? job.status}</span></div>{canManageHiring && <button onClick={() => loadApplicants(job.id)} className="mt-3 text-xs font-bold text-[#087e78]">مشاهده متقاضیان ←</button>}</div>)}{jobs.length === 0 && <p className="text-sm text-[#819096]">هنوز آگهی‌ای ثبت نکرده‌اید.</p>}</div>
         </section>
       </div>
-      {selectedJobId && <section className="mt-8 rounded-2xl border border-[#e5edeb] bg-white p-6">
+      {canManageHiring && selectedJobId && <section className="mt-8 rounded-2xl border border-[#e5edeb] bg-white p-6">
         <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-extrabold">متقاضیان آگهی انتخاب‌شده</h2><span className="text-xs text-[#819096]">{applicants.length} متقاضی</span></div>
         <div className="mt-4 space-y-3">{applicants.map((applicant) => {
           const actions: { label: string; status: string }[] = applicant.status === "submitted" ? [{ label: "علامت‌گذاری مشاهده‌شده", status: "viewed" }, { label: "انتخاب اولیه", status: "shortlisted" }, { label: "رد", status: "rejected" }] :

@@ -21,7 +21,7 @@ async function main() {
     const suffix = randomUUID();
     const companyUser = await client.query(
       "INSERT INTO users (email, password_hash, role, status, email_verified_at) VALUES ($1, 'ci-dummy-hash', 'employer', 'active', now()) RETURNING id",
-      [`company-role-owner-${suffix}@ci.invalid`],
+      [`company-role-invalid-${suffix}@ci.invalid`],
     );
     const ownerId = companyUser.rows[0]?.id;
     if (typeof ownerId !== "string") throw new Error("Could not create company-role owner fixture.");

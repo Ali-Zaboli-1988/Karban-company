@@ -51,6 +51,7 @@ export class CompaniesService {
       province: companies.province,
       verificationStatus: companies.verificationStatus,
       isDemo: companies.isDemo,
+      memberRole: companyMembers.memberRole,
     }).from(companyMembers)
       .innerJoin(companies, eq(companyMembers.companyId, companies.id))
       .where(eq(companyMembers.userId, userId)).limit(1);

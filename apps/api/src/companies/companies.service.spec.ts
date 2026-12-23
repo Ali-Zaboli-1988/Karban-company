@@ -38,6 +38,20 @@ function createHarness(membershipRows: Row[], updatedRows: Row[] = [{
   return { db, transaction, select, update, insert, insertValues, updateValues };
 }
 
+describe('CompaniesService membership context', () => {
+  it('returns the authenticated member role with the company profile', async () => {
+    const row = { id: 'company-1', name: 'شرکت نمونه', slug: 'company-sample', verificationStatus: 'verified', memberRole: 'viewer' };
+    const builder: Record<string, ReturnType<typeof vi.fn>> = {};
+    builder.innerJoin = vi.fn(() => builder);
+    builder.where = vi.fn(() => builder);
+    builder.limit = vi.fn(async () => [row]);
+    const db = { select: vi.fn(() => ({ from: vi.fn(() => builder) })) } as unknown as KarbanDatabase;
+
+    await expect(new CompaniesService(db).mine('viewer-1')).resolves.toEqual(row);
+    expect(builder.limit).toHaveBeenCalledWith(1);
+  });
+});
+
 describe('CompaniesService update authorization', () => {
   it('allows only the owner to update company details and records an audit event atomically', async () => {
     const harness = createHarness([{ companyId: 'company-1', memberRole: 'owner' }]);
