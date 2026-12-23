@@ -23,6 +23,7 @@
 - اسکریپت‌های ساخت ادمین محلی و Production نقش `admin` را به‌صورت تراکنشی ثبت می‌کنند.
 - صفحات Terms/Privacy، لوگو SVG، PWA manifest و service worker پایه.
 - Dockerfile، Docker Compose، Nginx config و CI workflow نوشته شده‌اند؛ API و migration با UID غیر-root، root filesystem read-only و `/tmp` محدود اجرا می‌شوند، Web نیز non-root است.
+- Nginx hardening: پنهان‌سازی نسخه، `X-Frame-Options: DENY`، `Permissions-Policy` برای غیرفعال‌کردن camera/microphone/geolocation و HSTS بدون `includeSubDomains` تا زمانی که HTTPS تمام زیردامنه‌ها تأیید نشده باشد؛ CI اکنون syntax هر دو config HTTP و TLS را با `nginx -t` بررسی می‌کند.
 - Production environment validation در startup فعال است؛ secretهای ضعیف/placeholder، DB password ناسازگار، loopback و origin/SMTP نامعتبر رد می‌شوند. SMTP در حالت STARTTLS، TLS 1.2+ را اجباری می‌کند.
 - MFA اجباری برای admin/support در Production: TOTP، کلید رمزنگاری AES-256-GCM، challenge کوتاه‌عمر، replay prevention، recovery code یک‌بارمصرف، session binding و script بازیابی اضطراری با revoke تمام نشست‌ها. بازیابی گذرواژه challengeهای MFA استفاده‌نشده را نیز در همان تراکنش باطل می‌کند.
 - Refresh token rotation با تشخیص replay: استفادهٔ مجدد از توکن چرخش‌یافته باعث revoke نشست‌های فعال می‌شود؛ توکن‌های باطل‌شده بدون successor (مانند logout یا password reset) به‌تنهایی باعث revoke نشست‌های جدید نمی‌شوند.
