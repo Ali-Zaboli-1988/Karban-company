@@ -82,6 +82,8 @@ describe('S3StorageService configuration', () => {
     expect(signedHeaders.split(';')).toEqual(expect.arrayContaining([
       'content-length', 'content-type', 'x-amz-meta-fileid', 'x-amz-meta-ownerid', 'x-amz-meta-purpose',
     ]));
+    expect(url).not.toContain('x-amz-sdk-checksum-algorithm');
+    expect(signedHeaders).not.toContain('x-amz-checksum-');
     await storage.onModuleDestroy();
   });
 
