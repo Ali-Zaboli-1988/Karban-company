@@ -36,6 +36,7 @@ MIME ارسالی مرورگر به‌تنهایی قابل اعتماد نیس�
 - `S3_FORCE_PATH_STYLE`: برای MinIO اغلب `true` و برای بسیاری از endpointهای مجازی-provider `false` است؛ مستندات provider را بررسی کنید.
 - `S3_UPLOAD_URL_TTL_SECONDS`: پیش‌فرض ۳۰۰ ثانیه.
 - `S3_DOWNLOAD_URL_TTL_SECONDS`: پیش‌فرض ۱۲۰ ثانیه.
+- برای سازگاری Presigned PUT با Saku Cloud، سازندهٔ `S3Client` باید `requestChecksumCalculation: 'WHEN_REQUIRED'` داشته باشد؛ حالت پیش‌فرض SDK می‌تواند checksum اختیاری را به URL امضاشده اضافه کند و provider برای آن HTTP 400 برگرداند.
 - `CLAMAV_HOST`, `CLAMAV_PORT`, `CLAMAV_TIMEOUT_MS`: دسترسی خصوصی API به daemon اسکن.
 - `FILE_SCAN_QUEUE_LIMIT`: تعداد درخواست‌های منتظر برای هر process؛ پیش‌فرض ۱ و محدوده ۰ تا ۱۰. سقف اسکن فعال در کل deployment مستقل از تعداد replica برابر ۱ است.
 - `FILE_SCAN_QUEUE_TIMEOUT_MS`: حداکثر انتظار در صف محلی؛ پیش‌فرض ۶۰ ثانیه.
