@@ -92,6 +92,7 @@ export class S3StorageService implements OnModuleDestroy {
       region,
       endpoint: endpointUrl.origin + endpointUrl.pathname.replace(/\/$/, ''),
       forcePathStyle,
+      requestChecksumCalculation: 'WHEN_REQUIRED',
       credentials: { accessKeyId, secretAccessKey },
       requestHandler: new NodeHttpHandler({ connectionTimeout: 3_000, requestTimeout: 5_000 }),
       maxAttempts: 2,
