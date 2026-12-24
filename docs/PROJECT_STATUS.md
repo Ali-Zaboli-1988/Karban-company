@@ -6,7 +6,7 @@
 
 ## آخرین وضعیت عملیاتی — ۱۴۰۵/۱۰/۰۳
 
-- آخرین commit روی شاخه `main` برابر `84e2c81` است؛ تنظیمات S3 از `.env` جدا و فقط به API تزریق می‌شود. آخرین تغییرات در Box با lint، ۳۲۸ تست موفق و build کامل بررسی شدند؛ اجرای Docker Compose و CI پس از این تغییرات هنوز باید تأیید شود.
+- آخرین commit روی شاخه `main` برابر `f43bac9` است؛ تنظیمات S3 از `.env` جدا و فقط به API تزریق می‌شود. آخرین تغییرات در Box با lint، ۳۲۸ تست موفق و build کامل بررسی شدند؛ اجرای Docker Compose و CI پس از این تغییرات هنوز باید تأیید شود.
 - GitHub Actions، اجرای CI `51448226925` را برای همین commit با نتیجهٔ `success` تکمیل کرد؛ تمام ۲۴ مرحله موفق بودند، از جمله مهاجرت و تست PostgreSQL، backup/restore، npm audit، lint، تست‌های Redis و ClamAV، build، Compose، Nginx، ساخت هر دو Docker image و اجرای Seed نمایشی همراه audit مالکیت. `actions/checkout@v7` و `actions/setup-node@v7` نیز روی Node 24 اجرا شدند و هشدار deprecation قبلی برطرف شد.
 - قابلیت مدیریت اعضای شرکت، دعوت، حذف عضو غیرمالک و انتقال تأییدشدهٔ مالکیت تکمیل شده است. migration `0025_company_single_owner_invariant.sql` قید حداکثر یک مالک و triggerهای deferred برای الزام دقیقاً یک مالک را اضافه می‌کند؛ migration در صورت مشاهدهٔ anomaly تاریخی fail closed می‌شود. وضعیت suspended/ایمیل تأییدنشدهٔ شرکت‌های نمایشی `is_demo=true` به‌دلیل طراحی Seed از بررسی eligibility مالک واقعی مستثناست، اما الزام دقیقاً یک مالک همچنان برقرار است.
 - دیتابیس توسعهٔ محلی Box پس از ممیزی فقط‌خواندنی (۸ شرکت نمایشی، بدون anomaly ساختاری) migration `0025` را با موفقیت اعمال کرد؛ تست PostgreSQL آن نیز موفق شد. اسکریپت Seed اصلاح شد تا user، نقش `employer` در `user_roles`، company و owner را در یک transaction ثبت کند و با triggerهای deferred سازگار باشد. CI این مسیر را روی PostgreSQL تازه اجرا و audit پس از Seed را موفق کرد. audit دیتابیس واقعی مقصد پیش از اجرای Production همچنان الزامی است.
@@ -67,7 +67,7 @@
 | Password reset smoke | موفق؛ token یک‌بارمصرف، جایگزینی hash، ابطال همه نشست‌ها و رد token تکراری |
 | API build | موفق |
 | Web production build | موفق |
-| Saku S3 واقعی (Box، ۱۴۰۵/۱۰/۰۳) | موفق؛ HeadBucket 200، PUT/HEAD، CopyObject شرطی با metadata replacement، private GET، anonymous GET=403 و cleanup کامل؛ lifecycle فقط برای `staging/` بعد از ۱ روز تنظیم شد؛ CORS تا تعیین origin نهایی باقی است |
+| Saku S3 واقعی (Box، ۱۴۰۵/۱۰/۰۳) | موفق؛ HeadBucket 200، presigned PUT=200، HEAD/GET، CopyObject با ETag درست و metadata replacement، ETag نادرست=412 بدون ساخت مقصد، anonymous GET=403 و cleanup کامل؛ lifecycle فقط برای `staging/` بعد از ۱ روز تنظیم شد؛ CORS تا تعیین origin نهایی باقی است |
 | GitHub Actions Run #76 (`51296151762`) برای commit `681f1a8` | موفق؛ audit وابستگی‌های npm، ۱۷ migration PostgreSQL، بکاپ رمزنگاری‌شده و restore ایزوله، تست تنظیمات backup، probe سلامت Production، MFA emergency reset، تست حریم پروفایل عمومی روی PostgreSQL، lint، ۲۴۹ unit/Redis tests، ClamAV واقعی و تشخیص EICAR، build، Compose config، اعتبارسنجی Nginx، هر دو Docker image و اجرای non-root |
 | ClamAV integration در GitHub Actions | موفق؛ daemon واقعی، stream سالم و تشخیص EICAR در Run #61 (`51285780121`) |
 | npm audit | صفر آسیب‌پذیری گزارش‌شده در بررسی محلی؛ CI اکنون با `npm audit --audit-level=moderate` برای آسیب‌پذیری moderate و بالاتر fail می‌شود؛ Run #76 موفق |
