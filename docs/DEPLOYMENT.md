@@ -19,10 +19,11 @@ sudo install -d -m 0750 -o "$USER" -g "$USER" /opt/karban
 cd /opt/karban
 git clone <PRIVATE_REPOSITORY_URL> .
 cp .env.example .env
-chmod 600 .env
+cp .env.api.example .env.api
+chmod 600 .env .env.api
 ~~~
 
-مقادیر .env را با مقادیر واقعی جایگزین کنید. برای secretها از مقادیر تصادفی مستقل استفاده کنید:
+مقادیر `.env` را با تنظیمات برنامه و مقادیر `.env.api` را با تنظیمات و کلیدهای اختصاصی bucket خصوصی S3 تکمیل کنید. فایل `.env.api` فقط به سرویس API تزریق می‌شود؛ آن را در Git یا log قرار ندهید. برای secretها از مقادیر تصادفی مستقل استفاده کنید:
 
 ~~~bash
 openssl rand -hex 48
@@ -38,7 +39,6 @@ openssl rand -hex 48
 - MFA_ENCRYPTION_KEY: دقیقاً ۳۲ بایت کلید AES-256-GCM با قالب hex؛ با `openssl rand -hex 32` تولید و مستقل از دیتابیس backup شود.
 - DATABASE_URL با همان گذرواژه PostgreSQL؛ گذرواژه باید حداقل ۳۲ بایت و با `POSTGRES_PASSWORD` دقیقاً یکسان باشد.
 - REDIS_URL با همان گذرواژه Redis؛ host باید خصوصی باشد و URL نباید به loopback اشاره کند.
-- S3_ENDPOINT، S3_REGION، S3_BUCKET، S3_ACCESS_KEY_ID، S3_SECRET_ACCESS_KEY و S3_FORCE_PATH_STYLE؛ bucket خصوصی و endpoint در Production حتماً HTTPS باشد.
 - CLAMAV_HOST و CLAMAV_PORT؛ در Compose مقدار پیش‌فرض `clamav:3310` است.
 
 API در Production هنگام startup placeholderها، secretهای ضعیف، hostهای loopback، originهای غیر HTTPS و تنظیمات ناقص SMTP را رد می‌کند. `WEB_PUBLIC_URL` باید یکی از originهای `WEB_ORIGIN` باشد. برای SMTP روی پورت‌هایی مانند 587، `SMTP_SECURE=false` به معنی STARTTLS اجباری با حداقل TLS 1.2 است؛ برای implicit TLS (معمولاً پورت 465)، `SMTP_SECURE=true` بگذارید. نام کاربری و گذرواژه SMTP در Production هر دو الزامی‌اند.
@@ -153,7 +153,7 @@ npm run db:seed -w apps/api
 openssl rand -hex 32
 ~~~
 
-4. مقادیر `BACKUP_S3_ENDPOINT`، `BACKUP_S3_REGION`، `BACKUP_S3_BUCKET`، `BACKUP_APP_FILES_BUCKET` (دقیقاً برابر مقدار `S3_BUCKET` در `.env`)، `BACKUP_S3_ACCESS_KEY_ID`، `BACKUP_S3_SECRET_ACCESS_KEY`، `BACKUP_S3_FORCE_PATH_STYLE`، `BACKUP_S3_PREFIX`، `BACKUP_ENCRYPTION_KEY` و `BACKUP_ENCRYPTION_KEY_ID` را در فایل خارج از Repository مانند `/etc/karban/backup.env` قرار دهید. دسترسی فایل فقط برای root باشد:
+4. مقادیر `BACKUP_S3_ENDPOINT`، `BACKUP_S3_REGION`، `BACKUP_S3_BUCKET`، `BACKUP_APP_FILES_BUCKET` (دقیقاً برابر مقدار `S3_BUCKET` در `.env.api`)، `BACKUP_S3_ACCESS_KEY_ID`، `BACKUP_S3_SECRET_ACCESS_KEY`، `BACKUP_S3_FORCE_PATH_STYLE`، `BACKUP_S3_PREFIX`، `BACKUP_ENCRYPTION_KEY` و `BACKUP_ENCRYPTION_KEY_ID` را در فایل خارج از Repository مانند `/etc/karban/backup.env` قرار دهید. دسترسی فایل فقط برای root باشد:
 
 ~~~bash
 sudo install -d -m 0700 /etc/karban
