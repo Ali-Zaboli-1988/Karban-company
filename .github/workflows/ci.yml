@@ -366,6 +366,7 @@ jobs:
       - run: npm run verify:csp-hashes -w apps/web
       - run: npm run verify:service-worker-cache -w apps/web
       - run: cp .env.example .env
+      - run: cp .env.api.example .env.api
       - run: docker compose config
       - name: Verify Web container receives only required non-secret environment
         run: |
