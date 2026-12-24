@@ -67,6 +67,7 @@
 | Password reset smoke | موفق؛ token یک‌بارمصرف، جایگزینی hash، ابطال همه نشست‌ها و رد token تکراری |
 | API build | موفق |
 | Web production build | موفق |
+| Saku S3 واقعی (Box، ۱۴۰۵/۱۰/۰۳) | موفق؛ HeadBucket 200، PUT/HEAD، CopyObject شرطی با metadata replacement، private GET، anonymous GET=403 و cleanup کامل؛ CORS و lifecycle هنوز تنظیم نشده‌اند |
 | GitHub Actions Run #76 (`51296151762`) برای commit `681f1a8` | موفق؛ audit وابستگی‌های npm، ۱۷ migration PostgreSQL، بکاپ رمزنگاری‌شده و restore ایزوله، تست تنظیمات backup، probe سلامت Production، MFA emergency reset، تست حریم پروفایل عمومی روی PostgreSQL، lint، ۲۴۹ unit/Redis tests، ClamAV واقعی و تشخیص EICAR، build، Compose config، اعتبارسنجی Nginx، هر دو Docker image و اجرای non-root |
 | ClamAV integration در GitHub Actions | موفق؛ daemon واقعی، stream سالم و تشخیص EICAR در Run #61 (`51285780121`) |
 | npm audit | صفر آسیب‌پذیری گزارش‌شده در بررسی محلی؛ CI اکنون با `npm audit --audit-level=moderate` برای آسیب‌پذیری moderate و بالاتر fail می‌شود؛ Run #76 موفق |
