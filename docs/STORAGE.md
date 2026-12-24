@@ -27,7 +27,7 @@ MIME ارسالی مرورگر به‌تنهایی قابل اعتماد نیس�
 
 ## متغیرهای محیطی
 
-در `.env` واقعی، مقادیر خالی را با تنظیمات ارائه‌دهنده انتخاب‌شده جایگزین کنید. مقادیر خالی برای توسعه محلی مجازند؛ در Production شروع API به مقادیر معتبر نیاز دارد. فایل `.env` هرگز نباید وارد Git شود.
+متغیرهای S3 را در فایل جداگانهٔ `.env.api` نگه دارید؛ الگوی آن `.env.api.example` است. در استقرار، این فایل با مجوز `600` ساخته می‌شود و فقط به سرویس API تزریق می‌شود. مقادیر خالی برای توسعه محلی مجازند؛ در Production شروع API به مقادیر معتبر نیاز دارد. هیچ‌یک از فایل‌های `.env` یا `.env.api` نباید وارد Git شوند.
 
 - `S3_ENDPOINT`: آدرس HTTPS endpoint مربوط به S3-compatible provider.
 - `S3_REGION`: منطقه امضای provider؛ مقدار `auto` فقط در صورتی که provider پشتیبانی کند.
@@ -107,7 +107,9 @@ Docker Compose از image رسمی `clamav/clamav:1.5_base` با volume پاید
 - Production readiness در صورت نبود S3 یا ClamAV یا عدم پاسخ‌گویی آن‌ها fail-closed می‌شود؛ در development این وابستگی‌ها اختیاری‌اند.
 - Unit tests مربوط به پروتکل ClamAV با یک سرور TCP آزمایشی (fake daemon) اجرا می‌شوند. علاوه بر آن، GitHub Actions با image واقعی `clamav/clamav:1.5_base` اتصال TCP و `zPING`/`PONG`، اسکن stream سالم و تشخیص امضای EICAR را آزمایش می‌کند؛ اجرای این integration test در Run #48 موفق شد.
 - Migrationهای `0007_private_files.sql` تا `0017_moderation_reports_appeals.sql` در مخزن موجودند. Migration `0011_private_file_maintenance_state.sql` جدول پایدار cursorهای reconciliation، Migration `0012_privileged_user_mfa.sql` جداول/فیلدهای MFA و Migration `0013_support_ticket_messages.sql` تاریخچه پیام‌های پشتیبانی و backfill پیام‌های اولیه را اضافه می‌کند؛ Migration `0014_expiry_maintenance_indexes.sql` indexهای زمان انقضا و اصلاح مهلت انتشار آگهی را اضافه می‌کند؛ Migration `0015_saved_searches.sql` جدول جستجوهای ذخیره‌شده و lease/cursor اعلان ایمیلی را اضافه می‌کند؛ Migration `0016_interview_appointments.sql` مصاحبه‌ها، status workflow و index جلوگیری از بیش از یک مصاحبه فعال برای هر درخواست را اضافه می‌کند؛ Migration `0017_moderation_reports_appeals.sql` هدف polymorphic گزارش‌ها، صف اعتراض، metadata اقدام نظارتی و فیلدهای مخفی‌سازی پیام/پروفایل را اضافه می‌کند. اجرای migrationها در CI روی PostgreSQL واقعی آزمایش می‌شود؛ هیچ migrationی روی VPS یا دیتابیس Production اجرا نشده است و پیش از استقرار باید وضعیت migration مقصد جداگانه بررسی و سپس با برنامهٔ پشتیبان‌گیری اجرا شود.
-- **اتصال به bucket واقعی، CORS واقعی مرورگر و انتقال end-to-end فایل هنوز آزمایش نشده‌اند.** daemon واقعی ClamAV فقط در CI آزمایش شده و هنوز در محیط staging/Production مستقر نیست. پیش از استفاده عملی باید provider انتخاب، credentials محدود ساخته، CORS تنظیم و یک PDF آزمایشی غیرحساس از ابتدا تا انتها در staging بارگذاری، اسکن، دانلود و حذف شود.
+- **اتصال واقعی S3 در Saku Cloud با bucket خصوصی `karban-storage-test-20261224` آزمایش شد:** `HeadBucket` با HTTP 200، آپلود، `HeadObject`، `CopyObject` با شرط ETag و `MetadataDirective=REPLACE`، دریافت خصوصی، رد دریافت ناشناس با HTTP 403 و حذف/تأیید نبودن objectهای آزمایشی همگی موفق شدند. هیچ دادهٔ کاربری در این آزمون استفاده نشد و bucket پس از cleanup خالی بود.
+- **CORS و lifecycle هنوز در bucket تنظیم نشده‌اند.** CORS باید پس از مشخص‌شدن origin واقعی فرانت‌اند، فقط برای همان origin و هدرهای لازم PUT تنظیم شود؛ از wildcard استفاده نشود. lifecycle فقط برای prefix `staging/` و پس از ۱ روز تنظیم شود؛ برای `private/` قانون حذف خودکار نسازید.
+- daemon واقعی ClamAV فقط در CI آزمایش شده و هنوز در محیط staging/Production مستقر نیست. انتقال کامل یک PDF از مرورگر تا API، اسکن ClamAV، فعال‌سازی رزومه و دانلود نهایی هنوز در staging انجام نشده است.
 
 
 ## دوره‌های نگهداری مرتبط با پایگاه داده
