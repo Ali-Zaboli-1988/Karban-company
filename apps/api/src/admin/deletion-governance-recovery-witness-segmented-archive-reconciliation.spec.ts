@@ -10,7 +10,9 @@ import { createRecoveryWitnessLedgerSegmentCheckpoint, hashRecoveryWitnessLedger
 import type { RecoveryWitnessLedgerPersistedEvent } from './deletion-governance-recovery-witness-ledger-reconstruction.js';
 import { type RecoveryWitnessRegistryPolicy } from './deletion-governance-recovery-witness-registry.js';
 import { reconcileRecoveryWitnessSegmentedArchive, RecoveryWitnessSegmentedArchiveReader,
-  type RecoveryWitnessArchiveReconciliationInput } from './deletion-governance-recovery-witness-segmented-archive-reconciliation.js';
+  reconcileRecoveryWitnessSegmentedArchiveWithTrustRegistry, type RecoveryWitnessArchiveReconciliationInput } from './deletion-governance-recovery-witness-segmented-archive-reconciliation.js';
+import { createRecoveryAnchorTrustApproval, hashRecoveryAnchorTrustEvent, type RecoveryAnchorTrustEvent,
+  type RecoveryAnchorTrustGovernanceSigner } from './deletion-governance-recovery-witness-anchor-trust-registry.js';
 
 const authorityId = 'stage-225-reconciliation'; const now = '2026-12-26T00:00:00.000Z'; const zero = '0'.repeat(64);
 const authority: RecoveryAuthorityContract = { authorityId, contractVersion: 1, active: true, minimumWitnesses: 1,
@@ -92,6 +94,24 @@ describe('segmented recovery archive reconciliation — Stage 225', () => {
   it('detects a stale archive head projection', () => {
     const input = build(); input.archiveHead = { ...input.archiveHead!, generation: 0 };
     expect(reconcileRecoveryWitnessSegmentedArchive(input).status).toBe('HEAD_PROJECTION_MISMATCH');
+  });
+
+  it('uses the quorum-verified durable anchor trust ledger instead of caller-supplied anchor keys', () => {
+    const { anchorSigners: _untrusted, ...reconciliation } = build();
+    const governancePairs = [generateKeyPairSync('ed25519'), generateKeyPairSync('ed25519')];
+    const governanceSigners: RecoveryAnchorTrustGovernanceSigner[] = governancePairs.map((pair, index) => ({
+      keyId: `approval-${index ? 'b' : 'a'}`, publicKeyPem: pair.publicKey.export({ type: 'spki', format: 'pem' }).toString(), active: true }));
+    const event: RecoveryAnchorTrustEvent = { version: 1, eventId: randomUUID(), authorityId, generation: 1,
+      previousEventHash: zero, action: 'REGISTER', keyId: 'anchor-key', occurredAt: '2026-12-25T00:00:00.000Z',
+      reasonCode: 'anchor.register', previousKeyFingerprint: null, nextKeyId: 'anchor-key',
+      nextPublicKeyPem: anchorPair.publicKey.export({ type: 'spki', format: 'pem' }).toString(), approvals: [] };
+    event.approvals = governancePairs.map((pair, index) => createRecoveryAnchorTrustApproval(event,
+      `approval-${index ? 'b' : 'a'}`, pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()));
+    const trustEventHash = hashRecoveryAnchorTrustEvent(event);
+    const result = reconcileRecoveryWitnessSegmentedArchiveWithTrustRegistry({ ...reconciliation,
+      trustRegistry: { authority, events: [event], governanceSigners, minimumApprovals: 2,
+        expectedGeneration: 1, expectedHeadHash: trustEventHash, now } });
+    expect(result.status).toBe('VERIFIED');
   });
   it('rejects duplicate anchor signer identities', () => {
     const input = build(); input.anchorSigners = [...input.anchorSigners, ...input.anchorSigners];
