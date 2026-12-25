@@ -110,6 +110,14 @@ describe('independent deletion approval verifier — Stage 200', () => {
     expect(verifyIndependentDeletionApproval(payload, malformed, evidence.trusted).errors).toContain('invalid_signature_encoding');
   });
 
+  it('fails closed for a malformed approval record instead of throwing', () => {
+    const evidence = validEvidence();
+    const malformed = [null, evidence.approvals[1]] as unknown as IndependentDeletionApprovalSigner[];
+    const result = verifyIndependentDeletionApproval(payload, malformed, evidence.trusted);
+    expect(result.status).toBe('rejected');
+    expect(result.errors).toContain('invalid_approval_record');
+  });
+
   it('never authorizes release, deletion, replay or automatic mutation', () => {
     const evidence = validEvidence();
     expect(verifyIndependentDeletionApproval(payload, evidence.approvals, evidence.trusted)).toMatchObject({
