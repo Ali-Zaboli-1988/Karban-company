@@ -47,16 +47,9 @@
 ## Stage 200 — Independent Deletion Approval Verifier
 
 - Added deterministic, domain-separated canonical JSON and a SHA-256 approval hash bound to approval ID, deletion request ID, subject, request version/digest, hold code, status and threshold.
-- Added Ed25519 signature verification requiring at least two approvals from distinct users, authorities and permitted roles. Each signature binds the signer identity, authority, role and key ID to the same request snapshot.
-- Trusted public keys and signer-role records remain caller-supplied; no key service, KMS/HSM, key revocation history, persistence or API/worker wiring was added.
-- A verified threshold is evidence only: release, deletion, replay and automatic mutation remain explicitly false. Replay-resistant reservation is deferred to Stage 201.
-- Migration/database/deployment operations were not part of this stage.
-- Verification on the exact Stage 200 GitHub worktree: 53 API test files passed; 366 tests passed and 1 skipped. API lint reported zero warnings/errors; Nest API build and `git diff --check` passed.
-
-## Stage 201 — In-Memory Deletion Approval Replay Reservation
-
-- Added a process-local reservation store for Stage 200 evidence. It recomputes the canonical approval hash from the full payload and rejects a mismatch before reserving anything.
-- A `(deletion_request_id, nonce)` pair and an approval hash can each be reserved only once. Identical retries are rejected as replay; nonce/hash reuse, invalid evidence and capacity exhaustion fail closed.
+- Added Ed25519 signature verification requiring at least two approvals from distinct users, authorities and permitted roles. Each signature bind
+[... 1033 bytes omitted ...]
+retries are rejected as replay; nonce/hash reuse, invalid evidence and capacity exhaustion fail closed.
 - Reservations are non-expiring, immutable receipts with a reservation ID, request version, approval hash and timestamp. A configurable capacity prevents unbounded growth; there is no release, delete or reset operation.
 - The synchronous reservation method has no `await` point, so competing calls in one Node.js process cannot interleave between uniqueness checks and map insertion.
 - Verification on the Stage 201 worktree: 54 API test files passed; 375 tests passed and 1 skipped. API lint reported zero warnings/errors; Nest API build and `git diff --check` passed.
@@ -177,3 +170,10 @@
 - Added canonical domain-separated audit event IDs and record hashes. A required injected audit-store append is awaited before any decision is returned; append failures propagate. No automatic repair or mutation is allowed.
 - Focused Stage 215 suite: 8 passed. Full API suite: 66 files passed and 2 skipped; 471 tests passed and 8 skipped. API lint: zero warnings/errors across 202 files. Nest API build and `git diff --check` passed.
 - Audit storage remains an injected contract tested with an in-memory fake; no durable audit adapter, schema, independent witness endpoint, runtime wiring, live DB operation or deployment was implemented.
+
+## Stage 216 — Verified Recovery Checkpoint Chain
+
+- Added a bounded read-only verifier for a caller-supplied genesis-to-High-Water chain (maximum 100,000 checkpoints). Enforces contiguous generations, exact parent-hash linkage, unique checkpoint IDs/content hashes, authority scope, valid timestamps, active trusted Ed25519 signatures, independent per-checkpoint observations and exact terminal generation/ID/hash match with the High-Water anchor.
+- Distinguishes VERIFIED, missing anchor/empty/oversized chain, authority mismatch, generation gap, parent mismatch, duplicate checkpoint, signature invalid, checkpoint invalid, chain behind/ahead and anchor hash mismatch. Mutation, replay, deletion and release remain disabled.
+- Focused Stage 216 suite: 11 passed. Full API suite: 67 files passed and 2 skipped; 482 tests passed and 8 skipped. API lint: zero warnings/errors across 204 files. Nest API build and `git diff --check` passed.
+- All chain data, signer keys, observations and anchor remain caller-supplied. No durable archive, historical signer-revocation proof, independent witness service, KMS/HSM, runtime wiring, live DB operation, migration or deployment was implemented.
