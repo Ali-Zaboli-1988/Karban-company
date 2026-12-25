@@ -76,3 +76,11 @@
 - This store is process-local, non-durable and not shared between replicas; restart loses its reservations. Durable PostgreSQL tombstones and cross-replica uniqueness are deferred to Stage 202; uncertain COMMIT reconciliation is deferred to Stage 203.
 - No API/worker wiring, migration, live database operation or deployment occurred. Reservation never authorizes release, deletion, replay or automatic mutation.
 - Verification on the Stage 201 worktree: 54 API test files passed; 375 tests passed and 1 skipped. API lint reported zero warnings/errors; Nest API build and `git diff --check` passed.
+
+## Stage 202 — Permanent Deletion Approval Replay Tombstones
+
+- Added migration `0029_deletion_approval_replay_tombstones.sql` and the matching schema declaration. It stores only the nonce hash, never the raw nonce, and enforces unique request/nonce, approval hash, approval ID and reservation ID constraints.
+- UPDATE/DELETE are rejected by an append-only trigger; tombstones have no expiry or cleanup path. A domain-separated nonce hashing helper and unit tests were added.
+- The migration includes a transaction-scoped insert function that sets `synchronous_commit=on`; callers must commit before acknowledging success. This guarantees local WAL flush, not remote standby application. Function execution is revoked from PUBLIC and no application role was granted access.
+- Verification on the Stage 202 worktree: 55 API test files passed; 381 tests passed and 1 skipped. API lint reported zero warnings/errors; Nest API build and `git diff --check` passed.
+- The migration is authored only; no persistent database was changed. No database writer, API/worker integration or runtime activation was added. Ambiguous COMMIT acknowledgement and reconciliation are deferred to Stage 203. This stage grants no hold release, deletion, replay or automatic mutation.
