@@ -170,3 +170,10 @@
 - Added adapter unit tests and gated PostgreSQL integration tests for concurrent idempotent writers and persistence across connection-pool recreation.
 - Full API suite: 65 files passed and 2 skipped; 463 tests passed and 8 skipped. Adapter unit tests: 7 passed. PostgreSQL integration tests: 2 skipped because no dedicated test database endpoint/credentials were configured. API lint: zero warnings/errors across 200 files. Nest API build and `git diff --check` passed.
 - Adapter is not wired into a runtime endpoint/worker. No PostgreSQL endpoint or `psql` client was available; no migration or live DB operation was executed. Readiness checks do not replace independent failover and backup/restore drills.
+
+## Stage 215 — Independent Recovery Reconciliation Engine
+
+- Added an authority-scoped pure classifier comparing PostgreSQL High-Water and independent Witness heads. Distinguishes synchronized, witness behind/ahead, same-generation fork, missing anchor, missing witness/high-water, authority mismatch and malformed state.
+- Added canonical domain-separated audit event IDs and record hashes. A required injected audit-store append is awaited before any decision is returned; append failures propagate. No automatic repair or mutation is allowed.
+- Focused Stage 215 suite: 8 passed. Full API suite: 66 files passed and 2 skipped; 471 tests passed and 8 skipped. API lint: zero warnings/errors across 202 files. Nest API build and `git diff --check` passed.
+- Audit storage remains an injected contract tested with an in-memory fake; no durable audit adapter, schema, independent witness endpoint, runtime wiring, live DB operation or deployment was implemented.
