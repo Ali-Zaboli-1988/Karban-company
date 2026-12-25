@@ -77,3 +77,12 @@
 - Replica reads, inconsistent snapshots, unknown transaction outcome and read errors fail closed. Conflicting rows are `conflict`. The reconciler never retries an INSERT; retry, replay, release, deletion and automatic mutation remain disabled for every outcome.
 - The injected reader must provide trustworthy transaction-resolution evidence; the pure contract cannot prove it. No PostgreSQL adapter, transaction wiring, API/worker integration or deployment was added.
 - Verification on the exact Stage 203 worktree: focused suite 10/10 passed; full API suite 56 files passed, 391 tests passed and 1 skipped. API lint reported zero warnings/errors; Nest API build and `git diff --check` passed.
+
+
+## Stage 204 — Opt-in PostgreSQL Replay Tombstone Integration Fixture
+
+- Added an opt-in PostgreSQL integration suite covering eight concurrent identical reservations, same-request nonce reuse, approval-hash reuse and post-client tombstone visibility. Exactly one concurrent identical claim must succeed; unique conflicts must fail with SQLSTATE `23505`.
+- The suite requires all three `KARBAN_REPLAY_TEST_*` variables, enforces an exact expected database name ending `_test`, checks the supplied deletion request exists, and verifies the Stage 202 SQL function is installed. Partial configuration fails closed; absent configuration skips the suite.
+- Tests insert permanent append-only tombstones and intentionally do not clean them up. A fresh disposable test database is required for clean reruns. The suite never runs migrations or touches deletion requests.
+- Verification on the exact Stage 204 worktree: 56 API test files passed and 1 file skipped; 391 tests passed and 5 skipped (4 opt-in PostgreSQL cases plus 1 existing Redis integration case). Lint reported zero warnings/errors across 182 files; Nest API build and `git diff --check` passed. No disposable PostgreSQL endpoint was available, so live PostgreSQL cases remain unexecuted.
+- No runtime wiring, production migration or deployment occurred. Failover, standby durability, WAL archival and backup/restore remain unproven.
