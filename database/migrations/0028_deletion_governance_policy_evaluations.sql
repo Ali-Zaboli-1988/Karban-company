@@ -46,4 +46,3 @@ CREATE TRIGGER deletion_governance_policy_evaluations_append_only
   EXECUTE FUNCTION reject_deletion_governance_policy_evaluation_mutation();
 
 COMMIT;
-{Ͳ֭ڍ
