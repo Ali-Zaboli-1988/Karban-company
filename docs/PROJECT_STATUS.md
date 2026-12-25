@@ -13,8 +13,15 @@
 - Marketplace smoke test روی Box با موفقیت تمام ۲۵ جریان اصلی را اجرا کرد: ثبت‌نام/تأیید ایمیل، چرخش و revoke نشست، چندنقشی، پروفایل، شرکت، آگهی و moderation، درخواست استخدام، پیام‌رسانی، اعلان، گزارش، پشتیبانی، پیشنهادها و fail-closed فایل خصوصی. cleanup نیز تأیید شد؛ صفر کاربر/شرکت/آگهی/تیکت آزمایشی باقی ماند.
 - پیش‌نمایش توسعه روی Box فعال است: Web روی پورت ۳۰۰۰ با HTTP 200 و API روی پورت ۴۰۰۰ با health/readiness موفق. این فقط محیط توسعه است، نه Production. جستجوی عمومی فعلاً صفر آگهی نشان می‌دهد، چون تمام شرکت‌های نمونه عمداً unverified هستند و آگهی‌های آن‌ها برای رعایت سیاست تأیید شرکت منتشر نمی‌شوند.
 - bucket خصوصی `karban-company-private-files-20261223` در پنل آروان موجود و 
-[... 1601 bytes omitted ...]
-و اپلیکیشن Native.
+[... 77319 bytes omitted ...]
+محدود، رد redirect و کد خروج مناسب مانیتور بیرونی اضافه و در CI آزمایش شد. نصب uptime monitor مستقل، کانال هشدار و تاریخچه رخدادها در محیط staging/Production باقی است.
+
+### P2 — نسخه ۱ و فاز ۲
+- پرداخت Sandbox و سپس درگاه واقعی.
+- رزومه‌ساز و سرویس بازبینی رزومه.
+- آزمون مهارت و نشان تأیید.
+- شرکت چندکاربره و آژانس استخدام.
+- مصاحبه ویدیویی و اپلیکیشن Native.
 - ML فقط پس از جمع‌آوری داده باکیفیت و ارزیابی سوگیری.
 
 ## محدودیت‌ها و هشدارها
@@ -70,11 +77,10 @@
 - No API/worker wiring, migration, live database operation or deployment occurred. Reservation never authorizes release, deletion, replay or automatic mutation.
 - Verification on the Stage 201 worktree: 54 API test files passed; 375 tests passed and 1 skipped. API lint reported zero warnings/errors; Nest API build and `git diff --check` passed.
 
-
 ## Stage 202 — Permanent Deletion Approval Replay Tombstones
 
-- Added migration `0029_deletion_approval_replay_tombstones.sql` and the matching schema declaration. It stores only the nonce hash, never the raw nonce, and enforces unique request/nonce, approval hash, approval ID and reservation ID constraints.
-- UPDATE/DELETE are rejected by an append-only trigger; tombstones have no expiry or cleanup path. A domain-separated nonce hashing helper and unit tests were added.
-- The migration is authored only; no persistent database was changed. No database writer, transaction wrapper, API/worker integration or runtime activation was added. Future reservation writes must commit with the required synchronous durability policy before acknowledging success.
+- Added migration `0029_deletion_approval_replay_tombstones.sql` and the matching Drizzle schema declaration. It stores only a domain-separated nonce hash, never the raw nonce, and enforces unique request/nonce, approval hash, approval ID and reservation ID constraints.
+- UPDATE/DELETE are rejected by an append-only trigger; tombstones have no expiry or cleanup path. A nonce-hashing helper and unit tests were added.
+- Verification on the Stage 202 worktree: 55 API test files passed; 381 tests passed and 1 skipped. API lint reported zero warnings/errors; Nest API build and `git diff --check` passed.
+- Migration 0029 is authored only; it was not applied or executed against PostgreSQL. No database writer, transaction wrapper, API/worker integration or runtime activation was added. Future reservation writes must commit with the required synchronous durability policy before acknowledging success.
 - Ambiguous COMMIT acknowledgement and reconciliation are deferred to Stage 203. This stage grants no hold release, deletion, replay or automatic mutation.
-- Verification on the Stage 202 worktree: 55 API test files passed; 381 tests passed and 1 skipped. API lint reported zero warnings/errors; Nest API build and `git diff --check` passed. Migration 0029 was not applied or executed against PostgreSQL.
