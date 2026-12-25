@@ -162,3 +162,11 @@
 - Added migration `0030_recovery_high_water_authority.sql` with an immutable event ledger, authority-scoped head projection, uniqueness constraints, append-only trigger and advisory-lock/CAS append function. No application role is granted access; PUBLIC execution is revoked.
 - Focused Stage 213 suite: 8 passed. Full API suite: 64 files passed and 1 skipped; 456 tests passed and 6 skipped. API lint: zero warnings/errors across 197 files. Nest API build and `git diff --check` passed.
 - Migration was not applied or executed; this Box session had no PostgreSQL endpoint or `psql` client. No runtime adapter, role grant, live DB operation, failover validation or deployment was performed. The SQL function relies on the caller to verify checkpoint signatures and witness observations before append.
+
+## Stage 214 — PostgreSQL High-Water Adapter
+
+- Added `RecoveryHighWaterPostgresAdapter` with a single-client transaction, transaction-local `synchronous_commit=remote_apply`, authoritative-primary and synchronous-standby/WAL-archive readiness checks, per-authority transaction advisory lock, Stage 213 signature/observation verification, and database append-function CAS.
+- Added a dedicated ambiguous-COMMIT error carrying authority/checkpoint/generation/hash. The connection is destroyed, no blind retry or rollback is issued, and a read-only primary reconciliation method returns `APPLIED`, `NOT_APPLIED`, or `CONFLICT`.
+- Added adapter unit tests and gated PostgreSQL integration tests for concurrent idempotent writers and persistence across connection-pool recreation.
+- Full API suite: 65 files passed and 2 skipped; 463 tests passed and 8 skipped. Adapter unit tests: 7 passed. PostgreSQL integration tests: 2 skipped because no dedicated test database endpoint/credentials were configured. API lint: zero warnings/errors across 200 files. Nest API build and `git diff --check` passed.
+- Adapter is not wired into a runtime endpoint/worker. No PostgreSQL endpoint or `psql` client was available; no migration or live DB operation was executed. Readiness checks do not replace independent failover and backup/restore drills.
