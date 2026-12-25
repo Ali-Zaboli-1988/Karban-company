@@ -109,3 +109,12 @@
 - Every result keeps automatic mutation, replay, deletion and hold release disabled.
 - Verification on the exact Stage 207 worktree: focused suite 7/7 passed; full API suite 58 files passed and 1 skipped, 406 tests passed and 6 skipped. Lint: zero warnings/errors across 185 files. Nest API build and `git diff --check` passed.
 - Trusted keys and observations remain caller-supplied; no witness service, independent immutable storage, KMS/HSM, key lifecycle/revocation history, persistence, exporter or runtime API/worker integration exists. Single-checkpoint verification does not establish chain continuity. No live database, migration or deployment was performed.
+
+## Stage 208 — Canonical Deletion Replay Ledger Snapshot
+
+- Added readCanonicalDeletionLedgerSnapshot() for the permanent replay tombstone ledger. It uses one PostgreSQL REPEATABLE READ READ ONLY transaction, commits on success, rolls back on error and always releases the client.
+- Records are ordered deterministically by deletion request, reservation timestamp and row ID. Timestamp values are formatted by PostgreSQL as UTC with six fractional digits before entering JavaScript, preserving microsecond precision.
+- Added versioned canonical JSON and a domain-separated SHA-256 digest (KARBANCO:DELETION-REPLAY-LEDGER-SNAPSHOT:V1); malformed hashes, request versions and timestamps fail closed.
+- Every snapshot prohibits automatic mutation, replay, deletion and release. The snapshot hash alone does not prove anti-rollback; independent observation/high-water evidence remains necessary.
+- Verification on the exact Stage 208 worktree: focused suite 8/8 passed; full API suite 59 files passed and 1 skipped, 414 tests passed and 6 skipped. Lint: zero warnings/errors across 187 files. Nest API build and git diff --check passed.
+- Tests use mocked PostgreSQL clients. No live PostgreSQL, migration, snapshot persistence/export, production operation, replay, deletion or deployment was performed.
