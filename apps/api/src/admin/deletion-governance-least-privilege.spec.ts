@@ -105,4 +105,3 @@ describe('deletion governance least-privilege policy — Stage 199', () => {
     expect(result).toMatchObject({ automaticMutationAllowed: false, privilegeGrantAllowed: false, privilegeRevokeAllowed: false, holdReleaseAllowed: false, deletionAllowed: false, replayAllowed: false });
   });
 });
-{Ͳ֭ڍ
