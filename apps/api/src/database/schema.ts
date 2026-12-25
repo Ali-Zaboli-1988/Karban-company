@@ -556,6 +556,27 @@ export const deletionRequests = pgTable('deletion_requests', {
   index('deletion_requests_lease_expiry_idx').on(t.leaseExpiresAt),
 ]);
 
+export const deletionHoldReviews = pgTable('deletion_hold_reviews', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  deletionRequestId: uuid('deletion_request_id').notNull()
+    .references(() => deletionRequests.id, { onDelete: 'restrict' }),
+  reviewerUserId: uuid('reviewer_user_id').notNull()
+    .references(() => users.id, { onDelete: 'restrict' }),
+  action: varchar('action', { length: 16 }).notNull(),
+  holdCode: varchar('hold_code', { length: 32 }).notNull(),
+  rationale: text('rationale').notNull(),
+  evidenceReference: varchar('evidence_reference', { length: 512 }).notNull(),
+  reviewedAt: timestamp('reviewed_at', { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  check('deletion_hold_reviews_action_check', sql`${t.action} IN ('confirm_hold', 'escalate')`),
+  check('deletion_hold_reviews_hold_code_check', sql`${t.holdCode} IN ('legal_review', 'open_case', 'ownership_conflict', 'retention_review', 'manual_review')`),
+  check('deletion_hold_reviews_rationale_check', sql`char_length(btrim(${t.rationale})) BETWEEN 20 AND 4000`),
+  check('deletion_hold_reviews_evidence_reference_check', sql`char_length(btrim(${t.evidenceReference})) BETWEEN 1 AND 512`),
+  index('deletion_hold_reviews_request_time_idx').on(t.deletionRequestId, t.reviewedAt, t.id),
+  index('deletion_hold_reviews_reviewer_time_idx').on(t.reviewerUserId, t.reviewedAt),
+]);
+
 export const mfaRecoveryCodes = pgTable('mfa_recovery_codes', {
   id: uuid('id').defaultRandom().primaryKey(),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
