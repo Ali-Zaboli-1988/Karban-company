@@ -577,6 +577,27 @@ export const deletionHoldReviews = pgTable('deletion_hold_reviews', {
   index('deletion_hold_reviews_reviewer_time_idx').on(t.reviewerUserId, t.reviewedAt),
 ]);
 
+export const deletionHoldReviewAttestations = pgTable('deletion_hold_review_attestations', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  reviewId: uuid('review_id').notNull()
+    .references(() => deletionHoldReviews.id, { onDelete: 'restrict' }),
+  deletionRequestId: uuid('deletion_request_id').notNull()
+    .references(() => deletionRequests.id, { onDelete: 'restrict' }),
+  attesterUserId: uuid('attester_user_id').notNull()
+    .references(() => users.id, { onDelete: 'restrict' }),
+  attesterAuthorityId: varchar('attester_authority_id', { length: 128 }).notNull(),
+  keyId: varchar('key_id', { length: 128 }).notNull(),
+  reviewRecordSha256: varchar('review_record_sha256', { length: 64 }).notNull(),
+  signatureBase64: text('signature_base64').notNull(),
+  attestationHash: varchar('attestation_hash', { length: 64 }).notNull(),
+  attestedAt: timestamp('attested_at', { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('deletion_hold_review_attestations_review_attester_uq').on(t.reviewId, t.attesterUserId),
+  index('deletion_hold_review_attestations_request_time_idx').on(t.deletionRequestId, t.attestedAt, t.id),
+  index('deletion_hold_review_attestations_attester_time_idx').on(t.attesterUserId, t.attestedAt),
+]);
+
 export const mfaRecoveryCodes = pgTable('mfa_recovery_codes', {
   id: uuid('id').defaultRandom().primaryKey(),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
