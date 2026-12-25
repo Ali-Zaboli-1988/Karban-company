@@ -10,7 +10,7 @@
 
 ## Security boundary and limitations
 
-- The migration is authored only. It has not been applied to a persistent development, staging or production database.
+- GitHub Actions CI run #186 applied and validated migration 0029 on its disposable PostgreSQL 17 service; the concurrent migration test confirmed all 29 migrations were applied exactly once. No persistent development, staging or production database was changed.
 - No PostgreSQL writer/adapter, transaction wrapper, API/worker integration or runtime activation was added. A future writer must insert the tombstone and commit with the required synchronous durability policy before acknowledging reservation success.
 - The migration includes a transaction-scoped reservation function that sets `synchronous_commit=on` before inserting. The caller must still commit before acknowledging success; this guarantees local WAL flush, not remote standby application. The unique indexes provide the database-level conflict boundary once the migration is applied; they do not by themselves resolve an ambiguous COMMIT acknowledgement. That reconciliation protocol is deferred to Stage 203.
 - No deletion, hold release, replay or automatic mutation is performed by this stage.
