@@ -221,3 +221,11 @@
 - UPDATE/DELETE are rejected by an append-only trigger; tombstones have no expiry or cleanup path. A domain-separated nonce hashing helper and unit tests were added.
 - The migration is authored only; no persistent database was changed. No database writer, transaction wrapper, API/worker integration or runtime activation was added. The migration includes a transaction-scoped insert function that sets `synchronous_commit=on`; callers must commit before acknowledging success. This guarantees local WAL flush, not remote standby application.
 - Ambiguous COMMIT acknowledgement and reconciliation are deferred to Stage 203. This stage grants no hold release, deletion, replay or automatic mutation.
+
+## Stage 203 — Ambiguous Deletion Approval COMMIT Reconciliation
+
+- Added a fail-closed reconciler for ambiguous tombstone COMMIT acknowledgements. It compares both unique lookup keys: `(deletion_request_id, nonce_hash)` and `approval_hash`.
+- `committed` requires both reads to return the exact same tombstone identity; `not_committed` requires both reads to return no row; disagreement is `conflict`; read failure is `unresolved`.
+- Every outcome keeps retry, replay, release, deletion and automatic mutation disabled. The reconciler never retries an INSERT.
+- The injected reader must use the authoritative primary; a lagging replica is not a valid reconciliation source. No DB adapter, transaction wiring, API/worker integration or deployment was added.
+- Verification on the Stage 203 worktree: 56 API test files passed; 389 tests passed and 1 skipped. API lint reported zero warnings/errors; Nest API build and `git diff --check` passed.
