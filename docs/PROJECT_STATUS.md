@@ -48,19 +48,8 @@
 
 - Added deterministic, domain-separated canonical JSON and a SHA-256 approval hash bound to approval ID, deletion request ID, subject, request version/digest, hold code, status and threshold.
 - Added Ed25519 signature verification requiring at least two approvals from distinct users, authorities and permitted roles. Each signature bind
-[... 1033 bytes omitted ...]
-retries are rejected as replay; nonce/hash reuse, invalid evidence and capacity exhaustion fail closed.
-- Reservations are non-expiring, immutable receipts with a reservation ID, request version, approval hash and timestamp. A configurable capacity prevents unbounded growth; there is no release, delete or reset operation.
-- The synchronous reservation method has no `await` point, so competing calls in one Node.js process cannot interleave between uniqueness checks and map insertion.
-- Verification on the Stage 201 worktree: 54 API test files passed; 375 tests passed and 1 skipped. API lint reported zero warnings/errors; Nest API build and `git diff --check` passed.
-- This store is process-local, non-durable and not shared between replicas; restart loses its reservations. Durable PostgreSQL tombstones and cross-replica uniqueness are deferred to Stage 202; uncertain COMMIT reconciliation is deferred to Stage 203. No API/worker wiring, migration, live database operation or deployment occurred.
-
-
-## Stage 202 — Permanent Deletion Approval Replay Tombstones
-
-- Added migration `0029_deletion_approval_replay_tombstones.sql` and the matching schema declaration. It stores only the nonce hash, never the raw nonce, and enforces unique request/nonce, approval hash, approval ID and reservation ID constraints.
-- UPDATE/DELETE are rejected by an append-only trigger; tombstones have no expiry or cleanup path. A domain-separated nonce hashing helper and unit tests were added.
-- GitHub Actions CI run #186 applied and validated migration 0029 on its disposable PostgreSQL 17 service; the concurrent migration test confirmed all 29 migrations were applied exactly once. No persistent development, staging or production database was changed. No database writer, transaction wrapper, API/worker integration or runtime activation was added. The migration includes a transaction-scoped insert function that sets `synchronous_commit=on`; callers must commit before acknowledging success. This guarantees local WAL flush, not remote standby application.
+[... 1574 bytes omitted ...]
+ion 0029 on its disposable PostgreSQL 17 service; the concurrent migration test confirmed all 29 migrations were applied exactly once. No persistent development, staging or production database was changed. No database writer, transaction wrapper, API/worker integration or runtime activation was added. The migration includes a transaction-scoped insert function that sets `synchronous_commit=on`; callers must commit before acknowledging success. This guarantees local WAL flush, not remote standby application.
 - Ambiguous COMMIT acknowledgement and reconciliation are deferred to Stage 203. This stage grants no hold release, deletion, replay or automatic mutation.
 
 ## Stage 203 — Ambiguous Deletion Approval COMMIT Reconciliation
@@ -177,3 +166,11 @@ retries are rejected as replay; nonce/hash reuse, invalid evidence and capacity 
 - Distinguishes VERIFIED, missing anchor/empty/oversized chain, authority mismatch, generation gap, parent mismatch, duplicate checkpoint, signature invalid, checkpoint invalid, chain behind/ahead and anchor hash mismatch. Mutation, replay, deletion and release remain disabled.
 - Focused Stage 216 suite: 11 passed. Full API suite: 67 files passed and 2 skipped; 482 tests passed and 8 skipped. API lint: zero warnings/errors across 204 files. Nest API build and `git diff --check` passed.
 - All chain data, signer keys, observations and anchor remain caller-supplied. No durable archive, historical signer-revocation proof, independent witness service, KMS/HSM, runtime wiring, live DB operation, migration or deployment was implemented.
+
+## Stage 217 — Recovery Archive Integrity & Provenance
+
+- Added a versioned, authority-scoped archive manifest with canonical domain-separated SHA-256 and Ed25519 signature. It binds archive identity, payload digest/size, checkpoint count and generation range, chain-head hash, producer, provenance history and signer key ID.
+- Added bounded provenance-history verification (maximum 64 entries), contiguous generations, unique archive IDs, authority consistency, exact parent-provenance hash links and minimum generation policy. Payload bytes must exactly equal the canonical serialization of the supplied checkpoint chain; Stage 216 independently verifies signatures, observations, continuity and High-Water anchor agreement.
+- Rejects malformed or unexpected archives, payload tampering/size mismatch, oversized payloads, provenance corruption, untrusted signer/signature failures and checkpoint-chain mismatch. Automatic mutation, replay, deletion and release remain disabled.
+- Focused Stage 217 suite: 6 passed. Full API suite: 68 files passed and 2 skipped; 488 tests passed and 8 skipped. API lint: zero warnings/errors across 206 files. Nest API build and `git diff --check` passed.
+- This remains a caller-supplied verification primitive, not durable archive storage. Hash linkage does not prove external custody, immutable retention, trusted timestamps or completeness before the supplied provenance history. No storage adapter, KMS/HSM, signer registry, runtime wiring, live DB operation, migration or deployment was implemented.
