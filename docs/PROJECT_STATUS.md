@@ -204,3 +204,12 @@
 - A verified threshold is evidence only: release, deletion, replay and automatic mutation remain explicitly false. Replay-resistant reservation is deferred to Stage 201.
 - Migration/database/deployment operations were not part of this stage.
 - Verification on the exact Stage 200 GitHub worktree: 53 API test files passed; 366 tests passed and 1 skipped. API lint reported zero warnings/errors; Nest API build and `git diff --check` passed.
+
+## Stage 201 — In-Memory Deletion Approval Replay Reservation
+
+- Added a process-local reservation store for Stage 200 evidence. It recomputes the canonical approval hash from the full payload and rejects a mismatch before reserving anything.
+- A `(deletion_request_id, nonce)` pair and an approval hash can each be reserved only once. Identical retries are rejected as replay; nonce/hash reuse, invalid evidence and capacity exhaustion fail closed.
+- Reservations are non-expiring, immutable receipts with a reservation ID, request version, approval hash and timestamp. A configurable capacity prevents unbounded growth; there is no release, delete or reset operation.
+- The synchronous reservation method has no `await` point, so competing calls in one Node.js process cannot interleave between uniqueness checks and map insertion.
+- Verification on the Stage 201 worktree: 54 API test files passed; 375 tests passed and 1 skipped. API lint reported zero warnings/errors; Nest API build and `git diff --check` passed.
+- This store is process-local, non-durable and not shared between replicas; restart loses its reservations. Durable PostgreSQL tombstones and cross-replica uniqueness are deferred to Stage 202; uncertain COMMIT reconciliation is deferred to Stage 203. No API/worker wiring, migration, live database operation or deployment occurred.
