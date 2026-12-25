@@ -14,3 +14,7 @@
 - No PostgreSQL writer/adapter, transaction wrapper, API/worker integration or runtime activation was added. A future writer must insert the tombstone and commit with the required synchronous durability policy before acknowledging reservation success.
 - The migration includes a transaction-scoped reservation function that sets `synchronous_commit=on` before inserting. The caller must still commit before acknowledging success; this guarantees local WAL flush, not remote standby application. The unique indexes provide the database-level conflict boundary once the migration is applied; they do not by themselves resolve an ambiguous COMMIT acknowledgement. That reconciliation protocol is deferred to Stage 203.
 - No deletion, hold release, replay or automatic mutation is performed by this stage.
+
+## Verification Evidence
+
+- Exact Stage 202 GitHub worktree verification: focused nonce-hash suite 6/6 passed; full API suite 55 files passed, 381 tests passed and 1 skipped; lint 0 warnings/errors; Nest build and `git diff --check` passed. PostgreSQL migration execution was not performed.
