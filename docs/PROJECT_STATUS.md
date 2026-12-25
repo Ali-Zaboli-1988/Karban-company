@@ -93,3 +93,11 @@
 - The test does not mutate or remove tombstones. It uses the existing Stage 204 `_test` database guard; a fresh disposable database is required for clean reruns.
 - Verification on the exact Stage 205 worktree: 56 API test files passed and 1 file skipped; 391 tests passed and 6 skipped (5 opt-in PostgreSQL cases plus 1 existing Redis integration case). Lint reported zero warnings/errors across 182 files; Nest API build and `git diff --check` passed. No disposable PostgreSQL endpoint was configured, so the live pool-recreation case remains unexecuted.
 - Pool recreation is not evidence of PostgreSQL server restart, failover, WAL recovery or backup/restore durability. No production database, deployment or runtime API/worker integration was changed.
+
+## Stage 206 — WAL, Replication, Failover and Backup/Restore Readiness Gate
+
+- Added an opt-in read-only PostgreSQL audit script that observes primary/standby role, WAL level, archive configuration, synchronous commit, synchronous standby configuration/streaming state, and WAL archiver status. It requires explicit `KARBAN_READINESS_AUDIT_CONFIRM=READ_ONLY_AUDIT`, uses read-only transaction defaults, and issues SELECT statements only.
+- Added a fail-closed readiness evaluator. SQL configuration alone can never establish operational failover, independent backup/restore, or permanent tombstone anti-rollback; all three independent attestations remain false and the result remains NO_GO. Automatic mutation, replay, deletion and release remain disabled.
+- Existing GitHub CI already defines a PostgreSQL 17 service and a CI-only encrypted backup/restore check. That workflow definition is not a passing run and cannot prove production backup/restore, off-site immutability, key recovery, PITR, failover or tombstone anti-rollback.
+- Verification on the exact Stage 206 worktree: focused suite 8/8 passed; full API suite 57 files passed and 1 skipped, 399 tests passed and 6 skipped. Lint: zero warnings/errors across 183 files. Nest API build and `git diff --check` passed.
+- No live PostgreSQL audit, failover, WAL archive retrieval, backup/restore, migration or deployment was performed; no operational DATABASE_URL was provided.
