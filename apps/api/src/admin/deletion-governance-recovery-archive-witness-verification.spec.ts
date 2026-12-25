@@ -102,6 +102,13 @@ describe('recovery archive independent witness & retention — Stage 218', () =>
     const shortRegistry = { ...input.registry, entries: input.registry.entries.map((entry) => ({ ...entry, expiresAt: '2027-06-01T00:00:00.000Z' })) };
     expect(verifyRecoveryArchiveWitnessReceipts({ ...input, registry: shortRegistry }).status).toBe('RETENTION_INSUFFICIENT');
   });
+  it('rejects a caller-supplied witness key that differs from the active registry key', () => {
+    const input = setup();
+    const substitute = generateKeyPairSync('ed25519');
+    const alteredWitnesses = { ...input.witnesses, 'witness-a': { ...input.witnesses['witness-a'],
+      publicKeyPem: substitute.publicKey.export({ type: 'spki', format: 'pem' }).toString() } };
+    expect(verifyRecoveryArchiveWitnessReceipts({ ...input, witnesses: alteredWitnesses }).status).toBe('REGISTRY_REJECTED');
+  });
   it('rejects stale observations, missing quorum and unverified upstream archives', () => {
     const input = setup();
     expect(verifyRecoveryArchiveWitnessReceipts({ ...input, receipts: input.receipts.map((r) => ({ ...r, observedAt: '2026-12-20T00:00:00.000Z' })) }).status).toBe('OBSERVATION_STALE');
