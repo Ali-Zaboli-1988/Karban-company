@@ -7,9 +7,24 @@ export interface DeletionApprovalTombstoneIdentity {
   nonceHash: string;
 }
 
+export interface DeletionApprovalTombstoneSnapshot {
+  source: 'authoritative_primary' | 'replica' | 'unknown';
+  consistentSnapshot: boolean;
+  originalTransactionResolved: boolean;
+  byRequestNonce: DeletionApprovalTombstoneIdentity | null;
+  byApprovalHash: DeletionApprovalTombstoneIdentity | null;
+}
+
 export interface DeletionApprovalTombstoneReader {
-  findByRequestNonce(deletionRequestId: string, nonceHash: string): Promise<DeletionApprovalTombstoneIdentity | null>;
-  findByApprovalHash(approvalHash: string): Promise<DeletionApprovalTombstoneIdentity | null>;
+  /**
+   * Must read both unique keys in one consistent snapshot from the writable
+   * authoritative primary, after the original transaction is known to have
+   * ended. A normal SELECT returning no visible row is not sufficient while
+   * the original transaction may still be in flight.
+   */
+  readAuthoritativeSnapshot(
+    expected: DeletionApprovalTombstoneIdentity,
+  ): Promise<DeletionApprovalTombstoneSnapshot>;
 }
 
 export interface DeletionApprovalCommitReconciliationDecision {
@@ -27,9 +42,10 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3
 const SHA256_PATTERN = /^[a-f0-9]{64}$/i;
 
 /**
- * Reconciles an ambiguous tombstone COMMIT by checking both unique lookup keys.
- * The reader must query the authoritative primary; this contract never retries
- * an INSERT and never authorizes replay, release, deletion or mutation.
+ * Reconciles an ambiguous tombstone COMMIT without retrying the INSERT.
+ * A negative result is emitted only after the original transaction is known
+ * to be resolved and both keys were read from one authoritative-primary
+ * snapshot. This contract does not itself implement or prove that adapter.
  */
 export async function reconcileAmbiguousDeletionApprovalCommit(
   expected: DeletionApprovalTombstoneIdentity,
@@ -45,34 +61,36 @@ export async function reconcileAmbiguousDeletionApprovalCommit(
     if (!SHA256_PATTERN.test(expected.approvalHash)) inputErrors.push('invalid_approval_hash');
     if (!SHA256_PATTERN.test(expected.nonceHash)) inputErrors.push('invalid_nonce_hash');
   }
-  if (!reader || typeof reader.findByRequestNonce !== 'function' || typeof reader.findByApprovalHash !== 'function') {
-    inputErrors.push('tombstone_reader_invalid');
-  }
+  if (!reader || typeof reader.readAuthoritativeSnapshot !== 'function') inputErrors.push('tombstone_reader_invalid');
   if (inputErrors.length > 0) return decision('invalid_input', null, inputErrors);
 
-  let byRequestNonce: DeletionApprovalTombstoneIdentity | null;
-  let byApprovalHash: DeletionApprovalTombstoneIdentity | null;
+  let snapshot: DeletionApprovalTombstoneSnapshot;
   try {
-    [byRequestNonce, byApprovalHash] = await Promise.all([
-      reader.findByRequestNonce(expected.deletionRequestId, expected.nonceHash),
-      reader.findByApprovalHash(expected.approvalHash),
-    ]);
+    snapshot = await reader.readAuthoritativeSnapshot(expected);
   } catch {
-    return decision('unresolved', null, ['authoritative_tombstone_read_failed']);
+    return decision('unresolved', null, ['authoritative_tombstone_snapshot_failed']);
   }
 
+  if (!snapshot || typeof snapshot !== 'object'
+    || snapshot.source !== 'authoritative_primary'
+    || snapshot.consistentSnapshot !== true
+    || snapshot.originalTransactionResolved !== true) {
+    return decision('unresolved', null, ['authoritative_stable_snapshot_not_proven']);
+  }
+
+  const byRequestNonce = snapshot.byRequestNonce;
+  const byApprovalHash = snapshot.byApprovalHash;
   if (byRequestNonce === null && byApprovalHash === null) {
-    return decision('not_committed', null, ['tombstone_not_found_on_authoritative_primary']);
+    return decision('not_committed', null, ['tombstone_absent_after_original_transaction_resolution']);
   }
   if (byRequestNonce === null || byApprovalHash === null) {
     return decision('conflict', null, ['unique_lookup_results_disagree']);
   }
-
-  if (!matchesIdentity(byRequestNonce, expected) || !matchesIdentity(byApprovalHash, expected)
+  if (!matchesIdentity(byRequestNonce, expected)
+    || !matchesIdentity(byApprovalHash, expected)
     || !matchesIdentity(byRequestNonce, byApprovalHash)) {
     return decision('conflict', null, ['tombstone_identity_mismatch']);
   }
-
   return decision('committed', expected.reservationId, []);
 }
 
