@@ -48,19 +48,8 @@
 
 - Added deterministic, domain-separated canonical JSON and a SHA-256 approval hash bound to approval ID, deletion request ID, subject, request version/digest, hold code, status and threshold.
 - Added Ed25519 signature verification requiring at least two approvals from distinct users, authorities and permitted roles. Each signature bind
-[... 1605 bytes omitted ...]
-AD_ONLY_AUDIT`, uses read-only transaction defaults, and issues SELECT statements only.
-- Added a fail-closed readiness evaluator. SQL configuration alone can never establish operational failover, independent backup/restore, or permanent tombstone anti-rollback; all three independent attestations remain false and the result remains NO_GO. Automatic mutation, replay, deletion and release remain disabled.
-- Existing GitHub CI already defines a PostgreSQL 17 service and a CI-only encrypted backup/restore check. That workflow definition is not a passing run and cannot prove production backup/restore, off-site immutability, key recovery, PITR, failover or tombstone anti-rollback.
-- Verification on the exact Stage 206 worktree: focused suite 8/8 passed; full API suite 57 files passed and 1 skipped, 399 tests passed and 6 skipped. Lint: zero warnings/errors across 183 files. Nest API build and `git diff --check` passed.
-- No live PostgreSQL audit, failover, WAL archive retrieval, backup/restore, migration or deployment was performed; no operational DATABASE_URL was provided.
-
-## Stage 207 — External Anti-Rollback Recovery Checkpoint Verifier
-
-- Added a pure Ed25519 checkpoint verifier with domain-separated canonical JSON binding checkpoint ID, authority, generation, parent hash, ledger hash, timestamp and key ID.
-- Requires an active trusted signer matching the checkpoint authority plus a separately supplied independent observation with matching authority, generation and exact checkpoint SHA-256. Invalid/missing evidence fails closed.
-- Every result keeps automatic mutation, replay, deletion and hold release disabled.
-- Verification on the exact Stage 207 worktree: focused suite 7/7 passed; full API suite 58 files passed and 1 skipped, 406 tests passed and 6 skipped. Lint: zero warnings/errors across 185 files. Nest API build and `git diff --check` passed.
+[... 1786 bytes omitted ...]
+ped, 406 tests passed and 6 skipped. Lint: zero warnings/errors across 185 files. Nest API build and `git diff --check` passed.
 - Trusted keys and observations remain caller-supplied; no witness service, independent immutable storage, KMS/HSM, key lifecycle/revocation history, persistence, exporter or runtime API/worker integration exists. Single-checkpoint verification does not establish chain continuity. No live database, migration or deployment was performed.
 
 ## Stage 208 — Canonical Deletion Replay Ledger Snapshot
@@ -169,3 +158,11 @@ AD_ONLY_AUDIT`, uses read-only transaction defaults, and issues SELECT statement
 - Enforces allowlisted registration, active-to-suspended and suspended-to-active transitions, terminal revocation, expiry-aware reinstatement, event ID uniqueness, no future timestamps and no registry-time regression. Returns a proposed registry projection; it does not mutate or persist caller state.
 - Focused Stage 220 suite: 11 passed. Full API suite: 71 files passed and 3 skipped; 514 tests passed and 11 skipped. API lint: zero warnings/errors across 213 files. Nest API build and `git diff --check` passed.
 - This is a pure verification/projection primitive. Event history and trusted signer keys are caller-supplied; no durable lifecycle ledger, signer registry, KMS/HSM, external key distribution/revocation, runtime wiring, migration or deployment was added. Organizational independence and key custody remain external controls. Automatic mutation, replay, deletion and release remain disabled.
+## Stage 221 — Durable Recovery Witness Lifecycle Ledger
+
+- Added migration `0032_recovery_witness_lifecycle_ledger.sql`: authority-scoped append-only event ledger, mutable head projection, unique event/generation/hash constraints, head-to-event foreign keys, UPDATE/DELETE/TRUNCATE protection, and PUBLIC privilege revocation. No application-role grants.
+- Added `RecoveryWitnessLifecyclePostgresLedger`: verifies signed lifecycle batches before DB acquisition; uses one transaction, per-authority advisory lock, CAS generation/hash, atomic event/head append, exact whole-batch idempotent replay, and fail-closed partial/fork/stale handling. Requires primary, WAL/archive configuration, `remote_apply`, and a proven synchronous streaming standby.
+- Ambiguous COMMIT destroys the connection; read-only authoritative-primary reconciliation classifies `APPLIED`, `NOT_APPLIED`, or `CONFLICT`. No automatic write retry.
+- Focused Stage 221 tests and dedicated `_test`-database integration tests added. Integration tests require `KARBAN_WITNESS_LIFECYCLE_TEST_DATABASE_URL` and `KARBAN_WITNESS_LIFECYCLE_TEST_DATABASE_NAME`; no live DB was available, so they remain gated.
+- No migration execution, role grants, runtime wiring, or deployment. Governance inputs and signer trust roots remain caller-supplied; durable trusted-registry retrieval, KMS/HSM custody, backup/restore and failover validation remain outside this stage.
+- Verification: focused ledger adapter suite 7 passed; full API suite 72 files passed and 4 skipped (521 passed, 13 skipped); lint zero warnings/errors across 216 files; Nest API build and diff check passed. PostgreSQL integration suite has 2 gated skips because no dedicated `_test` database endpoint/credentials were configured.
