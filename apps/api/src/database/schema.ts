@@ -174,9 +174,159 @@ export const companyMembers = pgTable('company_members', {
   primaryKey({ columns: [t.companyId, t.userId] }),
   index('company_members_user_idx').on(t.userId),
   uniqueIndex('company_members_single_company_uq').on(t.userId),
-  uniqueIndex('company_members_one
-[... 10160 bytes omitted ...]
-utes').notNull(),
+  uniqueIndex('company_members_one_owner_per_company_uq').on(t.companyId).where(sql`${t.memberRole} = 'owner'`),
+  check('company_members_member_role_check', sql`${t.memberRole} IN ('owner', 'recruiter', 'viewer')`),
+]);
+
+export const companyInvitations = pgTable('company_invitations', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'restrict' }),
+  invitedByUserId: uuid('invited_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  acceptedByUserId: uuid('accepted_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  email: varchar('email', { length: 254 }).notNull(),
+  memberRole: varchar('member_role', { length: 30 }).notNull(),
+  tokenHash: varchar('token_hash', { length: 64 }).notNull(),
+  status: varchar('status', { length: 30 }).notNull().default('pending'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  acceptedAt: timestamp('accepted_at', { withTimezone: true }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  deliveryFailedAt: timestamp('delivery_failed_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  check('company_invitations_email_normalized_check', sql`${t.email} = lower(btrim(${t.email}))`),
+  check('company_invitations_member_role_check', sql`${t.memberRole} IN ('recruiter', 'viewer')`),
+  check('company_invitations_token_hash_check', sql`${t.tokenHash} ~ '^[0-9a-f]{64}$'`),
+  check('company_invitations_status_check', sql`${t.status} IN ('pending', 'accepted', 'revoked', 'expired', 'delivery_failed')`),
+  check('company_invitations_expiry_check', sql`${t.expiresAt} > ${t.createdAt}`),
+  check('company_invitations_terminal_timestamps_check', sql`(${t.status} = 'accepted') = (${t.acceptedAt} IS NOT NULL) AND (${t.status} = 'revoked') = (${t.revokedAt} IS NOT NULL) AND (${t.status} = 'delivery_failed') = (${t.deliveryFailedAt} IS NOT NULL)`),
+  uniqueIndex('company_invitations_token_hash_uq').on(t.tokenHash),
+  uniqueIndex('company_invitations_one_pending_per_email_uq').on(t.companyId, t.email).where(sql`${t.status} = 'pending'`),
+  index('company_invitations_company_created_idx').on(t.companyId, t.createdAt),
+  index('company_invitations_pending_expiry_idx').on(t.expiresAt).where(sql`${t.status} = 'pending'`),
+]);
+
+export const companyOwnershipTransfers = pgTable('company_ownership_transfers', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'restrict' }),
+  fromOwnerUserId: uuid('from_owner_user_id').references(() => users.id, { onDelete: 'set null' }),
+  toUserId: uuid('to_user_id').references(() => users.id, { onDelete: 'set null' }),
+  targetEmail: varchar('target_email', { length: 254 }).notNull(),
+  formerOwnerRole: varchar('former_owner_role', { length: 30 }).notNull(),
+  tokenHash: varchar('token_hash', { length: 64 }).notNull(),
+  status: varchar('status', { length: 30 }).notNull().default('pending'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  acceptedAt: timestamp('accepted_at', { withTimezone: true }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  deliveryFailedAt: timestamp('delivery_failed_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  check('company_ownership_transfers_email_normalized_check', sql`${t.targetEmail} = lower(btrim(${t.targetEmail}))`),
+  check('company_ownership_transfers_former_role_check', sql`${t.formerOwnerRole} IN ('recruiter', 'viewer')`),
+  check('company_ownership_transfers_token_hash_check', sql`${t.tokenHash} ~ '^[0-9a-f]{64}$'`),
+  check('company_ownership_transfers_status_check', sql`${t.status} IN ('pending', 'accepted', 'revoked', 'expired', 'delivery_failed')`),
+  check('company_ownership_transfers_expiry_check', sql`${t.expiresAt} > ${t.createdAt}`),
+  check('company_ownership_transfers_terminal_timestamps_check', sql`(${t.status} = 'accepted') = (${t.acceptedAt} IS NOT NULL) AND (${t.status} = 'revoked') = (${t.revokedAt} IS NOT NULL) AND (${t.status} = 'delivery_failed') = (${t.deliveryFailedAt} IS NOT NULL)`),
+  uniqueIndex('company_ownership_transfers_token_hash_uq').on(t.tokenHash),
+  uniqueIndex('company_ownership_transfers_one_pending_per_company_uq').on(t.companyId).where(sql`${t.status} = 'pending'`),
+  uniqueIndex('company_ownership_transfers_one_pending_per_target_uq').on(t.toUserId).where(sql`${t.status} = 'pending' AND ${t.toUserId} IS NOT NULL`),
+  index('company_ownership_transfers_company_created_idx').on(t.companyId, t.createdAt),
+  index('company_ownership_transfers_pending_expiry_idx').on(t.expiresAt).where(sql`${t.status} = 'pending'`),
+]);
+
+export const categories = pgTable('categories', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  name: varchar('name', { length: 100 }).notNull(),
+  slug: varchar('slug', { length: 120 }).notNull(),
+  parentId: uuid('parent_id').references((): AnyPgColumn => categories.id, { onDelete: 'set null' }),
+  sortOrder: integer('sort_order').notNull().default(0),
+  isActive: boolean('is_active').notNull().default(true),
+}, (t) => [
+  uniqueIndex('categories_slug_uq').on(t.slug),
+  index('categories_parent_idx').on(t.parentId, t.sortOrder),
+]);
+
+export const skills = pgTable('skills', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  name: varchar('name', { length: 100 }).notNull(),
+  normalizedName: varchar('normalized_name', { length: 120 }).notNull(),
+  categoryId: uuid('category_id').references(() => categories.id, { onDelete: 'set null' }),
+  isActive: boolean('is_active').notNull().default(true),
+}, (t) => [
+  uniqueIndex('skills_normalized_name_uq').on(t.normalizedName),
+  index('skills_category_idx').on(t.categoryId),
+]);
+
+export const candidateSkills = pgTable('candidate_skills', {
+  candidateId: uuid('candidate_id').notNull().references(() => candidateProfiles.userId, { onDelete: 'cascade' }),
+  skillId: uuid('skill_id').notNull().references(() => skills.id, { onDelete: 'restrict' }),
+  proficiency: varchar('proficiency', { length: 20 }).notNull().default('intermediate'),
+  yearsExperience: integer('years_experience'),
+}, (t) => [primaryKey({ columns: [t.candidateId, t.skillId] })]);
+
+export const jobs = pgTable('jobs', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'restrict' }),
+  createdByUserId: uuid('created_by_user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  categoryId: uuid('category_id').references(() => categories.id, { onDelete: 'set null' }),
+  title: varchar('title', { length: 180 }).notNull(),
+  normalizedSearch: text('normalized_search').notNull().default(''),
+  slug: varchar('slug', { length: 220 }).notNull(),
+  description: text('description').notNull(),
+  requirements: text('requirements').notNull(),
+  benefits: text('benefits'),
+  employmentType: employmentType('employment_type').notNull(),
+  workplaceMode: workplaceMode('workplace_mode').notNull(),
+  city: varchar('city', { length: 80 }),
+  province: varchar('province', { length: 80 }),
+  salaryMinRial: bigint('salary_min_rial', { mode: 'number' }),
+  salaryMaxRial: bigint('salary_max_rial', { mode: 'number' }),
+  salaryIsNegotiable: boolean('salary_is_negotiable').notNull().default(false),
+  experienceMinYears: integer('experience_min_years').notNull().default(0),
+  status: jobStatus('status').notNull().default('draft'),
+  publishedAt: timestamp('published_at', { withTimezone: true }),
+  expiresAt: timestamp('expires_at', { withTimezone: true }),
+  viewCount: integer('view_count').notNull().default(0),
+  isDemo: boolean('is_demo').notNull().default(false),
+  ...timestamps,
+}, (t) => [
+  uniqueIndex('jobs_slug_uq').on(t.slug),
+  index('jobs_status_published_idx').on(t.status, t.publishedAt),
+  index('jobs_status_expires_idx').on(t.status, t.expiresAt),
+  index('jobs_city_type_idx').on(t.city, t.employmentType),
+  index('jobs_company_status_idx').on(t.companyId, t.status),
+  index('jobs_category_idx').on(t.categoryId),
+]);
+
+export const jobSkills = pgTable('job_skills', {
+  jobId: uuid('job_id').notNull().references(() => jobs.id, { onDelete: 'cascade' }),
+  skillId: uuid('skill_id').notNull().references(() => skills.id, { onDelete: 'restrict' }),
+  isRequired: boolean('is_required').notNull().default(true),
+}, (t) => [primaryKey({ columns: [t.jobId, t.skillId] })]);
+
+export const applications = pgTable('applications', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  jobId: uuid('job_id').notNull().references(() => jobs.id, { onDelete: 'restrict' }),
+  candidateId: uuid('candidate_id').notNull().references(() => candidateProfiles.userId, { onDelete: 'restrict' }),
+  coverLetter: text('cover_letter'),
+  status: applicationStatus('status').notNull().default('submitted'),
+  employerNote: text('employer_note'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('applications_job_candidate_uq').on(t.jobId, t.candidateId),
+  index('applications_job_status_idx').on(t.jobId, t.status, t.createdAt),
+  index('applications_candidate_created_idx').on(t.candidateId, t.createdAt),
+]);
+
+export const interviewAppointments = pgTable('interview_appointments', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  applicationId: uuid('application_id').notNull().references(() => applications.id, { onDelete: 'cascade' }),
+  companyId: uuid('company_id').notNull().references(() => companies.id, { onDelete: 'restrict' }),
+  candidateId: uuid('candidate_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  employerId: uuid('employer_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  createdByUserId: uuid('created_by_user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  scheduledAt: timestamp('scheduled_at', { withTimezone: true }).notNull(),
+  durationMinutes: integer('duration_minutes').notNull(),
   mode: varchar('mode', { length: 20 }).notNull(),
   location: varchar('location', { length: 500 }),
   meetingUrl: varchar('meeting_url', { length: 1000 }),
