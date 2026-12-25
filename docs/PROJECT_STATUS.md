@@ -118,3 +118,12 @@
 - Every snapshot prohibits automatic mutation, replay, deletion and release. The snapshot hash alone does not prove anti-rollback; independent observation/high-water evidence remains necessary.
 - Verification on the exact Stage 208 worktree: focused suite 8/8 passed; full API suite 59 files passed and 1 skipped, 414 tests passed and 6 skipped. Lint: zero warnings/errors across 187 files. Nest API build and git diff --check passed.
 - Tests use mocked PostgreSQL clients. No live PostgreSQL, migration, snapshot persistence/export, production operation, replay, deletion or deployment was performed.
+
+## Stage 209 — Recovery Snapshot Attestation Bridge
+
+- Added a bridge from the Stage 208 canonical tombstone snapshot to the Stage 207 Ed25519 checkpoint verifier.
+- The checkpoint binds the snapshot SHA-256 as its ledger hash. A second domain-separated Ed25519 signature binds snapshot version, record count, snapshot hash and checkpoint hash so count/metadata tampering is detectable.
+- Verification requires caller-supplied trusted signer keys and an independent observation matching authority, generation and checkpoint hash; it fails closed on invalid metadata/signatures or missing/mismatched observation.
+- Mutation, replay, deletion and release remain disabled. The module does not establish caller key custody or witness independence.
+- Verification on the exact Stage 209 worktree: focused suite 6/6 passed; full API suite 60 files passed and 1 skipped, 420 tests passed and 6 skipped. Lint: zero warnings/errors across 189 files. Nest API build and git diff --check passed.
+- No external witness/KMS/HSM/archive, persistence, runtime wiring, live database, migration or deployment was performed.
