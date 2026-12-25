@@ -48,22 +48,8 @@
 
 - Added deterministic, domain-separated canonical JSON and a SHA-256 approval hash bound to approval ID, deletion request ID, subject, request version/digest, hold code, status and threshold.
 - Added Ed25519 signature verification requiring at least two approvals from distinct users, authorities and permitted roles. Each signature bind
-[... 1315 bytes omitted ...]
-unt/content tampering, invalid signer/signature/timestamps and mismatched independent observations fail closed. Mutation, replay, deletion and release remain disabled.
-- Focused Stage 212 suite: 10 passed. Full API suite: 63 files passed and 1 skipped; 448 tests passed and 6 skipped. API lint: zero warnings/errors across 195 files. Nest API build and `git diff --check` passed.
-- No durable registry history, external high-water mark, archive, KMS/HSM, consensus, runtime wiring, live DB, migration or deployment exists. Caller-supplied observations do not prove operational independence or immutability.
-
-## Stage 213 — Independent Recovery High-Water Authority
-
-- Added a pure high-water transition evaluator integrated with the Ed25519 checkpoint verifier and independent observation. Requires exact authority, contiguous next generation, exact parent hash and expected-head compare-and-swap.
-- Rejects stale CAS, generation skip/rollback, forks, duplicate checkpoint IDs/generations/hashes, malformed history and current-head mismatch. Exact idempotent retry is accepted only when the exact checkpoint remains the current head.
-- Added migration `0030_recovery_high_water_authority.sql` with an immutable event ledger, authority-scoped head projection, uniqueness constraints, append-only trigger and advisory-lock/CAS append function. No application role is granted access; PUBLIC execution is revoked.
-- Focused Stage 213 suite: 8 passed. Full API suite: 64 files passed and 1 skipped; 456 tests passed and 6 skipped. API lint: zero warnings/errors across 197 files. Nest API build and `git diff --check` passed.
-- Migration was not applied or executed; this Box session had no PostgreSQL endpoint or `psql` client. No runtime adapter, role grant, live DB operation, failover validation or deployment was performed. The SQL function relies on the caller to verify checkpoint signatures and witness observations before append.
-
-## Stage 214 — PostgreSQL High-Water Adapter
-
-- Added `RecoveryHighWaterPostgresAdapter` with a single-client transaction, transaction-local `synchronous_commit=remote_apply`, authoritative-primary and synchronous-standby/WAL-archive readiness checks, per-authority transaction advisory lock, Stage 213 signature/observation verification, and database append-function CAS.
+[... 2074 bytes omitted ...]
+ient transaction, transaction-local `synchronous_commit=remote_apply`, authoritative-primary and synchronous-standby/WAL-archive readiness checks, per-authority transaction advisory lock, Stage 213 signature/observation verification, and database append-function CAS.
 - Added a dedicated ambiguous-COMMIT error carrying authority/checkpoint/generation/hash. The connection is destroyed, no blind retry or rollback is issued, and a read-only primary reconciliation method returns `APPLIED`, `NOT_APPLIED`, or `CONFLICT`.
 - Added adapter unit tests and gated PostgreSQL integration tests for concurrent idempotent writers and persistence across connection-pool recreation.
 - Full API suite: 65 files passed and 2 skipped; 463 tests passed and 8 skipped. Adapter unit tests: 7 passed. PostgreSQL integration tests: 2 skipped because no dedicated test database endpoint/credentials were configured. API lint: zero warnings/errors across 200 files. Nest API build and `git diff --check` passed.
@@ -157,3 +143,12 @@ unt/content tampering, invalid signer/signature/timestamps and mismatched indepe
 - Added deterministic audit identifiers and explicit statuses for missing data, lag, excess history, tampering, forks and stale head projections. Mutation/replay/deletion/release remain disabled.
 - No live database reads, migrations, role grants, runtime wiring, repair, deployment, KMS/HSM or external WORM integration were performed. Cross-database snapshots are not globally atomic; trust roots remain caller-supplied.
 - Verification: focused Stage 225 suite 11 passed; full API suite 77 files passed, 4 skipped (574 passed, 13 skipped); lint zero warnings/errors across 226 files; Nest API build and diff check passed. PostgreSQL reader tests use mocked clients; no live endpoint was configured.
+## Stage 226 — Independent Anchor Signer Trust Registry & Key Lifecycle
+
+- Added an authority-scoped, signed anchor-key trust lifecycle with quorum-approved `REGISTER`, `SUSPEND`, `REINSTATE`, `ROTATE` and terminal `REVOKE` events. Enforces contiguous generation/hash linkage, distinct active Ed25519 governance signers, unique key IDs/fingerprints and irreversible revocation.
+- Reconstructs historical key-validity intervals so past anchors remain verifiable only when their issue time fell inside a registered active interval; revoked/suspended keys cannot authorize new anchors outside those intervals.
+- Added a primary-only PostgreSQL reader using a repeatable-read read-only transaction, row/payload/hash binding and an externally supplied generation/hash high-water anchor. Added a standalone writer that verifies full signed batches, requires primary/WAL archive/remote_apply/synchronous standby, uses SQL CAS and exact-history replay checks, and fails closed on ambiguous COMMIT; a read-only reconciler classifies APPLIED/NOT_APPLIED/CONFLICT without retry.
+- Added separate anchor-store migration `0002_anchor_signer_trust_registry.sql` with append-only events, immutable triggers, head projection, PUBLIC revocation and advisory-lock/CAS append function. It is not part of the main application migration runner.
+- Added Stage 225 integration entry point that derives anchor verification keys from the quorum-verified trust registry rather than accepting ad-hoc keys. Historical verification keys are separated from active keys permitted for new anchor issuance.
+- No live DB, migration, role grant, KMS/HSM, runtime wiring or deployment. The writer is not runtime-wired. Trust governance signer roots and external high-water anchor remain caller-provisioned; DB reader/writer tests use mocks.
+- Verification: trust-registry suite 18 passed; Stage 225 integration suite 12 passed; full API suite 78 files passed, 4 skipped (593 passed, 13 skipped); lint zero warnings/errors across 228 files; Nest API build and diff check passed.
