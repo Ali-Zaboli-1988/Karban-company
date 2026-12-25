@@ -127,3 +127,12 @@
 - Mutation, replay, deletion and release remain disabled. The module does not establish caller key custody or witness independence.
 - Verification on the exact Stage 209 worktree: focused suite 6/6 passed; full API suite 60 files passed and 1 skipped, 420 tests passed and 6 skipped. Lint: zero warnings/errors across 189 files. Nest API build and git diff --check passed.
 - No external witness/KMS/HSM/archive, persistence, runtime wiring, live database, migration or deployment was performed.
+
+## Stage 210 — Independent Recovery Authority Contract
+
+- Added versioned Recovery Authority and Recovery Witness contracts. Authority policy binds active state, minimum witness quorum, allowed witness IDs, allowed checkpoint signer key IDs and creation time.
+- Added signed witness observations binding observation ID, witness ID, authority, generation, checkpoint hash and observation time. The authority contract has a deterministic domain-separated SHA-256 digest.
+- Added fail-closed quorum verification requiring an active authority, authorized checkpoint signer, unique active allowlisted witnesses, matching authority/generation/checkpoint hash and valid Ed25519 signatures. Quorum threshold is bounded from 1 to 16.
+- All decisions prohibit automatic mutation, replay, deletion and release. This is a contract verifier, not a consensus protocol; it does not prove witness independence or prevent collusion.
+- Verification on the exact Stage 210 worktree: focused suite 8/8 passed; full API suite 61 files passed and 1 skipped, 428 tests passed and 6 skipped. Lint: zero warnings/errors across 191 files. Nest API build and git diff --check passed.
+- Contracts and registries remain caller-supplied in-memory data. No production witness service, persistent registry, DB adapter, consensus, KMS/HSM, runtime wiring, live DB, migration or deployment was performed.
