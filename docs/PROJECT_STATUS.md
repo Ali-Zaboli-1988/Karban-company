@@ -48,19 +48,8 @@
 
 - Added deterministic, domain-separated canonical JSON and a SHA-256 approval hash bound to approval ID, deletion request ID, subject, request version/digest, hold code, status and threshold.
 - Added Ed25519 signature verification requiring at least two approvals from distinct users, authorities and permitted roles. Each signature bind
-[... 1805 bytes omitted ...]
-uction migration or deployment occurred. Failover, standby durability, WAL archival and backup/restore remain unproven.
-
-## Stage 205 — Tombstone Persistence Across Connection Pool Recreation
-
-- Extended the opt-in PostgreSQL integration suite: insert a permanent tombstone, close the original `pg` pool, create a new pool against the same explicitly configured test database, verify the database identity, and read back the exact reservation ID and approval hash.
-- The test does not mutate or remove tombstones. It uses the existing Stage 204 `_test` database guard; a fresh disposable database is required for clean reruns.
-- Verification on the exact Stage 205 worktree: 56 API test files passed and 1 file skipped; 391 tests passed and 6 skipped (5 opt-in PostgreSQL cases plus 1 existing Redis integration case). Lint reported zero warnings/errors across 182 files; Nest API build and `git diff --check` passed. No disposable PostgreSQL endpoint was configured, so the live pool-recreation case remains unexecuted.
-- Pool recreation is not evidence of PostgreSQL server restart, failover, WAL recovery or backup/restore durability. No production database, deployment or runtime API/worker integration was changed.
-
-## Stage 206 — WAL, Replication, Failover and Backup/Restore Readiness Gate
-
-- Added an opt-in read-only PostgreSQL audit script that observes primary/standby role, WAL level, archive configuration, synchronous commit, synchronous standby configuration/streaming state, and WAL archiver status. It requires explicit `KARBAN_READINESS_AUDIT_CONFIRM=READ_ONLY_AUDIT`, uses read-only transaction defaults, and issues SELECT statements only.
+[... 1605 bytes omitted ...]
+AD_ONLY_AUDIT`, uses read-only transaction defaults, and issues SELECT statements only.
 - Added a fail-closed readiness evaluator. SQL configuration alone can never establish operational failover, independent backup/restore, or permanent tombstone anti-rollback; all three independent attestations remain false and the result remains NO_GO. Automatic mutation, replay, deletion and release remain disabled.
 - Existing GitHub CI already defines a PostgreSQL 17 service and a CI-only encrypted backup/restore check. That workflow definition is not a passing run and cannot prove production backup/restore, off-site immutability, key recovery, PITR, failover or tombstone anti-rollback.
 - Verification on the exact Stage 206 worktree: focused suite 8/8 passed; full API suite 57 files passed and 1 skipped, 399 tests passed and 6 skipped. Lint: zero warnings/errors across 183 files. Nest API build and `git diff --check` passed.
@@ -173,3 +162,10 @@ uction migration or deployment occurred. Failover, standby durability, WAL archi
 - Tightened Stage 218 witness-key binding: the signing public key used to verify a receipt must fingerprint-match the active registry entry's public key.
 - Focused adapter suite: 8 passed; focused verifier suite: 7 passed. Full API suite: 70 files passed and 3 skipped; 503 tests passed and 11 skipped. API lint: zero warnings/errors across 211 files. Nest API build and `git diff --check` passed.
 - Three PostgreSQL integration tests remain gated/skipped without a dedicated `_test` database. Migration 0031 was NOT applied; no live database append, role grants, deployment or runtime wiring occurred. Append-only DB triggers do not establish external WORM or protection from privileged DB administrators.
+## Stage 220 — Recovery Witness Lifecycle & Key Governance
+
+- Added a pure fail-closed evaluator for quorum-approved `REGISTER`, `SUSPEND`, `REINSTATE`, `ROTATE_KEY`, and terminal `REVOKE` events. Each event is authority-scoped, UUID-identified, generation-contiguous, parent-hash linked, time-ordered and domain-separated hashed.
+- Requires at least two active Ed25519 governance approvals from distinct allowlisted signer identities and public keys. Event hashes bind the sorted approval set. Key rotation binds the previous key fingerprint, requires a distinct new key ID/key and rejects duplicate key IDs or public-key fingerprints across the resulting registry.
+- Enforces allowlisted registration, active-to-suspended and suspended-to-active transitions, terminal revocation, expiry-aware reinstatement, event ID uniqueness, no future timestamps and no registry-time regression. Returns a proposed registry projection; it does not mutate or persist caller state.
+- Focused Stage 220 suite: 11 passed. Full API suite: 71 files passed and 3 skipped; 514 tests passed and 11 skipped. API lint: zero warnings/errors across 213 files. Nest API build and `git diff --check` passed.
+- This is a pure verification/projection primitive. Event history and trusted signer keys are caller-supplied; no durable lifecycle ledger, signer registry, KMS/HSM, external key distribution/revocation, runtime wiring, migration or deployment was added. Organizational independence and key custody remain external controls. Automatic mutation, replay, deletion and release remain disabled.
