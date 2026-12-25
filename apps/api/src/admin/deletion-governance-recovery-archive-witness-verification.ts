@@ -177,8 +177,11 @@ export function verifyRecoveryArchiveWitnessReceipts(input: RecoveryArchiveWitne
     const witness = input.witnesses[receipt.witnessId];
     const registryEntry = input.registry.entries.find((entry) => entry.witness.witnessId === receipt.witnessId);
     if (!witness?.active || witness.authorityId !== manifest.authorityId || witness.keyId !== receipt.keyId
-      || !registryEntry || registryEntry.status !== 'ACTIVE' || !registryDecision.eligibleWitnessIds.includes(receipt.witnessId)) {
-      failureStatus = 'REGISTRY_REJECTED'; errors.push(`receipt_${index}_witness_not_active_in_registry`); break;
+      || !registryEntry || registryEntry.status !== 'ACTIVE' || !registryDecision.eligibleWitnessIds.includes(receipt.witnessId)
+      || registryEntry.witness.authorityId !== witness.authorityId || registryEntry.witness.keyId !== witness.keyId
+      || !registryEntry.witness.active
+      || recoveryWitnessPublicKeyFingerprint(registryEntry.witness.publicKeyPem) !== recoveryWitnessPublicKeyFingerprint(witness.publicKeyPem)) {
+      failureStatus = 'REGISTRY_REJECTED'; errors.push(`receipt_${index}_witness_key_does_not_match_active_registry_entry`); break;
     }
     const fingerprint = recoveryWitnessPublicKeyFingerprint(witness.publicKeyPem);
     if (seenKeys.has(fingerprint)) { failureStatus = 'RECEIPT_INVALID'; errors.push(`receipt_${index}_duplicate_signing_key`); break; }
