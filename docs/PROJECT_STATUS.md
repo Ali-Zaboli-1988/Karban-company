@@ -48,15 +48,8 @@
 
 - Added deterministic, domain-separated canonical JSON and a SHA-256 approval hash bound to approval ID, deletion request ID, subject, request version/digest, hold code, status and threshold.
 - Added Ed25519 signature verification requiring at least two approvals from distinct users, authorities and permitted roles. Each signature bind
-[... 1574 bytes omitted ...]
-ion 0029 on its disposable PostgreSQL 17 service; the concurrent migration test confirmed all 29 migrations were applied exactly once. No persistent development, staging or production database was changed. No database writer, transaction wrapper, API/worker integration or runtime activation was added. The migration includes a transaction-scoped insert function that sets `synchronous_commit=on`; callers must commit before acknowledging success. This guarantees local WAL flush, not remote standby application.
-- Ambiguous COMMIT acknowledgement and reconciliation are deferred to Stage 203. This stage grants no hold release, deletion, replay or automatic mutation.
-
-## Stage 203 — Ambiguous Deletion Approval COMMIT Reconciliation
-
-- Added a fail-closed reconciler for ambiguous tombstone COMMIT acknowledgements. Both unique lookup keys — `(deletion_request_id, nonce_hash)` and `approval_hash` — must be read in one consistent snapshot from the authoritative writable primary.
-- `committed` requires both lookups to return the exact same tombstone identity. `not_committed` is permitted only when both lookups are absent, the original transaction is independently known to have ended, and the read is a consistent authoritative-primary snapshot. An absent row while the original transaction may still be in flight is `unresolved`, not `not_committed`.
-- Replica reads, inconsistent snapshots, unknown transaction outcome and read errors fail closed. Conflicting rows are `conflict`. The reconciler never retries an INSERT; retry, replay, release, deletion and automatic mutation remain disabled for every outcome.
+[... 1589 bytes omitted ...]
+deletion and automatic mutation remain disabled for every outcome.
 - The injected reader must provide trustworthy transaction-resolution evidence; the pure contract cannot prove it. No PostgreSQL adapter, transaction wiring, API/worker integration or deployment was added.
 - Verification on the exact Stage 203 worktree: focused suite 10/10 passed; full API suite 56 files passed, 391 tests passed and 1 skipped. API lint reported zero warnings/errors; Nest API build and `git diff --check` passed.
 
@@ -174,3 +167,11 @@ ion 0029 on its disposable PostgreSQL 17 service; the concurrent migration test 
 - Rejects malformed or unexpected archives, payload tampering/size mismatch, oversized payloads, provenance corruption, untrusted signer/signature failures and checkpoint-chain mismatch. Automatic mutation, replay, deletion and release remain disabled.
 - Focused Stage 217 suite: 6 passed. Full API suite: 68 files passed and 2 skipped; 488 tests passed and 8 skipped. API lint: zero warnings/errors across 206 files. Nest API build and `git diff --check` passed.
 - This remains a caller-supplied verification primitive, not durable archive storage. Hash linkage does not prove external custody, immutable retention, trusted timestamps or completeness before the supplied provenance history. No storage adapter, KMS/HSM, signer registry, runtime wiring, live DB operation, migration or deployment was implemented.
+
+## Stage 218 — Independent Archive Witness & Retention Verification
+
+- Added signed Ed25519 archive-witness receipts binding authority, witness/key identity, archive ID/generation, exact Stage 217 manifest hash and payload hash, witness-log generation, predecessor receipt hash, observation time and retention horizon. The verifier invokes Stage 217 archive integrity verification itself rather than trusting a caller-provided `VERIFIED` decision.
+- Requires an active matching witness registry, unique eligible witnesses and signing keys, valid signatures, configured quorum, contiguous witness generations, exact parent receipt hash from a caller-supplied expected head, fresh/non-regressing observations and a retention horizon meeting policy without exceeding registry expiry.
+- Returns receipt-chain head, witness generation, accepted witness IDs and minimum retained-until time. Mutation/replay/deletion/release remain disabled.
+- Focused Stage 218 suite: 6 passed. Full API suite: 69 files passed and 2 skipped; 494 tests passed and 8 skipped. API lint: zero warnings/errors across 208 files. Nest API build and `git diff --check` passed.
+- This remains a pure verifier and signed receipt contract. Expected receipt head/generation and witness registry are caller-supplied; no durable receipt store, live witness service, actual WORM retention enforcement, KMS/HSM, revocation propagation, runtime wiring, migration or deployment was implemented. Signatures do not prove organizational independence, anti-collusion or that storage honors retention.
