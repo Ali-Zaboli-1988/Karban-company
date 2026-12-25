@@ -145,3 +145,12 @@
 - All outcomes keep automatic mutation, replay, deletion and release disabled.
 - Focused Stage 211 suite: 10 passed. Full API suite: 62 files passed and 1 skipped; 438 tests passed and 6 skipped. API lint: zero warnings/errors across 193 files. Nest API build and `git diff --check` passed.
 - Registry and trust evidence remain caller-supplied and in-memory. This does not prove real-world witness independence, prevent collusion, persist revocation history, or implement consensus. No runtime wiring, live DB, migration or deployment was performed.
+
+## Stage 212 — Canonical Recovery Witness Registry Snapshot and Attestation
+
+- Added a versioned authority-scoped canonical witness registry snapshot binding sorted entries, witness trust/active states, Ed25519 SPKI key fingerprints, registration/expiry/revocation timestamps, authorized signer IDs, evaluation time, registry generation and parent snapshot hash.
+- Added a domain-separated SHA-256 digest, generation-1 genesis-parent rule and non-genesis parent requirement for later generations. These are structural checks, not durable monotonicity or anti-fork enforcement.
+- Added Ed25519 snapshot attestation restricted to signer IDs authorized by the authority contract. Verification requires an active caller-supplied trusted signer and an independent observation matching authority, generation and exact snapshot hash.
+- Malformed/non-canonical entries, count/content tampering, invalid signer/signature/timestamps and mismatched independent observations fail closed. Mutation, replay, deletion and release remain disabled.
+- Focused Stage 212 suite: 10 passed. Full API suite: 63 files passed and 1 skipped; 448 tests passed and 6 skipped. API lint: zero warnings/errors across 195 files. Nest API build and `git diff --check` passed.
+- No durable registry history, external high-water mark, archive, KMS/HSM, consensus, runtime wiring, live DB, migration or deployment exists. Caller-supplied observations do not prove operational independence or immutability.
