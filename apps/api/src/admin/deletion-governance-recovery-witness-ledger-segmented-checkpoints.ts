@@ -10,6 +10,7 @@ const CHECKPOINT_DOMAIN = 'KARBANCO:RECOVERY-WITNESS-LEDGER-SEGMENT-CHECKPOINT:V
 const SEGMENT_DOMAIN = 'KARBANCO:RECOVERY-WITNESS-LEDGER-SEGMENT:V1\\n';
 const AUDIT_DOMAIN = 'KARBANCO:RECOVERY-WITNESS-LEDGER-SEGMENTED-VERIFY:V1\\n';
 const HASH = /^[a-f0-9]{64}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ZERO_HASH = '0'.repeat(64);
 export const RECOVERY_WITNESS_LEDGER_SEGMENT_MAX_EVENTS = 256;
 
@@ -102,12 +103,26 @@ export function hashRecoveryWitnessLedgerSegmentCheckpoint(checkpoint: RecoveryW
   return createHash('sha256').update(CHECKPOINT_DOMAIN).update(canonicalCheckpoint(checkpoint))
     .update(checkpoint.signatureBase64).digest('hex');
 }
+
+export function verifyRecoveryWitnessLedgerSegmentCheckpointSignature(
+  checkpoint: RecoveryWitnessLedgerSegmentCheckpoint, publicKeyPem: string,
+): boolean {
+  try {
+    const signature = Buffer.from(checkpoint.signatureBase64, 'base64');
+    return signature.length === 64 && verifySignature(null,
+      Buffer.from(CHECKPOINT_DOMAIN + canonicalCheckpoint({ ...checkpoint, signatureBase64: '' })),
+      createPublicKey(publicKeyPem), signature);
+  } catch { return false; }
+}
 function hashSegmentEvents(events: readonly RecoveryWitnessLedgerPersistedEvent[]): string {
   return createHash('sha256').update(SEGMENT_DOMAIN).update(JSON.stringify(events.map((row) => ({
     eventId: row.eventId, authorityId: row.authorityId, generation: row.generation, witnessId: row.witnessId,
     action: row.action, previousEventHash: row.previousEventHash, eventHash: row.eventHash,
     occurredAt: new Date(row.occurredAt).toISOString(),
   })))).digest('hex');
+}
+export function hashRecoveryWitnessLedgerSegmentEvents(events: readonly RecoveryWitnessLedgerPersistedEvent[]): string {
+  return hashSegmentEvents(events);
 }
 export interface CreateRecoveryWitnessLedgerSegmentCheckpointInput {
   checkpointId: string; authorityId: string; segmentIndex: number; startGeneration: number;
@@ -118,7 +133,7 @@ export interface CreateRecoveryWitnessLedgerSegmentCheckpointInput {
 export function createRecoveryWitnessLedgerSegmentCheckpoint(
   input: CreateRecoveryWitnessLedgerSegmentCheckpointInput,
 ): RecoveryWitnessLedgerSegmentCheckpoint {
-  if (!input.checkpointId.trim() || input.checkpointId.length > 128 || !input.authorityId.trim()
+  if (!UUID.test(input.checkpointId) || !input.authorityId.trim()
     || !Number.isSafeInteger(input.segmentIndex) || input.segmentIndex < 0
     || !Number.isSafeInteger(input.startGeneration) || input.startGeneration < 1
     || !HASH.test(input.parentEventHash) || !HASH.test(input.previousCheckpointHash)
@@ -204,7 +219,7 @@ export function verifyRecoveryWitnessLedgerSegmentedHistory(
       || Date.parse(checkpoint.createdAt) < Date.parse(segment.events[segment.events.length - 1].occurredAt)
       || !HASH.test(checkpoint.parentEventHash) || !HASH.test(checkpoint.previousCheckpointHash)
       || !HASH.test(checkpoint.segmentHash) || !HASH.test(checkpoint.startRegistryHash) || !HASH.test(checkpoint.endRegistryHash)
-      || !checkpoint.checkpointId.trim() || !checkpoint.keyId.trim())
+      || !UUID.test(checkpoint.checkpointId) || !checkpoint.keyId.trim())
       return fail(input, 'CHECKPOINT_METADATA_INVALID', [`segment_${index}_checkpoint_metadata_invalid`], index, generation, eventHash, checkpointHash, registry, acceptedCheckpointIds, acceptedEventCount);
     if (checkpoint.parentEventHash !== eventHash || checkpoint.previousCheckpointHash !== checkpointHash)
       return fail(input, 'CHECKPOINT_CHAIN_MISMATCH', [`segment_${index}_checkpoint_parent_mismatch`], index, generation, eventHash, checkpointHash, registry, acceptedCheckpointIds, acceptedEventCount);
