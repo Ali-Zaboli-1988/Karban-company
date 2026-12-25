@@ -35,4 +35,3 @@ Migration `0028_deletion_governance_policy_evaluations.sql` creates an append-on
 ## Verification
 
 The Stage 199 unit tests, lint, API build, and repository checks are recorded in `docs/PROJECT_STATUS.md` after execution. Any test that was not actually run must remain explicitly unverified.
-{Ͳ֭ڍ
