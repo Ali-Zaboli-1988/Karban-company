@@ -48,19 +48,8 @@
 
 - Added deterministic, domain-separated canonical JSON and a SHA-256 approval hash bound to approval ID, deletion request ID, subject, request version/digest, hold code, status and threshold.
 - Added Ed25519 signature verification requiring at least two approvals from distinct users, authorities and permitted roles. Each signature bind
-[... 1747 bytes omitted ...]
-hority, authorized checkpoint signer, unique active allowlisted witnesses, matching authority/generation/checkpoint hash and valid Ed25519 signatures. Quorum threshold is bounded from 1 to 16.
-- All decisions prohibit automatic mutation, replay, deletion and release. This is a contract verifier, not a consensus protocol; it does not prove witness independence or prevent collusion.
-- Verification on the exact Stage 210 worktree: focused suite 8/8 passed; full API suite 61 files passed and 1 skipped, 428 tests passed and 6 skipped. Lint: zero warnings/errors across 191 files. Nest API build and git diff --check passed.
-- Contracts and registries remain caller-supplied in-memory data. No production witness service, persistent registry, DB adapter, consensus, KMS/HSM, runtime wiring, live DB, migration or deployment was performed.
-
-## Stage 211 — Independent Recovery Witness Registry and Trust Policy
-
-- Added a bounded authority-scoped witness registry evaluator with ACTIVE, SUSPENDED and REVOKED states, registration/expiry/revocation timestamp checks, and explicit evaluation time.
-- Added domain-separated SHA-256 fingerprints for Ed25519 SPKI public keys; duplicate witness IDs, key IDs and active public-key material are rejected to reduce identity/key reuse within the supplied registry.
-- Enforces authority scope, authority allowlist, registry size (maximum 256), and quorum bounds (1–16). Reports quorum availability separately from registry validity; a valid but undersized registry cannot satisfy quorum.
-- All outcomes keep automatic mutation, replay, deletion and release disabled.
-- Focused Stage 211 suite: 10 passed. Full API suite: 62 files passed and 1 skipped; 438 tests passed and 6 skipped. API lint: zero warnings/errors across 193 files. Nest API build and `git diff --check` passed.
+[... 1693 bytes omitted ...]
+ 62 files passed and 1 skipped; 438 tests passed and 6 skipped. API lint: zero warnings/errors across 193 files. Nest API build and `git diff --check` passed.
 - Registry and trust evidence remain caller-supplied and in-memory. This does not prove real-world witness independence, prevent collusion, persist revocation history, or implement consensus. No runtime wiring, live DB, migration or deployment was performed.
 
 ## Stage 212 — Canonical Recovery Witness Registry Snapshot and Attestation
@@ -159,3 +148,12 @@ hority, authorized checkpoint signer, unique active allowlisted witnesses, match
 - Checkpoint signer is required to be trusted, authority-authorized and distinct from the event approval keys for its segment. Audit event ID/hash are deterministic. Automatic mutation, replay, deletion and release remain disabled.
 - Genesis snapshot/digest, signer trust roots and terminal anchor are caller-supplied. No durable checkpoint archive, external witness, KMS/HSM, database/runtime wiring, migration, deployment or automatic repair is implemented.
 - Verification: focused segmented-checkpoint suite 15 passed; full API suite 74 files passed and 4 skipped (550 passed, 13 skipped); lint zero warnings/errors across 220 files; Nest API build and diff check passed.
+## Stage 224 — Durable Segmented Checkpoint Archive & Independent Anchor Persistence
+
+- Added migration 0033 for append-only checkpoint archive records and a CAS-protected head projection, with immutable-row triggers, uniqueness constraints and payload/column consistency checks.
+- Added a separately administered anchor-store migration at `database/recovery-anchor-store/migrations/0001_independent_segmented_recovery_anchors.sql`; it is intentionally excluded from the ordinary app migration runner.
+- Added Ed25519-signed terminal anchors binding segment count, generation, event/checkpoint head hashes, checkpoint ID, predecessor anchor hash, issue time and signer key.
+- Added a PostgreSQL adapter that validates checkpoint/event/snapshot integrity, requires distinct server address/port endpoints, and independently checks primary, WAL archive, synchronous standby and `remote_apply` durability on both stores.
+- Persistence order is archive first, independent anchor second; separate typed ambiguous-COMMIT errors and read-only reconciliation methods prevent blind retry. Cross-database atomicity is not claimed.
+- No live DB, migration, role grant, runtime wiring, KMS/HSM, external WORM storage, backup/restore or failover test, or deployment was performed. Separate endpoints do not by themselves prove separate ownership or failure domains.
+- Verification: focused anchor/archive adapter suites 13 passed; full API suite 76 files passed and 4 skipped (563 passed, 13 skipped); lint zero warnings/errors across 224 files; Nest API build and diff check passed. PostgreSQL CLI/test endpoint unavailable, so migrations and live integration were not run.
