@@ -22,7 +22,7 @@ The contract accepts actor role, active status, MFA status, and authority as inp
 
 ## Database change
 
-Migration `0028_deletion_governance_policy_evaluations.sql` creates an append-only ledger of policy evaluations with request/actor references, action, decision, reason codes, policy version, MFA assertion, and timestamps. UPDATE and DELETE are rejected by a trigger. The migration is authored only and has not been applied to any database.
+Migration `0028_deletion_governance_policy_evaluations.sql` creates an append-only ledger of policy evaluations with request/actor references, action, decision, reason codes, policy version, MFA assertion, and timestamps. UPDATE and DELETE are rejected by a trigger. GitHub Actions CI run #151 applied and validated all 28 migrations on its disposable PostgreSQL 17 service. The migration has not been applied to any persistent development, staging, or production database.
 
 ## Explicitly disabled / deferred
 
@@ -34,4 +34,4 @@ Migration `0028_deletion_governance_policy_evaluations.sql` creates an append-on
 
 ## Verification
 
-The Stage 199 unit tests, lint, API build, and repository checks are recorded in `docs/PROJECT_STATUS.md` after execution. Any test that was not actually run must remain explicitly unverified.
+Local verification: 52 API test files, 358 tests passed and 1 skipped; API/Web lint passed with zero warnings/errors; Nest API build passed. GitHub Actions CI run #151 also passed all 37 steps, including PostgreSQL migration concurrency, the ephemeral database migration set, ClamAV, both Docker builds, and non-root image checks.
