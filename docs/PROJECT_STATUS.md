@@ -48,23 +48,8 @@
 
 - Added deterministic, domain-separated canonical JSON and a SHA-256 approval hash bound to approval ID, deletion request ID, subject, request version/digest, hold code, status and threshold.
 - Added Ed25519 signature verification requiring at least two approvals from distinct users, authorities and permitted roles. Each signature bind
-[... 1728 bytes omitted ...]
-rt, production operation, replay, deletion or deployment was performed.
-
-## Stage 209 — Recovery Snapshot Attestation Bridge
-
-- Added a bridge from the Stage 208 canonical tombstone snapshot to the Stage 207 Ed25519 checkpoint verifier.
-- The checkpoint binds the snapshot SHA-256 as its ledger hash. A second domain-separated Ed25519 signature binds snapshot version, record count, snapshot hash and checkpoint hash so count/metadata tampering is detectable.
-- Verification requires caller-supplied trusted signer keys and an independent observation matching authority, generation and checkpoint hash; it fails closed on invalid metadata/signatures or missing/mismatched observation.
-- Mutation, replay, deletion and release remain disabled. The module does not establish caller key custody or witness independence.
-- Verification on the exact Stage 209 worktree: focused suite 6/6 passed; full API suite 60 files passed and 1 skipped, 420 tests passed and 6 skipped. Lint: zero warnings/errors across 189 files. Nest API build and git diff --check passed.
-- No external witness/KMS/HSM/archive, persistence, runtime wiring, live database, migration or deployment was performed.
-
-## Stage 210 — Independent Recovery Authority Contract
-
-- Added versioned Recovery Authority and Recovery Witness contracts. Authority policy binds active state, minimum witness quorum, allowed witness IDs, allowed checkpoint signer key IDs and creation time.
-- Added signed witness observations binding observation ID, witness ID, authority, generation, checkpoint hash and observation time. The authority contract has a deterministic domain-separated SHA-256 digest.
-- Added fail-closed quorum verification requiring an active authority, authorized checkpoint signer, unique active allowlisted witnesses, matching authority/generation/checkpoint hash and valid Ed25519 signatures. Quorum threshold is bounded from 1 to 16.
+[... 1747 bytes omitted ...]
+hority, authorized checkpoint signer, unique active allowlisted witnesses, matching authority/generation/checkpoint hash and valid Ed25519 signatures. Quorum threshold is bounded from 1 to 16.
 - All decisions prohibit automatic mutation, replay, deletion and release. This is a contract verifier, not a consensus protocol; it does not prove witness independence or prevent collusion.
 - Verification on the exact Stage 210 worktree: focused suite 8/8 passed; full API suite 61 files passed and 1 skipped, 428 tests passed and 6 skipped. Lint: zero warnings/errors across 191 files. Nest API build and git diff --check passed.
 - Contracts and registries remain caller-supplied in-memory data. No production witness service, persistent registry, DB adapter, consensus, KMS/HSM, runtime wiring, live DB, migration or deployment was performed.
@@ -165,3 +150,12 @@ rt, production operation, replay, deletion or deployment was performed.
 - Emits deterministic domain-separated audit event ID and record hash. Automatic mutation, replay, deletion and release remain disabled.
 - The genesis snapshot/hash, governance trust roots and independent anchor remain caller-supplied. Reconstruction is bounded to 256 events, is not runtime-wired, and no live DB, migration, role grant or deployment is performed.
 - Verification: focused reconstruction suite 14 passed; full API suite 73 files passed and 4 skipped (535 passed, 13 skipped); lint zero warnings/errors across 218 files; Nest API build and diff check passed. PostgreSQL read loader was not run against a live database because no endpoint was configured.
+## Stage 223 — Witness Ledger Segmented Checkpoints & Long-History Verification
+
+- Added Ed25519-signed checkpoints for bounded 1–256-event segments, binding authority, segment/generation boundaries, event count and IDs, parent event hash, canonical segment hash, start/end Registry snapshot hashes, previous checkpoint hash, timestamp and signer key.
+- Added a read-only long-history verifier that replays each segment through Stage 220 governance verification, validates row/payload and event hash integrity, contiguous generations, segment/checkpoint hash chains, Registry boundaries, signer trust/signatures, checkpoint timestamp monotonicity and unique checkpoint IDs.
+- Long histories are supported as sequential segments; 256 remains the maximum per segment, not per complete history.
+- Requires a caller-supplied independent terminal anchor binding authority, segment count, generation, final event hash, final checkpoint hash and checkpoint ID; this detects omitted trailing segments and rollback as well as internal forks/gaps.
+- Checkpoint signer is required to be trusted, authority-authorized and distinct from the event approval keys for its segment. Audit event ID/hash are deterministic. Automatic mutation, replay, deletion and release remain disabled.
+- Genesis snapshot/digest, signer trust roots and terminal anchor are caller-supplied. No durable checkpoint archive, external witness, KMS/HSM, database/runtime wiring, migration, deployment or automatic repair is implemented.
+- Verification: focused segmented-checkpoint suite 15 passed; full API suite 74 files passed and 4 skipped (550 passed, 13 skipped); lint zero warnings/errors across 220 files; Nest API build and diff check passed.
