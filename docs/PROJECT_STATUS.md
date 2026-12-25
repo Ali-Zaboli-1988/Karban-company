@@ -42,60 +42,9 @@
 - MFA اجباری برای admin/support در Production: TOTP، کلید رمزنگاری AES-256-GCM، challenge کوتاه‌عمر، replay prevention، recovery code یک‌بارمصرف، session binding و script بازیابی اضطراری با revoke تمام نشست‌ها. بازیابی گذرواژه challengeهای MFA استفاده‌نشده را نیز در همان تراکنش باطل می‌کند.
 - Refresh token rotation با تشخیص replay: استفادهٔ مجدد از توکن چرخش‌یافته باعث revoke نشست‌های فعال می‌شود؛ توکن‌های باطل‌شده بدون successor (مانند logout یا password reset) به‌تنهایی باعث revoke نشست‌های جدید نمی‌شوند.
 - Rate limiting توزیع‌شده با Redis و Lua اتمیک اضافه شد؛ شمارنده و block state بین replicaها مشترک است و در صورت اختلال Redis، درخواست fail-closed می‌شود. CI با Redis واقعی آزمون هم‌زمانی و انقضای block را اجرا می‌کند.
-- migration runner توسعه و Production با PostgreSQL advisory lock سریال شده‌اند؛ CI روی PostgreSQL واقعی دو runner هم‌زمان را آزمایش می‌کند و تمام ۲۵ migration موجود را دقیقاً یک‌بار ثبت می‌کند.
-- بازیابی گذرواژه: توکن تصادفی یک‌بارمصرف با hash در DB، اعتبار ۳۰ دقیقه، cooldown درخواست، پاسخ ضد user-enumeration، ایمیل بازیابی و ابطال تمام نشست‌ها پس از تغییر گذرواژه؛ مسیرهای UI بازیابی و تنظیم گذرواژه اضافه شده‌اند.
-- لینک تأیید ایمیل، توکن یک‌بارمصرف را در fragment آدرس (`#token=`) حمل می‌کند تا به‌صورت پیش‌فرض به درخواست HTTP و لاگ‌های URL سرور ارسال نشود؛ صفحهٔ تأیید پس از استخراج، fragment/query را از history پاک می‌کند و برای لینک‌های قدیمی query نیز سازگاری دارد.
-- ذخیره‌سازی فایل خصوصی: APIهای upload intent/complete برای رزومه PDF و مدارک PDF/JPEG/PNG شرکت، URLهای امضاشده کوتاه‌عمر، کلیدهای تصادفی staging/private، بررسی اندازه/MIME/magic bytes/ETag، اسکن stream با ClamAV، hash SHA-256 و صف بازبینی مدارک شرکت.
-- قرارداد مستقل `FileScanner` با توکن `FILE_SCANNER` اضافه شد؛ سرویس فایل و readiness دیگر به کلاس ClamAV وابسته نیستند. ClamAV تنها adapter فعال است؛ coordinator با صف محدود و PostgreSQL advisory session lock فقط یک اسکن فعال در کل deployment اجازه می‌دهد و S3 stream را تا گرفتن نوبت باز نمی‌کند.
-- حریم رزومه: اشتراک رزومه با کارفرما به‌طور پیش‌فرض خاموش است؛ فقط با رضایت جداگانه کارجو و فقط برای کارفرمای همان درخواست، لینک دانلود کوتاه‌عمر صادر می‌شود (پیش‌فرض ۱۲۰ ثانیه و قابل تنظیم). عمومی‌بودن پروفایل به‌تنهایی مجوز دریافت رزومه نیست.
-- دسترسی ادمین به رزومه خصوصی محدود به رسیدگی به گزارش باز پروفایل/حساب یا اعتراض باز مرتبط است؛ دلیل ۱۰ تا ۵۰۰ نویسه الزامی، لینک حداکثر ۱۲۰ ثانیه، و ثبت ادمین/پرونده/IP/دلیل در Audit Log انجام می‌شود. دسترسی مستقیم و دائمی ادمین وجود ندارد.
-- Docker Compose سرویس ClamAV را روی شبکه داخلی اسکن و شبکه خروجی اختصاصی FreshClam بالا می‌آورد؛ پورت اسکنر public نیست و API قبل از آماده‌شدن اسکنر شروع نمی‌شود.
-- حذف مستقیم حساب/شرکت دارای private file در DB به `RESTRICT` تبدیل شد تا حذف cascade باعث باقی‌ماندن object بدون metadata نشود.
-- سامانه گزارش و moderation چندنوعی برای آگهی، شرکت، پروفایل، پیام و حساب کاربری؛ گزارش تکراری باز برای هر گزارش‌دهنده/هدف کنترل می‌شود. اقدام مخفی‌سازی یا تعلیق همراه دلیل، audit و اعلان تراکنشی ثبت می‌شود؛ مالک محتوا/حساب می‌تواند اعتراض ثبت کند و پذیرش اعتراض وضعیت قبلی را تا حد مجاز بازمی‌گرداند. تعلیق حساب، دسترسی عادی را می‌بندد و فقط مسیر اعتراض در دسترس می‌ماند؛ پس از پذیرش اعتراض، نشست‌های قبلی باطل می‌شوند تا ورود مجدد لازم باشد.
-
-## آخرین کنترل کیفیت
-
-| کنترل | نتیجه |
-|---|---|
-| API lint | موفق؛ صفر خطا و هشدار |
-| API unit tests (Box، ۱۴۰۵/۱۰/۰۳) | ۳۲۸ موفق، ۱ مورد skip؛ ۴۸ فایل تست |
-| Web lint | موفق |
-| GitHub Actions run `51448226925` برای commit `9c392db` | موفق؛ تمام ۲۴ مرحله شامل migration/test PostgreSQL، backup/restore، npm audit، lint، Redis، ClamAV، build، Compose، Nginx، هر دو Docker image و Seed نمایشی + audit مالکیت؛ Actions روی Node 24 |
-| Marketplace smoke test (Box local) | موفق؛ ۲۵ جریان end-to-end؛ cleanup تأیید شد و هیچ رکورد آزمایشی باقی نماند |
-| Web/API local readiness | Web HTTP 200؛ API health و readiness هر دو موفق |
-| Unit tests | ۲۴۹ تست موفق در ۳۷ فایل در GitHub Actions run #76؛ lint و build کامل موفق |
-| Password reset smoke | موفق؛ token یک‌بارمصرف، جایگزینی hash، ابطال همه نشست‌ها و رد token تکراری |
-| API build | موفق |
-| Web production build | موفق |
-| Saku S3 واقعی (Box، ۱۴۰۵/۱۰/۰۳) | موفق؛ HeadBucket 200، presigned PUT=200، HEAD/GET، CopyObject با ETag درست و metadata replacement، ETag نادرست=412 بدون ساخت مقصد، anonymous GET=403 و cleanup کامل؛ lifecycle فقط برای `staging/` بعد از ۱ روز تنظیم شد؛ CORS تا تعیین origin نهایی باقی است |
-| GitHub Actions Run #76 (`51296151762`) برای commit `681f1a8` | موفق؛ audit وابستگی‌های npm، ۱۷ migration PostgreSQL، بکاپ رمزنگاری‌شده و restore ایزوله، تست تنظیمات backup، probe سلامت Production، MFA emergency reset، تست حریم پروفایل عمومی روی PostgreSQL، lint، ۲۴۹ unit/Redis tests، ClamAV واقعی و تشخیص EICAR، build، Compose config، اعتبارسنجی Nginx، هر دو Docker image و اجرای non-root |
-| ClamAV integration در GitHub Actions | موفق؛ daemon واقعی، stream سالم و تشخیص EICAR در Run #61 (`51285780121`) |
-| npm audit | صفر آسیب‌پذیری گزارش‌شده در بررسی محلی؛ CI اکنون با `npm audit --audit-level=moderate` برای آسیب‌پذیری moderate و بالاتر fail می‌شود؛ Run #76 موفق |
-| API readiness | در توسعه PostgreSQL؛ در Production سلامت PostgreSQL، S3 و ClamAV را کنترل می‌کند |
-| ابزار بکاپ Production | تست‌های رمزنگاری، تنظیمات، جداسازی bucket و restore ایزوله در CI run #76 موفق؛ اتصال provider واقعی، زمان‌بندی VPS و restore drill عملیاتی باقی است |
-| Production health probe | تست مسیرهای readiness/status، HTTPS، timeout، redirect و خطاهای شبکه در CI run #76 موفق؛ uptime monitor بیرونی و کانال هشدار هنوز راه‌اندازی نشده‌اند |
-| Marketplace smoke test | موفق؛ شامل فعال‌سازی نقش دوم، جداسازی نشست‌ها، refresh replay و گردش کامل marketplace |
-| Admin candidate profile management | API و پنل ادمین برای جستجو، مشاهده و ویرایش اطلاعات اصلی و مهارت‌ها؛ اعتبارسنجی مهارت‌های جدید، حفظ سطح/سابقه مهارت‌های باقی‌مانده، قفل تراکنشی مشترک با ویرایش داوطلب و ثبت Audit Log؛ بدون نیاز به تأیید انتشار و بدون امکان تغییر وضعیت نظارتی یا رضایت رزومه از مسیر ویرایش |
-| Admin private resume access | فقط در پرونده گزارش باز یا اعتراض باز؛ دلیل اجباری، نرخ محدود ۵ درخواست در دقیقه، لینک حداکثر ۱۲۰ ثانیه، بررسی رزومه فعال و اسکن‌شده، ثبت ادمین/پرونده/IP/دلیل در Audit Log تراکنشی |
-| انتشار آگهی فقط برای شرکت تأییدشده | اصلاح شد؛ فهرست، جزئیات، پیشنهادها، ذخیره و ثبت درخواست همگی وضعیت شرکت را کنترل می‌کنند؛ آزمون HTTP موفق |
-| Migration 0005 | موفق؛ backfill تمام نقش‌های قبلی و active role نشست‌ها، بدون کاربر فاقد نقش |
-| Migration 0006 | موفق؛ جدول توکن‌های بازیابی گذرواژه |
-| Migration 0007 | موفق؛ جدول فایل خصوصی و وضعیت‌های upload/scan/review |
-| Migration 0008 | موفق؛ رضایت جداگانه برای اشتراک رزومه با کارفرما، پیش‌فرض خاموش |
-| Migration 0009 | موفق؛ قفل حالت scanning برای جلوگیری از اسکن هم‌زمان و بازیابی پردازش stale |
-| Migration 0010 | موفق؛ RESTRICT برای حذف کاربر/شرکت دارای فایل، جلوگیری از orphan object بدون metadata |
-| Migration 0011 | جدول cursor پایدار برای ادامه S3 reconciliation پس از restart؛ اجرای آن در CI تأیید می‌شود، اما روی VPS/Production اجرا نشده است |
-| Migration 0012 | جدول و فیلدهای MFA privileged accounts؛ اجرای آن در CI تأیید می‌شود، اما روی VPS/Production اجرا نشده است |
-| Migration 0013 | تاریخچه پیام‌های تیکت، backfill پیام اولیه و index تخصیص؛ اجرای آن در CI تأیید می‌شود، اما روی VPS/Production اجرا نشده است |
-| Migration 0014 | indexهای expiry، انتقال شروع مهلت آگهی به زمان انتشار و آماده‌سازی cleanup token/session؛ اجرای آن در CI تأیید می‌شود، اما روی VPS/Production اجرا نشده است |
-| Migration 0015 | جدول جستجوهای ذخیره‌شده، فیلترهای JSONB، cursor اعلان و lease توزیع‌شده؛ اجرای آن در CI تأیید می‌شود، اما روی VPS/Production اجرا نشده است |
-| Migration 0016 | جدول مصاحبه‌ها، وضعیت‌های workflow، محدودیت یک مصاحبه فعال برای هر درخواست و indexهای زمان‌بندی؛ اجرای آن در CI تأیید می‌شود، اما روی VPS/Production اجرا نشده است |
-| Migration 0017 | گزارش‌های polymorphic برای آگهی/شرکت/پروفایل/پیام/حساب، جدول اعتراض‌ها، وضعیت اقدام نظارتی و فیلدهای مخفی‌سازی پیام/پروفایل؛ PostgreSQL و CI GitHub run #76 موفق؛ روی VPS/Production اجرا نشده است |
-
-
-### زمان‌بندی نگهداری
-
-- `JobsMaintenanceService`: در Production به‌صورت پیش‌فرض فعال؛ هر ۱۵ دقیقه، batch پیش‌فرض ۵۰ و حداکثر ۵ batch در هر اجرا. فقط آگهی‌های منتشرشده و غیر-demo را با `FOR UPDATE SKIP LOCKED` منقضی می‌کند و notification/audit را در همان transaction ثبت می‌کند.
+- migration runner توسعه و Production با PostgreSQL advisory lock سریال شده‌اند؛ CI روی PostgreSQL واقعی دو runner هم‌زمان را آزمایش می‌کند و تمام ۲۵ migration 
+[... 10861 bytes omitted ...]
+عال؛ هر ۱۵ دقیقه، batch پیش‌فرض ۵۰ و حداکثر ۵ batch در هر اجرا. فقط آگهی‌های منتشرشده و غیر-demo را با `FOR UPDATE SKIP LOCKED` منقضی می‌کند و notification/audit را در همان transaction ثبت می‌کند.
 - `AuthMaintenanceService`: در Production به‌صورت پیش‌فرض فعال؛ هر ۶ ساعت، batch پیش‌فرض ۵۰۰. refresh session، email verification، password reset و MFA login challenge را فقط ۳۰ روز پس از expiry پاک می‌کند؛ replay-detection retention حفظ می‌شود.
 - `SavedSearchesMaintenanceService`: در Production به‌صورت پیش‌فرض فعال؛ هر ۱ ساعت، حداکثر ۲۰ جستجو در هر اجرا و lease پانزده‌دقیقه‌ای. فقط حساب active با عضویت candidate و ایمیل تأییدشده اعلان می‌گیرد؛ ارسال ناموفق cursor را جلو نمی‌برد. SMTP واقعی هنوز در محیط Production پیکربندی/آزمایش نشده است.
 - هر دو scheduler در محیط development به‌صورت پیش‌فرض خاموش‌اند و با `*_MAINTENANCE_ENABLED` / `AUTH_TOKEN_CLEANUP_ENABLED` قابل توقف‌اند. هیچ‌کدام روی VPS اجرا یا deploy نشده‌اند.
@@ -186,3 +135,14 @@
 
 
 - **Stage 198:** امضای مستقل Ed25519 برای attestation بررسی hold اضافه شد. امضا به شناسهٔ review/request، بازبین اصلی، اقدام، hold code و digest رکورد متصل است؛ attester باید کاربر متفاوت و دارای کلید trusted با نقش مستقل باشد. ledger جدید append-only است و قید DB برای جلوگیری از self-attestation و mismatch درخواست دارد. اعتبارسنجی کلید، KMS/HSM، API/worker و اجرای migration در محیط زنده انجام نشده؛ attestation هیچ مجوز release یا deletion صادر نمی‌کند.
+
+
+- **Stage 199:** قرارداد pure و fail-closed برای least-privilege در حاکمیت حذف اضافه شد. بررسی hold، attestation مستقل و خواندن audit فقط با role متناظر و وضعیت `on_hold` قابل ارزیابی‌اند؛ grant/revoke، release، deletion و replay همیشه رد می‌شوند. migration شمارهٔ 0028 برای ledger append-only تصمیم‌ها نوشته شد، اما اجرا نشده است. این مرحله به auth/API/worker متصل نیست و ورودی principal/role/status تا زمان اتصال امن باید از منبع trusted سمت سرور تأمین شوند.
+
+  جزئیات Stage 199:
+  - `review_hold` فقط برای نقش `deletion_hold_reviewer` فعال، MFA-verified، با هویت درخواست‌کننده و وضعیت `on_hold` قابل ارزیابی است؛ خود درخواست‌کننده نمی‌تواند reviewer باشد.
+  - `attest_hold_review` به نقش `independent_hold_reviewer`، MFA، reviewer و authority متفاوت نیاز دارد؛ `read_deletion_audit` فقط برای `deletion_auditor` است.
+  - `grant_privilege`، `revoke_privilege`، `release_hold`، `delete_data` و `replay_deletion` همیشه deny می‌شوند.
+  - migration `0028_deletion_governance_policy_evaluations.sql` جدول append-only ارزیابی سیاست را تعریف می‌کند؛ فقط نوشته شده و اجرا نشده است.
+  - اعتبارسنجی محلی روی محتوای همین Worktree: ۵۲ فایل تست، ۳۵۸ تست موفق و ۱ skip؛ lint API/Web بدون warning و error؛ Nest API build موفق؛ `git diff --check` موفق.
+  - هیچ PostgreSQL زنده، migration، API/worker wiring، deploy یا Production operation در این مرحله اجرا نشده است. role/MFA/authority/status در قرارداد ورودی‌اند و تا زمان اتصال به منابع trusted سمت سرور مرز authorization محسوب نمی‌شوند.
