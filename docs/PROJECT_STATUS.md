@@ -48,18 +48,8 @@
 
 - Added deterministic, domain-separated canonical JSON and a SHA-256 approval hash bound to approval ID, deletion request ID, subject, request version/digest, hold code, status and threshold.
 - Added Ed25519 signature verification requiring at least two approvals from distinct users, authorities and permitted roles. Each signature bind
-[... 1786 bytes omitted ...]
-ped, 406 tests passed and 6 skipped. Lint: zero warnings/errors across 185 files. Nest API build and `git diff --check` passed.
-- Trusted keys and observations remain caller-supplied; no witness service, independent immutable storage, KMS/HSM, key lifecycle/revocation history, persistence, exporter or runtime API/worker integration exists. Single-checkpoint verification does not establish chain continuity. No live database, migration or deployment was performed.
-
-## Stage 208 — Canonical Deletion Replay Ledger Snapshot
-
-- Added readCanonicalDeletionLedgerSnapshot() for the permanent replay tombstone ledger. It uses one PostgreSQL REPEATABLE READ READ ONLY transaction, commits on success, rolls back on error and always releases the client.
-- Records are ordered deterministically by deletion request, reservation timestamp and row ID. Timestamp values are formatted by PostgreSQL as UTC with six fractional digits before entering JavaScript, preserving microsecond precision.
-- Added versioned canonical JSON and a domain-separated SHA-256 digest (KARBANCO:DELETION-REPLAY-LEDGER-SNAPSHOT:V1); malformed hashes, request versions and timestamps fail closed.
-- Every snapshot prohibits automatic mutation, replay, deletion and release. The snapshot hash alone does not prove anti-rollback; independent observation/high-water evidence remains necessary.
-- Verification on the exact Stage 208 worktree: focused suite 8/8 passed; full API suite 59 files passed and 1 skipped, 414 tests passed and 6 skipped. Lint: zero warnings/errors across 187 files. Nest API build and git diff --check passed.
-- Tests use mocked PostgreSQL clients. No live PostgreSQL, migration, snapshot persistence/export, production operation, replay, deletion or deployment was performed.
+[... 1728 bytes omitted ...]
+rt, production operation, replay, deletion or deployment was performed.
 
 ## Stage 209 — Recovery Snapshot Attestation Bridge
 
@@ -166,3 +156,12 @@ ped, 406 tests passed and 6 skipped. Lint: zero warnings/errors across 185 files
 - Focused Stage 221 tests and dedicated `_test`-database integration tests added. Integration tests require `KARBAN_WITNESS_LIFECYCLE_TEST_DATABASE_URL` and `KARBAN_WITNESS_LIFECYCLE_TEST_DATABASE_NAME`; no live DB was available, so they remain gated.
 - No migration execution, role grants, runtime wiring, or deployment. Governance inputs and signer trust roots remain caller-supplied; durable trusted-registry retrieval, KMS/HSM custody, backup/restore and failover validation remain outside this stage.
 - Verification: focused ledger adapter suite 7 passed; full API suite 72 files passed and 4 skipped (521 passed, 13 skipped); lint zero warnings/errors across 216 files; Nest API build and diff check passed. PostgreSQL integration suite has 2 gated skips because no dedicated `_test` database endpoint/credentials were configured.
+## Stage 222 — Witness Ledger Recovery & Historical Registry Reconstruction
+
+- Added `reconstructRecoveryWitnessRegistryFromLedger`: read-only full-chain validation from a caller-supplied trusted genesis Registry snapshot and domain-separated genesis digest. Validates row/payload agreement, authority, contiguous generations, zero-parent genesis, predecessor links, unique IDs/generations/hashes and recomputed event hashes.
+- Replays the entire bounded history through Stage 220's Ed25519 governance verifier to reconstruct the Registry only after quorum, signer trust, transition, timestamp, allowlist and key-uniqueness checks pass.
+- Compares terminal generation/event ID/hash with an independently supplied head anchor; reports missing/behind/ahead/fork/hash/identity and malformed-history conditions distinctly.
+- Added `readAndReconstructRecoveryWitnessLedger`: bounded 257-row PostgreSQL snapshot read in a `REPEATABLE READ READ ONLY` transaction, with database head projection checked against the independent anchor.
+- Emits deterministic domain-separated audit event ID and record hash. Automatic mutation, replay, deletion and release remain disabled.
+- The genesis snapshot/hash, governance trust roots and independent anchor remain caller-supplied. Reconstruction is bounded to 256 events, is not runtime-wired, and no live DB, migration, role grant or deployment is performed.
+- Verification: focused reconstruction suite 14 passed; full API suite 73 files passed and 4 skipped (535 passed, 13 skipped); lint zero warnings/errors across 218 files; Nest API build and diff check passed. PostgreSQL read loader was not run against a live database because no endpoint was configured.
