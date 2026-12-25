@@ -621,6 +621,48 @@ export const deletionGovernancePolicyEvaluations = pgTable('deletion_governance_
   index('deletion_governance_policy_evaluations_decision_time_idx').on(t.decision, t.evaluatedAt),
 ]);
 
+export const deletionApprovalReplayTombstones = pgTable('deletion_approval_replay_tombstones', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  reservationId: uuid('reservation_id').notNull(),
+  deletionRequestId: uuid('deletion_request_id').notNull()
+    .references(() => deletionRequests.id, { onDelete: 'restrict' }),
+  approvalId: uuid('approval_id').notNull(),
+  requestVersion: integer('request_version').notNull(),
+  approvalHash: varchar('approval_hash', { length: 64 }).notNull(),
+  nonceHash: varchar('nonce_hash', { length: 64 }).notNull(),
+  reservedAt: timestamp('reserved_at', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  check('deletion_approval_replay_tombstones_request_version_check', sql`${t.requestVersion} > 0`),
+  check('deletion_approval_replay_tombstones_approval_hash_check', sql`${t.approvalHash} ~ '^[0-9a-f]{64}
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  codeHash: varchar('code_hash', { length: 64 }).notNull(),
+  usedAt: timestamp('used_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('mfa_recovery_codes_user_hash_uq').on(t.userId, t.codeHash),
+  index('mfa_recovery_codes_user_used_idx').on(t.userId, t.usedAt),
+]);
+`),
+  check('deletion_approval_replay_tombstones_nonce_hash_check', sql`${t.nonceHash} ~ '^[0-9a-f]{64}
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  codeHash: varchar('code_hash', { length: 64 }).notNull(),
+  usedAt: timestamp('used_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('mfa_recovery_codes_user_hash_uq').on(t.userId, t.codeHash),
+  index('mfa_recovery_codes_user_used_idx').on(t.userId, t.usedAt),
+]);
+`),
+  uniqueIndex('deletion_approval_replay_tombstones_request_nonce_uq').on(t.deletionRequestId, t.nonceHash),
+  uniqueIndex('deletion_approval_replay_tombstones_approval_hash_uq').on(t.approvalHash),
+  uniqueIndex('deletion_approval_replay_tombstones_approval_id_uq').on(t.approvalId),
+  uniqueIndex('deletion_approval_replay_tombstones_reservation_id_uq').on(t.reservationId),
+  index('deletion_approval_replay_tombstones_request_time_idx').on(t.deletionRequestId, t.reservedAt, t.id),
+]);
+
 export const mfaRecoveryCodes = pgTable('mfa_recovery_codes', {
   id: uuid('id').defaultRandom().primaryKey(),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
