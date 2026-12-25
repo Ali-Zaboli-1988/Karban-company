@@ -24,3 +24,7 @@ Durable request/nonce tombstones and cross-replica uniqueness are deferred to St
 ## Verification
 
 Stage 201 tests cover verified-evidence binding, invalid inputs, identical replay, nonce/hash reuse, independent reservations, eight concurrent identical claims, capacity exhaustion, non-expiry, and process restart limitations.
+
+## Verification Evidence
+
+- Exact Stage 201 GitHub worktree verification: focused reservation suite 9/9 passed; full API suite 54 files passed, 375 tests passed and 1 skipped; lint 0 warnings/errors; Nest build and `git diff --check` passed.
