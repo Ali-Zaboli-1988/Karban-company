@@ -154,3 +154,11 @@
 - Malformed/non-canonical entries, count/content tampering, invalid signer/signature/timestamps and mismatched independent observations fail closed. Mutation, replay, deletion and release remain disabled.
 - Focused Stage 212 suite: 10 passed. Full API suite: 63 files passed and 1 skipped; 448 tests passed and 6 skipped. API lint: zero warnings/errors across 195 files. Nest API build and `git diff --check` passed.
 - No durable registry history, external high-water mark, archive, KMS/HSM, consensus, runtime wiring, live DB, migration or deployment exists. Caller-supplied observations do not prove operational independence or immutability.
+
+## Stage 213 — Independent Recovery High-Water Authority
+
+- Added a pure high-water transition evaluator integrated with the Ed25519 checkpoint verifier and independent observation. Requires exact authority, contiguous next generation, exact parent hash and expected-head compare-and-swap.
+- Rejects stale CAS, generation skip/rollback, forks, duplicate checkpoint IDs/generations/hashes, malformed history and current-head mismatch. Exact idempotent retry is accepted only when the exact checkpoint remains the current head.
+- Added migration `0030_recovery_high_water_authority.sql` with an immutable event ledger, authority-scoped head projection, uniqueness constraints, append-only trigger and advisory-lock/CAS append function. No application role is granted access; PUBLIC execution is revoked.
+- Focused Stage 213 suite: 8 passed. Full API suite: 64 files passed and 1 skipped; 456 tests passed and 6 skipped. API lint: zero warnings/errors across 197 files. Nest API build and `git diff --check` passed.
+- Migration was not applied or executed; this Box session had no PostgreSQL endpoint or `psql` client. No runtime adapter, role grant, live DB operation, failover validation or deployment was performed. The SQL function relies on the caller to verify checkpoint signatures and witness observations before append.
