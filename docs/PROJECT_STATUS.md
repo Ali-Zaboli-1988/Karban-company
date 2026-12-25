@@ -183,3 +183,6 @@
 
 
 - **Stage 197:** قرارداد بررسی کنترل‌شدهٔ hold و ledger append-only اضافه شد. تنها اقدام‌های `confirm_hold` و `escalate` مجازند و هر دو وضعیت `on_hold` را حفظ می‌کنند؛ release، deletion، replay و mutation مجاز نیست. migration شمارهٔ 0026 مطابق توالی واقعی مخزن بازیابی‌شده نوشته شده، اما روی هیچ دیتابیسی اجرا نشده است. اعتبارسنجی نقش reviewer و اتصال API/worker در دامنهٔ این مرحله نیست.
+
+
+- **Stage 198:** امضای مستقل Ed25519 برای attestation بررسی hold اضافه شد. امضا به شناسهٔ review/request، بازبین اصلی، اقدام، hold code و digest رکورد متصل است؛ attester باید کاربر متفاوت و دارای کلید trusted با نقش مستقل باشد. ledger جدید append-only است و قید DB برای جلوگیری از self-attestation و mismatch درخواست دارد. اعتبارسنجی کلید، KMS/HSM، API/worker و اجرای migration در محیط زنده انجام نشده؛ attestation هیچ مجوز release یا deletion صادر نمی‌کند.
