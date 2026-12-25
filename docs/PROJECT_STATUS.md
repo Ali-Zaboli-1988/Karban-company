@@ -101,3 +101,11 @@
 - Existing GitHub CI already defines a PostgreSQL 17 service and a CI-only encrypted backup/restore check. That workflow definition is not a passing run and cannot prove production backup/restore, off-site immutability, key recovery, PITR, failover or tombstone anti-rollback.
 - Verification on the exact Stage 206 worktree: focused suite 8/8 passed; full API suite 57 files passed and 1 skipped, 399 tests passed and 6 skipped. Lint: zero warnings/errors across 183 files. Nest API build and `git diff --check` passed.
 - No live PostgreSQL audit, failover, WAL archive retrieval, backup/restore, migration or deployment was performed; no operational DATABASE_URL was provided.
+
+## Stage 207 — External Anti-Rollback Recovery Checkpoint Verifier
+
+- Added a pure Ed25519 checkpoint verifier with domain-separated canonical JSON binding checkpoint ID, authority, generation, parent hash, ledger hash, timestamp and key ID.
+- Requires an active trusted signer matching the checkpoint authority plus a separately supplied independent observation with matching authority, generation and exact checkpoint SHA-256. Invalid/missing evidence fails closed.
+- Every result keeps automatic mutation, replay, deletion and hold release disabled.
+- Verification on the exact Stage 207 worktree: focused suite 7/7 passed; full API suite 58 files passed and 1 skipped, 406 tests passed and 6 skipped. Lint: zero warnings/errors across 185 files. Nest API build and `git diff --check` passed.
+- Trusted keys and observations remain caller-supplied; no witness service, independent immutable storage, KMS/HSM, key lifecycle/revocation history, persistence, exporter or runtime API/worker integration exists. Single-checkpoint verification does not establish chain continuity. No live database, migration or deployment was performed.
