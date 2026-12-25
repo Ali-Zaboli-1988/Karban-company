@@ -136,3 +136,12 @@
 - All decisions prohibit automatic mutation, replay, deletion and release. This is a contract verifier, not a consensus protocol; it does not prove witness independence or prevent collusion.
 - Verification on the exact Stage 210 worktree: focused suite 8/8 passed; full API suite 61 files passed and 1 skipped, 428 tests passed and 6 skipped. Lint: zero warnings/errors across 191 files. Nest API build and git diff --check passed.
 - Contracts and registries remain caller-supplied in-memory data. No production witness service, persistent registry, DB adapter, consensus, KMS/HSM, runtime wiring, live DB, migration or deployment was performed.
+
+## Stage 211 — Independent Recovery Witness Registry and Trust Policy
+
+- Added a bounded authority-scoped witness registry evaluator with ACTIVE, SUSPENDED and REVOKED states, registration/expiry/revocation timestamp checks, and explicit evaluation time.
+- Added domain-separated SHA-256 fingerprints for Ed25519 SPKI public keys; duplicate witness IDs, key IDs and active public-key material are rejected to reduce identity/key reuse within the supplied registry.
+- Enforces authority scope, authority allowlist, registry size (maximum 256), and quorum bounds (1–16). Reports quorum availability separately from registry validity; a valid but undersized registry cannot satisfy quorum.
+- All outcomes keep automatic mutation, replay, deletion and release disabled.
+- Focused Stage 211 suite: 10 passed. Full API suite: 62 files passed and 1 skipped; 438 tests passed and 6 skipped. API lint: zero warnings/errors across 193 files. Nest API build and `git diff --check` passed.
+- Registry and trust evidence remain caller-supplied and in-memory. This does not prove real-world witness independence, prevent collusion, persist revocation history, or implement consensus. No runtime wiring, live DB, migration or deployment was performed.
