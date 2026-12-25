@@ -104,8 +104,11 @@ export function verifyIndependentDeletionApproval(
   trustedApprovers: Readonly<Record<string, TrustedDeletionApprover>>,
 ): IndependentDeletionApprovalDecision {
   const errors: string[] = [];
-  const threshold = payload.requiredApprovalCount;
+  if (!payload || typeof payload !== 'object') {
+    return rejectedDecision(['approval_payload_missing_or_invalid'], 0);
+  }
 
+  const threshold = payload.requiredApprovalCount;
   if (!UUID_PATTERN.test(payload.approvalId)) errors.push('invalid_approval_id');
   if (!UUID_PATTERN.test(payload.deletionRequestId)) errors.push('invalid_deletion_request_id');
   if (!['user', 'company'].includes(payload.subjectType)) errors.push('invalid_subject_type');
@@ -119,11 +122,13 @@ export function verifyIndependentDeletionApproval(
   if (!Number.isSafeInteger(threshold) || threshold < 2 || threshold > APPROVER_ROLES.size) {
     errors.push('approval_threshold_out_of_range');
   }
-  if (approvals.length > APPROVER_ROLES.size) errors.push('too_many_approvals');
-  if (approvals.length < threshold) errors.push('approval_threshold_not_met');
 
   const submittedApprovals = Array.isArray(approvals) ? approvals : [];
   if (!Array.isArray(approvals)) errors.push('approvals_missing_or_invalid');
+  if (submittedApprovals.length > APPROVER_ROLES.size) errors.push('too_many_approvals');
+  if (submittedApprovals.length < threshold) errors.push('approval_threshold_not_met');
+  if (errors.length > 0) return rejectedDecision(errors, threshold);
+
   const trustedDirectory = trustedApprovers && typeof trustedApprovers === 'object' ? trustedApprovers : {};
   const seenUsers = new Set<string>();
   const seenAuthorities = new Set<string>();
@@ -135,41 +140,58 @@ export function verifyIndependentDeletionApproval(
       errors.push('invalid_approval_record');
       continue;
     }
-    if (!UUID_PATTERN.test(approval.userId)) errors.push('invalid_approver_user_id');
-    if (!approval.authorityId.trim() || approval.authorityId !== approval.authorityId.trim() || approval.authorityId.length > 128) errors.push('invalid_approver_authority');
-    if (!approval.keyId.trim() || approval.keyId !== approval.keyId.trim() || approval.keyId.length > 128) errors.push('invalid_approver_key_id');
-    if (!APPROVER_ROLES.has(approval.role as DeletionApprovalRole)) errors.push('approver_role_not_permitted');
+    const beforeRecordValidation = errors.length;
+    const userId = typeof approval.userId === 'string' ? approval.userId : '';
+    const authorityId = typeof approval.authorityId === 'string' ? approval.authorityId : '';
+    const role = typeof approval.role === 'string' ? approval.role : '';
+    const keyId = typeof approval.keyId === 'string' ? approval.keyId : '';
+    const signatureBase64 = typeof approval.signatureBase64 === 'string' ? approval.signatureBase64 : '';
 
-    const normalizedUserId = approval.userId.toLowerCase();
-    const normalizedAuthorityId = approval.authorityId.toLowerCase();
+    if (!UUID_PATTERN.test(userId)) errors.push('invalid_approver_user_id');
+    if (!authorityId.trim() || authorityId !== authorityId.trim() || authorityId.length > 128) errors.push('invalid_approver_authority');
+    if (!keyId.trim() || keyId !== keyId.trim() || keyId.length > 128) errors.push('invalid_approver_key_id');
+    if (!APPROVER_ROLES.has(role as DeletionApprovalRole)) errors.push('approver_role_not_permitted');
+    if (errors.length > beforeRecordValidation) continue;
+
+    const normalizedUserId = userId.toLowerCase();
+    const normalizedAuthorityId = authorityId.toLowerCase();
     if (seenUsers.has(normalizedUserId)) errors.push('duplicate_approver_user');
     if (seenAuthorities.has(normalizedAuthorityId)) errors.push('duplicate_approver_authority');
-    if (seenRoles.has(approval.role)) errors.push('duplicate_approver_role');
+    if (seenRoles.has(role)) errors.push('duplicate_approver_role');
     seenUsers.add(normalizedUserId);
     seenAuthorities.add(normalizedAuthorityId);
-    seenRoles.add(approval.role);
+    seenRoles.add(role);
 
-    const trusted = trustedDirectory[approval.userId] ?? trustedDirectory[normalizedUserId];
-    if (!trusted || !trusted.active) {
+    const trusted = trustedDirectory[userId] ?? trustedDirectory[normalizedUserId];
+    if (!trusted || typeof trusted !== 'object' || !trusted.active) {
       errors.push('approver_not_trusted_or_inactive');
       continue;
     }
-    if (trusted.authorityId !== approval.authorityId) errors.push('approver_authority_mismatch');
-    if (trusted.role !== approval.role) errors.push('approver_role_mismatch');
-    if (trusted.keyId !== approval.keyId) errors.push('approver_key_id_mismatch');
+    if (trusted.authorityId !== authorityId) errors.push('approver_authority_mismatch');
+    if (trusted.role !== role) errors.push('approver_role_mismatch');
+    if (trusted.keyId !== keyId) errors.push('approver_key_id_mismatch');
+    if (typeof trusted.publicKeyPem !== 'string' || !trusted.publicKeyPem.trim()) {
+      errors.push('trusted_approver_public_key_invalid');
+    }
+    if (errors.length > beforeRecordValidation) continue;
 
-    if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(approval.signatureBase64)) {
+    if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(signatureBase64)) {
       errors.push('invalid_signature_encoding');
       continue;
     }
-    const signature = Buffer.from(approval.signatureBase64, 'base64');
-    if (signature.length !== 64 || signature.toString('base64') !== approval.signatureBase64) {
+    const signature = Buffer.from(signatureBase64, 'base64');
+    if (signature.length !== 64 || signature.toString('base64') !== signatureBase64) {
       errors.push('invalid_signature_length');
       continue;
     }
 
     try {
-      const message = buildIndependentDeletionApprovalSigningMessage(payload, approval);
+      const message = buildIndependentDeletionApprovalSigningMessage(payload, {
+        userId,
+        authorityId,
+        role,
+        keyId,
+      });
       const valid = verifySignature(null, message, createPublicKey(trusted.publicKeyPem), signature);
       if (!valid) errors.push('approval_signature_invalid');
       else verifiedApproverCount += 1;
@@ -188,6 +210,23 @@ export function verifyIndependentDeletionApproval(
     approvalHash: accepted ? calculateIndependentDeletionApprovalHash(payload) : null,
     verifiedApproverCount,
     requiredApprovalCount: threshold,
+    automaticMutationAllowed: false,
+    replayAllowed: false,
+    deletionAllowed: false,
+    releaseAllowed: false,
+    errors,
+  };
+}
+
+function rejectedDecision(
+  errors: string[],
+  requiredApprovalCount: number,
+): IndependentDeletionApprovalDecision {
+  return {
+    status: 'rejected',
+    approvalHash: null,
+    verifiedApproverCount: 0,
+    requiredApprovalCount,
     automaticMutationAllowed: false,
     replayAllowed: false,
     deletionAllowed: false,
