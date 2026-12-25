@@ -8,6 +8,7 @@ import { verifySignedRecoveryWitnessSegmentAnchor, type SignedRecoveryWitnessSeg
 import type { RecoveryAuthorityContract } from './deletion-governance-recovery-authority-contract.js';
 import { recoveryWitnessPublicKeyFingerprint, type RecoveryWitnessRegistryPolicy } from './deletion-governance-recovery-witness-registry.js';
 import type { RecoveryWitnessLedgerPersistedEvent } from './deletion-governance-recovery-witness-ledger-reconstruction.js';
+import { evaluateRecoveryAnchorTrustRegistry, isRecoveryAnchorKeyValidAt, type RecoveryAnchorTrustRegistryInput } from './deletion-governance-recovery-witness-anchor-trust-registry.js';
 
 const ZERO = '0'.repeat(64);
 const MAX_SEGMENTS = 100_000;
@@ -262,4 +263,16 @@ export class RecoveryWitnessSegmentedArchiveReader {
       throw error;
     } finally { archive.release(archiveDestroy); anchor.release(anchorDestroy); }
   }
+}
+
+/** Stage 226 entry point: derives historical anchor trust from its signed lifecycle ledger, never from ad-hoc caller keys. */
+export function reconcileRecoveryWitnessSegmentedArchiveWithTrustRegistry(
+  input: Omit<RecoveryWitnessArchiveReconciliationInput, 'anchorSigners'> & { trustRegistry: RecoveryAnchorTrustRegistryInput },
+): RecoveryWitnessArchiveReconciliationResult {
+  const trust = evaluateRecoveryAnchorTrustRegistry(input.trustRegistry);
+  if (trust.status !== 'VERIFIED' || !trust.registry)
+    return result({ ...input, anchorSigners: [] }, 'ANCHOR_CHAIN_INVALID', ['anchor_trust_registry_invalid', ...trust.errors]);
+  if (input.anchors.some((anchor) => !isRecoveryAnchorKeyValidAt(trust.registry!, anchor.keyId, anchor.issuedAt)))
+    return result({ ...input, anchorSigners: trust.historicalSigners.map((signer) => ({ ...signer, active: true })) }, 'ANCHOR_CHAIN_INVALID', ['anchor_signed_outside_registered_key_validity_interval']);
+  return reconcileRecoveryWitnessSegmentedArchive({ ...input, anchorSigners: trust.historicalSigners.map((signer) => ({ ...signer, active: true })) });
 }
