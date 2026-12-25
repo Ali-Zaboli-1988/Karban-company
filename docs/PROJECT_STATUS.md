@@ -86,3 +86,10 @@
 - Tests insert permanent append-only tombstones and intentionally do not clean them up. A fresh disposable test database is required for clean reruns. The suite never runs migrations or touches deletion requests.
 - Verification on the exact Stage 204 worktree: 56 API test files passed and 1 file skipped; 391 tests passed and 5 skipped (4 opt-in PostgreSQL cases plus 1 existing Redis integration case). Lint reported zero warnings/errors across 182 files; Nest API build and `git diff --check` passed. No disposable PostgreSQL endpoint was available, so live PostgreSQL cases remain unexecuted.
 - No runtime wiring, production migration or deployment occurred. Failover, standby durability, WAL archival and backup/restore remain unproven.
+
+## Stage 205 — Tombstone Persistence Across Connection Pool Recreation
+
+- Extended the opt-in PostgreSQL integration suite: insert a permanent tombstone, close the original `pg` pool, create a new pool against the same explicitly configured test database, verify the database identity, and read back the exact reservation ID and approval hash.
+- The test does not mutate or remove tombstones. It uses the existing Stage 204 `_test` database guard; a fresh disposable database is required for clean reruns.
+- Verification on the exact Stage 205 worktree is recorded below. No disposable PostgreSQL endpoint was configured, so the live pool-recreation case remains unexecuted.
+- Pool recreation is not evidence of PostgreSQL server restart, failover, WAL recovery or backup/restore durability. No production database, deployment or runtime API/worker integration was changed.
