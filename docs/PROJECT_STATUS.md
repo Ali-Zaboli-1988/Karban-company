@@ -219,7 +219,7 @@
 
 - Added migration `0029_deletion_approval_replay_tombstones.sql` and the matching schema declaration. It stores only the nonce hash, never the raw nonce, and enforces unique request/nonce, approval hash, approval ID and reservation ID constraints.
 - UPDATE/DELETE are rejected by an append-only trigger; tombstones have no expiry or cleanup path. A domain-separated nonce hashing helper and unit tests were added.
-- The migration is authored only; no persistent database was changed. No database writer, transaction wrapper, API/worker integration or runtime activation was added. The migration includes a transaction-scoped insert function that sets `synchronous_commit=on`; callers must commit before acknowledging success. This guarantees local WAL flush, not remote standby application.
+- GitHub Actions CI run #186 applied and validated migration 0029 on its disposable PostgreSQL 17 service; the concurrent migration test confirmed all 29 migrations were applied exactly once. No persistent development, staging or production database was changed. No database writer, transaction wrapper, API/worker integration or runtime activation was added. The migration includes a transaction-scoped insert function that sets `synchronous_commit=on`; callers must commit before acknowledging success. This guarantees local WAL flush, not remote standby application.
 - Ambiguous COMMIT acknowledgement and reconciliation are deferred to Stage 203. This stage grants no hold release, deletion, replay or automatic mutation.
 
 ## Stage 203 — Ambiguous Deletion Approval COMMIT Reconciliation
