@@ -134,4 +134,26 @@ describe.skipIf(!enabled)('deletion approval replay tombstones PostgreSQL integr
     );
     expect(result.rows).toEqual([{ reservation_id: input.reservationId }]);
   });
+
+  it('retains the permanent tombstone after closing and recreating the connection pool', async () => {
+    const input = claim();
+    await expect(reserve(input)).resolves.toBe(input.reservationId);
+
+    await pool!.end();
+    pool = new Pool({ connectionString: databaseUrl, max: 2, connectionTimeoutMillis: 5000 });
+    const identity = await pool.query<{ database_name: string }>(
+      'SELECT current_database() AS database_name',
+    );
+    expect(identity.rows[0]?.database_name).toBe(verifiedDatabaseName);
+
+    const result = await pool.query<{ reservation_id: string; approval_hash: string }>(
+      `SELECT reservation_id, approval_hash FROM deletion_approval_replay_tombstones
+       WHERE deletion_request_id = $1::uuid AND nonce_hash = $2`,
+      [input.deletionRequestId, input.nonceHash],
+    );
+    expect(result.rows).toEqual([{
+      reservation_id: input.reservationId,
+      approval_hash: input.approvalHash,
+    }]);
+  });
 });
