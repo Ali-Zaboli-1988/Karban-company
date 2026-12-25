@@ -48,19 +48,8 @@
 
 - Added deterministic, domain-separated canonical JSON and a SHA-256 approval hash bound to approval ID, deletion request ID, subject, request version/digest, hold code, status and threshold.
 - Added Ed25519 signature verification requiring at least two approvals from distinct users, authorities and permitted roles. Each signature bind
-[... 1589 bytes omitted ...]
-deletion and automatic mutation remain disabled for every outcome.
-- The injected reader must provide trustworthy transaction-resolution evidence; the pure contract cannot prove it. No PostgreSQL adapter, transaction wiring, API/worker integration or deployment was added.
-- Verification on the exact Stage 203 worktree: focused suite 10/10 passed; full API suite 56 files passed, 391 tests passed and 1 skipped. API lint reported zero warnings/errors; Nest API build and `git diff --check` passed.
-
-
-## Stage 204 — Opt-in PostgreSQL Replay Tombstone Integration Fixture
-
-- Added an opt-in PostgreSQL integration suite covering eight concurrent identical reservations, same-request nonce reuse, approval-hash reuse and post-client tombstone visibility. Exactly one concurrent identical claim must succeed; unique conflicts must fail with SQLSTATE `23505`.
-- The suite requires all three `KARBAN_REPLAY_TEST_*` variables, enforces an exact expected database name ending `_test`, checks the supplied deletion request exists, and verifies the Stage 202 SQL function is installed. Partial configuration fails closed; absent configuration skips the suite.
-- Tests insert permanent append-only tombstones and intentionally do not clean them up. A fresh disposable test database is required for clean reruns. The suite never runs migrations or touches deletion requests.
-- Verification on the exact Stage 204 worktree: 56 API test files passed and 1 file skipped; 391 tests passed and 5 skipped (4 opt-in PostgreSQL cases plus 1 existing Redis integration case). Lint reported zero warnings/errors across 182 files; Nest API build and `git diff --check` passed. No disposable PostgreSQL endpoint was available, so live PostgreSQL cases remain unexecuted.
-- No runtime wiring, production migration or deployment occurred. Failover, standby durability, WAL archival and backup/restore remain unproven.
+[... 1805 bytes omitted ...]
+uction migration or deployment occurred. Failover, standby durability, WAL archival and backup/restore remain unproven.
 
 ## Stage 205 — Tombstone Persistence Across Connection Pool Recreation
 
@@ -175,3 +164,12 @@ deletion and automatic mutation remain disabled for every outcome.
 - Returns receipt-chain head, witness generation, accepted witness IDs and minimum retained-until time. Mutation/replay/deletion/release remain disabled.
 - Focused Stage 218 suite: 6 passed. Full API suite: 69 files passed and 2 skipped; 494 tests passed and 8 skipped. API lint: zero warnings/errors across 208 files. Nest API build and `git diff --check` passed.
 - This remains a pure verifier and signed receipt contract. Expected receipt head/generation and witness registry are caller-supplied; no durable receipt store, live witness service, actual WORM retention enforcement, KMS/HSM, revocation propagation, runtime wiring, migration or deployment was implemented. Signatures do not prove organizational independence, anti-collusion or that storage honors retention.
+
+## Stage 219 — Recovery Archive Witness Persistence & Append-Only Ledger
+
+- Added migration `0031_recovery_archive_witness_receipts.sql`: authority-scoped receipt ledger and head projection, unique constraints, head foreign keys, UPDATE/DELETE/TRUNCATE guards, PUBLIC privilege revocation, and per-authority advisory-lock append function with contiguous generation, predecessor hash, CAS and exact-current-head idempotency.
+- Added PostgreSQL adapter that invokes Stage 218 verification itself, verifies primary/WAL/archive/synchronous-standby readiness and transaction-local `synchronous_commit=remote_apply`, then atomically appends a complete verified receipt batch. Exact full-batch replay is accepted only when all persisted receipt IDs/generations/hashes and current head match. Partial/conflicting batches fail closed.
+- Ambiguous COMMIT acknowledgement loss destroys the connection and returns a typed outcome-unknown error. Read-only primary reconciliation checks the same authority, archive, full generation range and final head; it never retries writes.
+- Tightened Stage 218 witness-key binding: the signing public key used to verify a receipt must fingerprint-match the active registry entry's public key.
+- Focused adapter suite: 8 passed; focused verifier suite: 7 passed. Full API suite: 70 files passed and 3 skipped; 503 tests passed and 11 skipped. API lint: zero warnings/errors across 211 files. Nest API build and `git diff --check` passed.
+- Three PostgreSQL integration tests remain gated/skipped without a dedicated `_test` database. Migration 0031 was NOT applied; no live database append, role grants, deployment or runtime wiring occurred. Append-only DB triggers do not establish external WORM or protection from privileged DB administrators.
