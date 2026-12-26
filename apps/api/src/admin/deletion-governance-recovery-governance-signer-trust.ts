@@ -35,6 +35,7 @@ export interface RecoveryGovernanceSignerBundleVerificationInput {
   expectedEpoch: number;
   expectedPreviousBundleHash: string;
   now: string;
+  historicalVerification?: boolean;
 }
 export interface VerifiedRecoveryGovernanceSignerBundle {
   status: 'VERIFIED' | 'REJECTED';
@@ -85,7 +86,7 @@ export function verifyRecoveryGovernanceSignerBundle(
   const issuedAt = Date.parse(bundle?.issuedAt ?? '');
   const expiresAt = Date.parse(bundle?.expiresAt ?? '');
   if (!Number.isFinite(now) || !Number.isFinite(issuedAt) || !Number.isFinite(expiresAt)
-    || issuedAt > now + MAX_CLOCK_SKEW_MS || expiresAt <= now || expiresAt <= issuedAt
+    || issuedAt > now + MAX_CLOCK_SKEW_MS || (!input.historicalVerification && expiresAt <= now) || expiresAt <= issuedAt
     || expiresAt - issuedAt > MAX_BUNDLE_TTL_MS)
     errors.push('governance_bundle_time_window_invalid');
   if (!Array.isArray(bundle?.signers) || bundle.signers.length < 2 || bundle.signers.length > MAX_SIGNERS)
@@ -101,8 +102,9 @@ export function verifyRecoveryGovernanceSignerBundle(
     const from = Date.parse(signer.validFrom);
     const until = signer.validUntil === null ? Number.POSITIVE_INFINITY : Date.parse(signer.validUntil);
     if (!Number.isFinite(from) || !(Number.isFinite(until) || until === Number.POSITIVE_INFINITY)
-      || until <= from || from > issuedAt || (signer.status === 'ACTIVE' && !(from <= now && now < until))
-      || (signer.status !== 'ACTIVE' && until > now + MAX_CLOCK_SKEW_MS)) {
+      || until <= from || from > issuedAt || (signer.status === 'ACTIVE' && !(from <= (input.historicalVerification ? issuedAt : now)
+        && (input.historicalVerification ? issuedAt : now) < until))
+      || (signer.status !== 'ACTIVE' && until > (input.historicalVerification ? issuedAt : now) + MAX_CLOCK_SKEW_MS)) {
       errors.push('governance_bundle_signer_validity_invalid'); continue;
     }
     try {
