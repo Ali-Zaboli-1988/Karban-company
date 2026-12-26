@@ -144,4 +144,3 @@ export function verifyRecoveryGovernanceExternalTrustAnchor(
     releaseAllowed: false,
   };
 }
-[exit status 0]
