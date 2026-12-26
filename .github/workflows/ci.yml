@@ -2,7 +2,6 @@ name: CI
 
 on:
   push:
-    branches: ["**"]
   pull_request:
     branches: [main]
 
@@ -194,7 +193,9 @@ jobs:
             }
             await childrenDone.catch(() => undefined);
             lockClient.release();
-            await poolç<o+^²‰¢¶×CRIPT'
+            await pool.end();
+          }
+ ç4o+^²‰¢¶×CRIPT'
           set -eu
           restored_probe=$(psql "$DATABASE_URL" -XAt -v ON_ERROR_STOP=1 -c "SELECT payload FROM public.ci_backup_restore_probe WHERE id = 1")
           test "$restored_probe" = "backup-restore-ok"
