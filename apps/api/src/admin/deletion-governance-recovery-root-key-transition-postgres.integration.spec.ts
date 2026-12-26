@@ -93,10 +93,13 @@ describe.skipIf(!enabled)('durable recovery root-key transition PostgreSQL store
   it('allows exact replay without changing the append-only head', async () => {
     const input = fixture(); const store = new RecoveryRootKeyTransitionPostgresStore(pool!);
     const hash = hashRecoveryGovernanceRootKeyTransition(input.transitions[1]);
-    const request = { ...readInput(input), expectedPreviousGeneration: 2, expectedPreviousTransitionHash: hash,
+    const initialAppend = { ...readInput(input), expectedPreviousGeneration: 0,
+      expectedPreviousTransitionHash: RECOVERY_ROOT_TRANSITION_GENESIS_HASH, transitions: input.transitions };
+    expect((await store.appendVerifiedHistory(initialAppend)).status).toBe('ADVANCED');
+    const replay = { ...readInput(input), expectedPreviousGeneration: 2, expectedPreviousTransitionHash: hash,
       transitions: input.transitions };
-    expect((await store.appendVerifiedHistory(request)).status).toBe('IDEMPOTENT_REPLAY');
-    expect((await store.appendVerifiedHistory(request)).status).toBe('IDEMPOTENT_REPLAY');
+    expect((await store.appendVerifiedHistory(replay)).status).toBe('IDEMPOTENT_REPLAY');
+    expect((await store.appendVerifiedHistory(replay)).status).toBe('IDEMPOTENT_REPLAY');
   });
 
   it('rejects a stale external head, a fork, a tampered signature and a wrong terminal pin', async () => {
