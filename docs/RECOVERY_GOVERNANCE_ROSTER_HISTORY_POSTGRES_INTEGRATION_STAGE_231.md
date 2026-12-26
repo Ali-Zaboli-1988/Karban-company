@@ -12,7 +12,7 @@
 
 - Local focused suite: 6 unit tests passed; 3 PostgreSQL integration tests skipped because the Box has no local PostgreSQL/Docker service endpoints.
 - API build passed; API lint zero warnings/errors across 237 files; Web lint passed; `git diff --check` passed.
-- The full integration path is executed by GitHub Actions against the two ephemeral PostgreSQL service containers. Await the Stage 231 CI run before marking it verified.
+- GitHub Actions CI #337 passed. The full API suite reported 83 files passed / 4 skipped (621 passed / 12 skipped); the Stage 231 PostgreSQL integration file ran all 3 tests successfully against the two ephemeral PostgreSQL service containers. Full application build, lint, API/Web Docker builds and non-root image checks also passed.
 
 ## Boundaries
 
