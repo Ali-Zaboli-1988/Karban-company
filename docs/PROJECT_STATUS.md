@@ -48,21 +48,8 @@
 
 - Added deterministic, domain-separated canonical JSON and a SHA-256 approval hash bound to approval ID, deletion request ID, subject, request version/digest, hold code, status and threshold.
 - Added Ed25519 signature verification requiring at least two approvals from distinct users, authorities and permitted roles. Each signature bind
-[... 1736 bytes omitted ...]
-arnings/errors across 228 files; Nest API build and diff check passed.
-
-## Stage 227 — Offline-Root-Signed Governance Signer Trust Bundle
-
-- Added a pure fail-closed verifier for an authority-scoped Ed25519 governance signer bundle signed by a separately pinned offline root. The canonical signature binds the authority, epoch, previous bundle hash, issuance/expiry, root key ID, signer identities, public keys, statuses and validity intervals.
-- Requires an externally protected expected epoch and parent hash, limits bundle lifetime to 24 hours, enforces bounded clock skew, at least two active signers, authority allowlisting, unique identities/public keys and Ed25519 keys. Active signers are returned separately from retired/revoked historical keys.
-- Focused Stage 227 tests: 7 passed.
-- This is a verification primitive only. It does not yet replace Stage 226 caller-supplied governance signer configuration or persist/synchronize bundles. A follow-up compatibility stage must bind per-event signer-roster epochs or signed historical trust proofs before retired keys can verify old approvals without being authorized for new ones.
-- Offline root custody, independently protected epoch/hash, KMS/HSM, durable bundle store, runtime wiring, live database, migration, role grants and deployment remain unimplemented.
-
-## Stage 228 — Signed Governance Bundle to Anchor Trust Registry Bridge
-
-- Added `evaluateRecoveryAnchorTrustRegistryWithSignedBundle()`, which verifies the Stage 227 offline-root-signed governance signer bundle (pinned root, authority, epoch, parent hash and validity) before evaluating Stage 226 anchor trust events.
-- The bridge supplies only the bundle's currently ACTIVE signers to registry evaluation, rejecting identities outside the signed active roster. It explicitly rejects retired/revoked-key approvals while the event schema lacks a signed roster epoch/hash; historical key presence alone is not accepted as proof of authorization at event time.
+[... 1923 bytes omitted ...]
+sh; historical key presence alone is not accepted as proof of authorization at event time.
 - Focused Stage 228 tests: 5 passed.
 - This is a pure bridge, not a replacement of Stage 226 PostgreSQL reader/writer or runtime wiring. Next compatibility work must bind a signed roster epoch/hash to each persisted event and verify historical roster chains against an independent monotonic anchor.
 - No migration, production role grant, live DB operation, KMS/HSM integration or deployment was performed.
@@ -146,3 +133,12 @@ arnings/errors across 228 files; Nest API build and diff check passed.
 - Rejected checkpoints return no trusted hash; automatic mutation, replay, deletion and release remain false. The verifier never advances witness high-water state and never trusts a value read from the root-transition database as its independent expected pin.
 - Focused Stage 238 suite: 15 passed. Full API suite: 88 files passed / 6 skipped (664 tests passed / 20 skipped); API lint: zero warnings/errors across 250 files; Web lint, API/Web production builds and diff check passed. PostgreSQL integration suites remain skipped locally because this Box has no PostgreSQL/Docker test services.
 - This is a protocol/verifier only, not a deployed independent witness service. Network transport, independently administered witness operators, durable monotonic witness state, out-of-band roster/high-water custody, KMS/HSM, runtime integration, monitoring and failover are not implemented. No production DB, runtime or witness keys were accessed or changed.
+## Stage 239 — Independent Recovery Root-Transition Witness Store
+
+- Added a PostgreSQL adapter for Stage 238 quorum-signed checkpoints. Writes verify the signed witness quorum, authority, active key validity, exact challenge, canonical hash, externally supplied witness/root-transition pins and bounded time window before strict per-authority generation/parent CAS.
+- Added repeatable-read history validation for contiguous checkpoint generations, parent links, canonical hashes, payload/column consistency, monotonic root-transition pins and terminal head agreement. Challenge nonces and checkpoint hashes are unique per authority; exact persisted checkpoint replay is idempotent.
+- Added Anchor Store migration `0006_independent_root_transition_witness_checkpoints.sql` with append-only checkpoint history, CAS head, SQL consistency guards, immutability triggers, fixed-search-path SECURITY DEFINER append function and PUBLIC privilege revocation.
+- CI provisions a fourth isolated PostgreSQL 17 service on port 5436, distinct from the primary application DB and all governance trust stores. Three integration tests cover persistence/restart, replay/stale CAS, tampered quorum and append-only constraints.
+- Verification in Box: Stage 238 verifier regression 15 passed; Stage 239 PostgreSQL integration suite 3 skipped because no local PostgreSQL/Docker service is available; API lint zero warnings/errors across 252 files; Nest API build passed.
+- This is a durable store adapter, not a deployed witness service: no HTTP/gRPC or mTLS transport, operator/roster provisioning, challenge issuer, monitoring, backup/failover or distributed consensus. Expected witness/root-transition high-water pins and trusted roster remain out-of-band caller inputs. Migration 0006 is not applied to production; no production DB, credentials, role grants, keys, KMS/HSM, runtime enablement or deployment.
+[exit status 0]
