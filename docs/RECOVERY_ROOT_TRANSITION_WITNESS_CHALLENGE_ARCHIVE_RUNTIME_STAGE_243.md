@@ -14,7 +14,7 @@
 - Focused runtime/protocol tests: 19 passed (12 runtime-module tests plus 7 archive-protocol tests).
 - Full API suite: 89 files passed / 7 skipped (679 tests passed / 30 skipped).
 - API lint: zero warnings/errors across 255 files; Web lint; API and Web production builds; CSP hash verification; service-worker cache verification; and `git diff --check` passed.
-- The 10 PostgreSQL witness-store integration tests remain CI-only because this Box has no PostgreSQL/Docker service. Stage 242 CI #51939461282 passed all 10 against PostgreSQL 17.
+- The 10 PostgreSQL witness-store integration tests remain CI-only because this Box has no PostgreSQL/Docker service. GitHub Actions CI #51941254400 passed all 40 steps; all 10 witness-store PostgreSQL integration tests passed against the isolated PostgreSQL 17 service. CI full API suite: 92 files passed / 4 skipped (697 passed / 12 skipped).
 
 ## Operational boundaries
 
