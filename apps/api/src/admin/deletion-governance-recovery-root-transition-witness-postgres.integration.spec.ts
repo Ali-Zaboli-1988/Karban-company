@@ -180,51 +180,49 @@ describe.skipIf(!enabled)(
       const input = fixture();
       const store = new RecoveryRootTransitionWitnessPostgresStore(pool!);
       expect((await store.append(appendInput(input))).status).toBe('ADVANCED');
-      expect((await store.append(appendInput(input))).status).toBe('IDEMPOTENT_REPLAY');
-      expect(
-        (
-          await store.append({
-            ...appendInput(input),
-            now: '2026-12-26T12:10:00.000Z',
-          })
-        ).status,
-      ).toBe('IDEMPOTENT_REPLAY');
-      await expect(
-        store.append({
-          ...appendInput(input),
-          expectedWitnessGeneration: 1,
-          expectedPreviousWitnessHash: input.checkpoint.checkpointHash,
-        }),
-      )).rejects.toThrow();
+      expect((await store.append(appendInput(input))).status).toBe(
+        'IDEMPOTENT_REPLAY',
+      );
+      const expiredReplay = await store.append({
+        ...appendInput(input),
+        now: '2026-12-26T12:10:00.000Z',
+      });
+      expect(expiredReplay.status).toBe('IDEMPOTENT_REPLAY');
+
+      const staleAppend = store.append({
+        ...appendInput(input),
+        expectedWitnessGeneration: 1,
+        expectedPreviousWitnessHash: input.checkpoint.checkpointHash,
+      });
+      await expect(staleAppend).rejects.toThrow();
     });
 
-    it('rejects tampered quorum data and enforces append-only checkpoint rows',
-      async () => {
-        const input = fixture();
-        const store = new RecoveryRootTransitionWitnessPostgresStore(pool!);
-        const forged = {
-          ...input,
-          checkpoint: {
-            ...input.checkpoint,
-            attestations: input.checkpoint.attestations.slice(0, 1),
-          },
-        };
-        forged.checkpoint.checkpointHash =
-          hashRecoveryRootTransitionWitnessCheckpoint(forged.checkpoint);
-        await expect(store.append(appendInput(forged))).rejects.toThrow();
-        await store.append(appendInput(input));
-        await expect(
-          pool!.query(
-            'UPDATE recovery_root_transition_witness_checkpoints SET checkpoint_hash = $2 WHERE authority_id = $1',
-            [input.authorityId, 'f'.repeat(64)],
-          ),
-        ).rejects.toThrow(/append-only/);
-        await expect(
-          pool!.query(
-            'DELETE FROM recovery_root_transition_witness_checkpoints WHERE authority_id = $1',
-            [input.authorityId],
-          ),
-        ).rejects.toThrow(/append-only/);
-      },
-    },
+    it('rejects tampered quorum data and enforces append-only checkpoint rows', async () => {
+      const input = fixture();
+      const store = new RecoveryRootTransitionWitnessPostgresStore(pool!);
+      const forged = {
+        ...input,
+        checkpoint: {
+          ...input.checkpoint,
+          attestations: input.checkpoint.attestations.slice(0, 1),
+        },
+      };
+      forged.checkpoint.checkpointHash =
+        hashRecoveryRootTransitionWitnessCheckpoint(forged.checkpoint);
+      await expect(store.append(appendInput(forged))).rejects.toThrow();
+      await store.append(appendInput(input));
+      await expect(
+        pool!.query(
+          'UPDATE recovery_root_transition_witness_checkpoints SET checkpoint_hash = $2 WHERE authority_id = $1',
+          [input.authorityId, 'f'.repeat(64)],
+        ),
+      ).rejects.toThrow(/append-only/);
+      await expect(
+        pool!.query(
+          'DELETE FROM recovery_root_transition_witness_checkpoints WHERE authority_id = $1',
+          [input.authorityId],
+        ),
+      ).rejects.toThrow(/append-only/);
+    });
+  },
 );
