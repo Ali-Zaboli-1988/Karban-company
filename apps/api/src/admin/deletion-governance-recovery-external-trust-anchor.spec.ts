@@ -75,4 +75,3 @@ describe('external recovery governance trust anchor', () => {
     expect(hashRecoveryGovernanceExternalTrustAnchor(anchor)).toBe(first);
   });
 });
-[exit status 0]
