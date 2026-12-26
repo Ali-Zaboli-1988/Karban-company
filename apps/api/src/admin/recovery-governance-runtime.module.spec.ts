@@ -4,6 +4,7 @@ import type { Pool } from 'pg';
 import type { RecoveryAuthorityContract } from './deletion-governance-recovery-authority-contract.js';
 import { signableRecoveryGovernanceRosterTerminalAnchor, type SignedRecoveryGovernanceRosterTerminalAnchor } from './deletion-governance-recovery-governance-roster-history-postgres.js';
 import { RECOVERY_GOVERNANCE_ANCHOR_POOL, RECOVERY_GOVERNANCE_HISTORY_POOL, RECOVERY_GOVERNANCE_ROOT_TRANSITION_POOL,
+  RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_POOL,
   RecoveryGovernanceRuntimeModule, RecoveryGovernanceRuntimeService } from './recovery-governance-runtime.module.js';
 import { parseRecoveryGovernanceRuntimeConfig } from './recovery-governance-runtime.config.js';
 
@@ -12,6 +13,11 @@ function configuredEnvironment(): Record<string, string> {
   const authority: RecoveryAuthorityContract = { authorityId: 'module-authority', contractVersion: 1, active: true,
     minimumWitnesses: 2, allowedWitnessIds: ['witness-a', 'witness-b'],
     allowedSignerKeyIds: ['governance-a', 'governance-b'], createdAt: '2026-12-20T00:00:00.000Z' };
+  const witnessPairs = [generateKeyPairSync('ed25519'), generateKeyPairSync('ed25519')];
+  const witnessRoster = witnessPairs.map((pair, index) => ({ witnessId: `witness-${index === 0 ? 'a' : 'b'}`,
+    authorityId: authority.authorityId, keyId: `witness-key-${index + 1}`,
+    publicKeyPem: pair.publicKey.export({ type: 'spki', format: 'pem' }).toString(),
+    active: true, validFrom: '2026-12-01T00:00:00.000Z', validUntil: null }));
   const anchor: SignedRecoveryGovernanceRosterTerminalAnchor = { version: 1, authorityId: authority.authorityId,
     epoch: 1, bundleHash: 'a'.repeat(64), previousAnchorHash: '0'.repeat(64), rootKeyId: 'offline-root',
     issuedAt: new Date().toISOString(), signatureBase64: '' };
@@ -22,6 +28,10 @@ function configuredEnvironment(): Record<string, string> {
     RECOVERY_GOVERNANCE_ROSTER_HISTORY_DATABASE_URL: 'postgresql://history:password@history-db:5432/roster?sslmode=verify-full',
     RECOVERY_GOVERNANCE_ANCHOR_DATABASE_URL: 'postgresql://anchor:password@anchor-db:5432/anchor?sslmode=verify-full',
     RECOVERY_GOVERNANCE_ROOT_TRANSITION_DATABASE_URL: 'postgresql://root:password@root-db:5432/root?sslmode=verify-full',
+    RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_DATABASE_URL: 'postgresql://witness:password@witness-db:5432/witness?sslmode=verify-full',
+    RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_EXPECTED_GENERATION: '0',
+    RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_EXPECTED_HEAD_HASH: '0'.repeat(64),
+    RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_ROSTER_JSON: JSON.stringify(witnessRoster),
     RECOVERY_GOVERNANCE_ROOT_TRANSITION_EXPECTED_GENERATION: '0', RECOVERY_GOVERNANCE_ROOT_TRANSITION_EXPECTED_HEAD_HASH: '0'.repeat(64),
     RECOVERY_GOVERNANCE_ROSTER_TERMINAL_ANCHOR_JSON: JSON.stringify(anchor),
     RECOVERY_ANCHOR_TRUST_EXPECTED_GENERATION: '0', RECOVERY_ANCHOR_TRUST_EXPECTED_HEAD_HASH: '0'.repeat(64),
@@ -38,6 +48,7 @@ describe('RecoveryGovernanceRuntimeModule', () => {
       expect(moduleRef.get(RECOVERY_GOVERNANCE_HISTORY_POOL)).toBeNull();
       expect(moduleRef.get(RECOVERY_GOVERNANCE_ANCHOR_POOL)).toBeNull();
       expect(moduleRef.get(RECOVERY_GOVERNANCE_ROOT_TRANSITION_POOL)).toBeNull();
+      expect(moduleRef.get(RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_POOL)).toBeNull();
       await expect(service.loadAndVerifyAnchorTrustRegistry()).rejects.toThrow('recovery_governance_runtime_not_configured');
     } finally { await moduleRef.close(); vi.unstubAllEnvs(); }
   });
@@ -54,7 +65,7 @@ describe('RecoveryGovernanceRuntimeModule', () => {
     const client = { query, release: vi.fn() };
     const rootPool = { connect: vi.fn(async () => client) } as unknown as Pool;
     const inertPool = {} as Pool;
-    const service = new RecoveryGovernanceRuntimeService(config, inertPool, inertPool, rootPool);
+    const service = new RecoveryGovernanceRuntimeService(config, inertPool, inertPool, rootPool, inertPool);
     const history = await service.loadRootKeyTransitionHistory();
     expect(history.status).toBe('VERIFIED');
     expect(history.terminalGeneration).toBe(0);
@@ -74,7 +85,7 @@ describe('RecoveryGovernanceRuntimeModule', () => {
     const client = { query, release: vi.fn() };
     const rootPool = { connect: vi.fn(async () => client) } as unknown as Pool;
     const inertPool = {} as Pool;
-    const service = new RecoveryGovernanceRuntimeService(config, inertPool, inertPool, rootPool);
+    const service = new RecoveryGovernanceRuntimeService(config, inertPool, inertPool, rootPool, inertPool);
     const history = await service.loadRootKeyTransitionHistory();
     expect(history.status).toBe('REJECTED');
     expect(history.terminalRoot).toBeNull();
@@ -87,12 +98,59 @@ describe('RecoveryGovernanceRuntimeModule', () => {
     const connect = vi.fn();
     const rootPool = { connect } as unknown as Pool;
     const inertPool = {} as Pool;
-    const service = new RecoveryGovernanceRuntimeService(config, inertPool, inertPool, rootPool);
+    const service = new RecoveryGovernanceRuntimeService(config, inertPool, inertPool, rootPool, inertPool);
     await expect(service.appendRootKeyTransitions({ expectedGeneration: 1, expectedTransitionHash: 'e'.repeat(64),
       expectedPreviousGeneration: 1, expectedPreviousTransitionHash: 'e'.repeat(64),
       expectedTerminalGeneration: 2, expectedTerminalTransitionHash: 'f'.repeat(64), transitions: [] }))
       .rejects.toThrow('recovery_root_transition_append_external_high_water_mismatch');
     expect(connect).not.toHaveBeenCalled();
+  });
+
+  it('refuses witness appends unless both external high-water pins match before database access', async () => {
+    const env = configuredEnvironment();
+    const config = parseRecoveryGovernanceRuntimeConfig(env as NodeJS.ProcessEnv);
+    if (!config.enabled) throw new Error('test runtime configuration unexpectedly disabled');
+    const rootConnect = vi.fn();
+    const witnessConnect = vi.fn();
+    const inertPool = {} as Pool;
+    const rootPool = { connect: rootConnect } as unknown as Pool;
+    const witnessPool = { connect: witnessConnect } as unknown as Pool;
+    const service = new RecoveryGovernanceRuntimeService(config, inertPool, inertPool, rootPool, witnessPool);
+    await expect(service.appendRootTransitionWitnessCheckpoint({
+      expectedWitnessGeneration: 1,
+      expectedWitnessHash: 'a'.repeat(64),
+      expectedRootTransitionGeneration: 0,
+      expectedRootTransitionHash: '0'.repeat(64),
+      expectedChallengeNonce: 'b'.repeat(64),
+      checkpoint: {} as never,
+    })).rejects.toThrow('recovery_root_transition_witness_append_external_high_water_mismatch');
+    expect(rootConnect).not.toHaveBeenCalled();
+    expect(witnessConnect).not.toHaveBeenCalled();
+  });
+
+  it('does not append a witness checkpoint when the persisted root chain misses its external pin', async () => {
+    const env = configuredEnvironment();
+    env.RECOVERY_GOVERNANCE_ROOT_TRANSITION_EXPECTED_GENERATION = '1';
+    env.RECOVERY_GOVERNANCE_ROOT_TRANSITION_EXPECTED_HEAD_HASH = 'd'.repeat(64);
+    const config = parseRecoveryGovernanceRuntimeConfig(env as NodeJS.ProcessEnv);
+    if (!config.enabled) throw new Error('test runtime configuration unexpectedly disabled');
+    const rootClient = { query: vi.fn(async () => ({ rows: [] })), release: vi.fn() };
+    const rootConnect = vi.fn(async () => rootClient);
+    const rootPool = { connect: rootConnect } as unknown as Pool;
+    const witnessConnect = vi.fn();
+    const witnessPool = { connect: witnessConnect } as unknown as Pool;
+    const inertPool = {} as Pool;
+    const service = new RecoveryGovernanceRuntimeService(config, inertPool, inertPool, rootPool, witnessPool);
+    await expect(service.appendRootTransitionWitnessCheckpoint({
+      expectedWitnessGeneration: 0,
+      expectedWitnessHash: '0'.repeat(64),
+      expectedRootTransitionGeneration: 1,
+      expectedRootTransitionHash: 'd'.repeat(64),
+      expectedChallengeNonce: 'b'.repeat(64),
+      checkpoint: {} as never,
+    })).rejects.toThrow('recovery_root_transition_witness_root_history_not_verified');
+    expect(rootConnect).toHaveBeenCalledOnce();
+    expect(witnessConnect).not.toHaveBeenCalled();
   });
 
   it('creates distinct pools and exposes only the internal runtime service when explicitly enabled', async () => {
@@ -104,17 +162,21 @@ describe('RecoveryGovernanceRuntimeModule', () => {
       const history = moduleRef.get(RECOVERY_GOVERNANCE_HISTORY_POOL);
       const anchor = moduleRef.get(RECOVERY_GOVERNANCE_ANCHOR_POOL);
       const rootTransition = moduleRef.get(RECOVERY_GOVERNANCE_ROOT_TRANSITION_POOL);
+      const witness = moduleRef.get(RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_POOL);
       expect(service.isConfigured()).toBe(true);
       expect(history).not.toBeNull();
       expect(anchor).not.toBeNull();
       expect(rootTransition).not.toBeNull();
-      expect(new Set([history, anchor, rootTransition]).size).toBe(3);
+      expect(witness).not.toBeNull();
+      expect(new Set([history, anchor, rootTransition, witness]).size).toBe(4);
       expect((history as { options: { application_name: string } }).options.application_name)
         .toBe('karban-governance-roster-history');
       expect((anchor as { options: { application_name: string } }).options.application_name)
         .toBe('karban-governance-anchor-store');
       expect((rootTransition as { options: { application_name: string } }).options.application_name)
         .toBe('karban-governance-root-transition-store');
+      expect((witness as { options: { application_name: string } }).options.application_name)
+        .toBe('karban-governance-root-transition-witness-store');
     } finally { await moduleRef.close(); vi.unstubAllEnvs(); }
   });
 });
