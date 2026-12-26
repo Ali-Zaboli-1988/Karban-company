@@ -452,7 +452,7 @@ describe.skipIf(!enabled)(
       ).rejects.toThrow(/append-only/);
       await expect(
         pool!.query(
-          'TRUNCATE recovery_root_transition_witness_challenge_archive_batches, recovery_root_transition_witness_challenge_archive_items',
+          'TRUNCATE recovery_root_transition_witness_challenge_archive_batches, recovery_root_transition_witness_challenge_archive_items, recovery_root_transition_witness_challenge_archive_heads',
         ),
       ).rejects.toThrow(/append-only/);
       expect(archived.status).toBe('ARCHIVED');
