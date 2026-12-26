@@ -48,22 +48,8 @@
 
 - Added deterministic, domain-separated canonical JSON and a SHA-256 approval hash bound to approval ID, deletion request ID, subject, request version/digest, hold code, status and threshold.
 - Added Ed25519 signature verification requiring at least two approvals from distinct users, authorities and permitted roles. Each signature bind
-[... 2236 bytes omitted ...]
-e_apply` durability on both stores.
-- Persistence order is archive first, independent anchor second; separate typed ambiguous-COMMIT errors and read-only reconciliation methods prevent blind retry. Cross-database atomicity is not claimed.
-- No live DB, migration, role grant, runtime wiring, KMS/HSM, external WORM storage, backup/restore or failover test, or deployment was performed. Separate endpoints do not by themselves prove separate ownership or failure domains.
-- Verification: focused anchor/archive adapter suites 13 passed; full API suite 76 files passed and 4 skipped (563 passed, 13 skipped); lint zero warnings/errors across 224 files; Nest API build and diff check passed. PostgreSQL CLI/test endpoint unavailable, so migrations and live integration were not run.
-## Stage 225 — Cross-Store Recovery Reconciliation & Archive Rehydration
-
-- Added a read-only reconciliation engine joining Stage 221 lifecycle events, Stage 223 signed segments and Stage 224 independent signed anchors.
-- Verifies the full anchor predecessor/signature chain, per-segment event/checkpoint binding, signer separation, lifecycle event equality, Registry reconstruction and archive/anchor/ledger head projections.
-- Added a PostgreSQL reader using separate primary endpoints and independent `REPEATABLE READ READ ONLY` transactions; it issues no repair or mutation SQL.
-- Added deterministic audit identifiers and explicit statuses for missing data, lag, excess history, tampering, forks and stale head projections. Mutation/replay/deletion/release remain disabled.
-- No live database reads, migrations, role grants, runtime wiring, repair, deployment, KMS/HSM or external WORM integration were performed. Cross-database snapshots are not globally atomic; trust roots remain caller-supplied.
-- Verification: focused Stage 225 suite 11 passed; full API suite 77 files passed, 4 skipped (574 passed, 13 skipped); lint zero warnings/errors across 226 files; Nest API build and diff check passed. PostgreSQL reader tests use mocked clients; no live endpoint was configured.
-## Stage 226 — Independent Anchor Signer Trust Registry & Key Lifecycle
-
-- Added an authority-scoped, signed anchor-key trust lifecycle with quorum-approved `REGISTER`, `SUSPEND`, `REINSTATE`, `ROTATE` and terminal `REVOKE` events. Enforces contiguous generation/hash linkage, distinct active Ed25519 governance signers, unique key IDs/fingerprints and irreversible revocation.
+[... 2362 bytes omitted ...]
+sh linkage, distinct active Ed25519 governance signers, unique key IDs/fingerprints and irreversible revocation.
 - Reconstructs historical key-validity intervals so past anchors remain verifiable only when their issue time fell inside a registered active interval; revoked/suspended keys cannot authorize new anchors outside those intervals.
 - Added a primary-only PostgreSQL reader using a repeatable-read read-only transaction, row/payload/hash binding and an externally supplied generation/hash high-water anchor. Added a standalone writer that verifies full signed batches, requires primary/WAL archive/remote_apply/synchronous standby, uses SQL CAS and exact-history replay checks, and fails closed on ambiguous COMMIT; a read-only reconciler classifies APPLIED/NOT_APPLIED/CONFLICT without retry.
 - Added separate anchor-store migration `0002_anchor_signer_trust_registry.sql` with append-only events, immutable triggers, head projection, PUBLIC revocation and advisory-lock/CAS append function. It is not part of the main application migration runner.
@@ -151,3 +137,11 @@ e_apply` durability on both stores.
 - The store is not runtime-wired. Initial root pin and terminal generation/hash remain independently supplied; a database snapshot rollback requires an external witness/high-water source to detect it. Only full genesis-based history is supported; compaction is not implemented.
 - Local verification: Stage 234/235 focused regression 13 passed; full API suite 87 files passed / 6 skipped (645 passed / 20 skipped); API lint zero warnings/errors across 248 files; Web lint, API/Web builds and diff check passed. The four Stage 236 PostgreSQL integration tests were skipped locally because Box has no PostgreSQL/Docker service; all four passed in GitHub Actions CI #51879943520 (89 files passed / 4 skipped; 653 tests passed / 12 skipped).
 - Migration 0005 is not applied to production or runtime databases. No role grant, live production DB operation, endpoint, scheduler, KMS/HSM, root custody, deployment or automatic root advancement was performed. CI database is ephemeral and test-only.
+## Stage 237 — Recovery Root Transition Runtime Integration
+
+- Connected the Stage 236 durable root-transition PostgreSQL adapter to the opt-in Nest Recovery Governance runtime using a third dedicated connection pool. The roster-history, anchor-trust and root-transition stores must be distinct PostgreSQL server endpoints; production connections require certificate-verifying TLS.
+- The complete root-transition history is read in a repeatable-read snapshot and verified against the independently configured generation/hash before runtime roster or trust operations proceed. The verified terminal root ID/public key now supplies the root pin for roster-history and anchor-trust readers/writers, enabling cross-signed root rotation without trusting an unverified configured replacement key.
+- Added read-only `loadRootKeyTransitionHistory` and explicit caller-driven `appendRootKeyTransitions`. Append requires the supplied previous generation/hash to match the configured external high-water pin and the full signed chain/new terminal pin. No automatic high-water advancement, HTTP route, background worker or scheduler was added; after a deliberate advance, independent configuration must be updated and runtime restarted.
+- New required enabled-runtime variables: `RECOVERY_GOVERNANCE_ROOT_TRANSITION_DATABASE_URL`, `RECOVERY_GOVERNANCE_ROOT_TRANSITION_EXPECTED_GENERATION`, and `RECOVERY_GOVERNANCE_ROOT_TRANSITION_EXPECTED_HEAD_HASH`. Existing offline-root key ID/public key remain the genesis pin. Migration 0005 must be manually installed on the dedicated root-transition database before enabling the runtime.
+- Verification: focused runtime/root-transition suites 25 passed; full API suite 87 files passed / 6 skipped (649 passed / 20 skipped); API lint zero warnings/errors across 248 files; Web lint and API/Web production builds passed; diff check passed. PostgreSQL integration tests remain CI-only in this Box environment.
+- Runtime remains OFF by default and was not enabled. No migration was applied to a live database, no production credentials or role grants were configured, and no deployment, key custody, KMS/HSM or automatic rotation was performed. Independent high-water custody, emergency compromised-root procedure, replicated/WORM root-store durability and production failover/restore remain outstanding.
