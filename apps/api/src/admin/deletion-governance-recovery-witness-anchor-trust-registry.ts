@@ -12,7 +12,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 export type RecoveryAnchorTrustAction = 'REGISTER' | 'SUSPEND' | 'REINSTATE' | 'ROTATE' | 'REVOKE';
 export interface RecoveryAnchorTrustApproval { signerKeyId: string; signatureBase64: string }
 export interface RecoveryAnchorTrustEvent {
-  version: 1; eventId: string; authorityId: string; generation: number; previousEventHash: string;
+  version: 1 | 2; eventId: string; authorityId: string; generation: number; previousEventHash: string;
+  governanceBundleEpoch?: number; governanceBundleHash?: string;
   action: RecoveryAnchorTrustAction; keyId: string; occurredAt: string; reasonCode: string;
   previousKeyFingerprint: string | null; nextKeyId: string | null; nextPublicKeyPem: string | null;
   approvals: readonly RecoveryAnchorTrustApproval[];
@@ -29,7 +30,9 @@ export interface RecoveryAnchorTrustRegistrySnapshot {
 }
 export interface RecoveryAnchorTrustRegistryInput {
   authority: RecoveryAuthorityContract; events: readonly RecoveryAnchorTrustEvent[];
-  governanceSigners: readonly RecoveryAnchorTrustGovernanceSigner[]; minimumApprovals: number;
+  governanceSigners: readonly RecoveryAnchorTrustGovernanceSigner[];
+  governanceSignersForEvent?: (event: RecoveryAnchorTrustEvent) => readonly RecoveryAnchorTrustGovernanceSigner[] | undefined;
+  minimumApprovals: number;
   expectedGeneration: number; expectedHeadHash: string; now: string;
 }
 export interface RecoveryAnchorTrustRegistryDecision {
@@ -40,10 +43,11 @@ export interface RecoveryAnchorTrustRegistryDecision {
   automaticMutationAllowed: false; replayAllowed: false; deletionAllowed: false; releaseAllowed: false;
 }
 function canonical(event: RecoveryAnchorTrustEvent): string {
-  return JSON.stringify({ version: 1, eventId: event.eventId, authorityId: event.authorityId,
+  return JSON.stringify({ version: event.version, eventId: event.eventId, authorityId: event.authorityId,
     generation: event.generation, previousEventHash: event.previousEventHash, action: event.action,
     keyId: event.keyId, occurredAt: new Date(event.occurredAt).toISOString(), reasonCode: event.reasonCode,
     previousKeyFingerprint: event.previousKeyFingerprint, nextKeyId: event.nextKeyId,
+    ...(event.version === 2 ? { governanceBundleEpoch: event.governanceBundleEpoch, governanceBundleHash: event.governanceBundleHash } : {}),
     nextPublicKeyFingerprint: event.nextPublicKeyPem ? recoveryWitnessPublicKeyFingerprint(event.nextPublicKeyPem) : null });
 }
 export function signableRecoveryAnchorTrustEvent(event: RecoveryAnchorTrustEvent): string { return EVENT_DOMAIN + canonical(event); }
@@ -88,73 +92,7 @@ export function evaluateRecoveryAnchorTrustRegistry(input: RecoveryAnchorTrustRe
   let generation = 0; let headHash = ZERO; let previousTime = Number.NEGATIVE_INFINITY;
   for (const event of input.events) {
     try {
-      if (!event || event.version !== 1 || !UUID.test(event.eventId) || !/^[a-zA-Z0-9._:-]{1,128}$/.test(event.keyId)
-        || (event.nextKeyId !== null && !/^[a-zA-Z0-9._:-]{1,128}$/.test(event.nextKeyId))
-        || event.authorityId !== input.authority.authorityId
-        || !Number.isSafeInteger(event.generation) || event.generation !== generation + 1
-        || event.previousEventHash !== headHash || !Number.isFinite(Date.parse(event.occurredAt))
-        || Date.parse(event.occurredAt) < previousTime || Date.parse(event.occurredAt) > Date.parse(input.now)
-        || !/^[a-z0-9._-]{1,160}$/.test(event.reasonCode) || !Array.isArray(event.approvals)
-        || event.approvals.length < input.minimumApprovals || event.approvals.length > MAX_APPROVALS
-        || seenIds.has(event.eventId)) { errors.push('trust_event_structure_or_chain_invalid'); break; }
-      const unsigned = { ...event, approvals: [] } as RecoveryAnchorTrustEvent;
-      const signed = new Set<string>(); const usedKeys = new Set<string>();
-      for (const approval of event.approvals) {
-        const trusted = input.governanceSigners.find((item) => item.keyId === approval.signerKeyId && item.active);
-        if (!trusted || signed.has(approval.signerKeyId)) { errors.push('trust_event_approval_identity_invalid'); break; }
-        const fingerprint = recoveryWitnessPublicKeyFingerprint(trusted.publicKeyPem);
-        if (usedKeys.has(fingerprint)) { errors.push('trust_event_approval_key_reused'); break; }
-        const signature = Buffer.from(approval.signatureBase64, 'base64');
-        if (signature.length !== 64 || !verify(null, Buffer.from(signableRecoveryAnchorTrustEvent(unsigned)),
-          createPublicKey(trusted.publicKeyPem), signature)) { errors.push('trust_event_approval_signature_invalid'); break; }
-        signed.add(approval.signerKeyId); usedKeys.add(fingerprint);
-      }
-      if (errors.length) break;
-      const eventHash = hashRecoveryAnchorTrustEvent(event);
-      if (!HASH.test(eventHash) || seenHashes.has(eventHash)) { errors.push('trust_event_hash_invalid_or_duplicate'); break; }
-      const current = keys.get(event.keyId);
-      if (event.action === 'REGISTER') {
-        if (current || !event.nextKeyId || event.nextKeyId !== event.keyId || !event.nextPublicKeyPem
-          || event.previousKeyFingerprint !== null || keys.size >= MAX_KEYS) { errors.push('anchor_key_registration_invalid'); break; }
-        const fingerprint = recoveryWitnessPublicKeyFingerprint(event.nextPublicKeyPem);
-        if ([...keys.values()].some((key) => key.fingerprint === fingerprint)) { errors.push('anchor_key_public_key_reused'); break; }
-        keys.set(event.keyId, { keyId: event.keyId, publicKeyPem: event.nextPublicKeyPem, fingerprint,
-          registeredAt: event.occurredAt, status: 'ACTIVE', revokedAt: null, validityIntervals: [{ from: event.occurredAt, until: null }] });
-      } else if (!current || current.status === 'REVOKED') { errors.push('anchor_key_transition_target_invalid'); break; }
-      else if (event.action === 'SUSPEND') {
-        if (current.status !== 'ACTIVE' || event.nextKeyId !== null || event.nextPublicKeyPem !== null
-          || event.previousKeyFingerprint !== current.fingerprint) { errors.push('anchor_key_suspend_invalid'); break; }
-        current.status = 'SUSPENDED'; const interval = current.validityIntervals[current.validityIntervals.length - 1];
-        if (interval.until !== null) { errors.push('anchor_key_interval_invalid'); break; } interval.until = event.occurredAt;
-      } else if (event.action === 'REINSTATE') {
-        if (current.status !== 'SUSPENDED' || event.nextKeyId !== null || event.nextPublicKeyPem !== null
-          || event.previousKeyFingerprint !== current.fingerprint) { errors.push('anchor_key_reinstate_invalid'); break; }
-        current.status = 'ACTIVE'; current.validityIntervals.push({ from: event.occurredAt, until: null });
-      } else if (event.action === 'ROTATE') {
-        if (current.status !== 'ACTIVE' || !event.nextKeyId || !event.nextPublicKeyPem || event.nextKeyId === event.keyId
-          || event.previousKeyFingerprint !== current.fingerprint || keys.has(event.nextKeyId) || keys.size >= MAX_KEYS) {
-          errors.push('anchor_key_rotation_invalid'); break;
-        }
-        const fingerprint = recoveryWitnessPublicKeyFingerprint(event.nextPublicKeyPem);
-        if ([...keys.values()].some((key) => key.fingerprint === fingerprint)) { errors.push('anchor_key_public_key_reused'); break; }
-        const interval = current.validityIntervals[current.validityIntervals.length - 1];
-        if (interval.until !== null) { errors.push('anchor_key_interval_invalid'); break; } interval.until = event.occurredAt;
-        current.status = 'REVOKED'; current.revokedAt = event.occurredAt;
-        keys.set(event.nextKeyId, { keyId: event.nextKeyId, publicKeyPem: event.nextPublicKeyPem, fingerprint,
-          registeredAt: event.occurredAt, status: 'ACTIVE', revokedAt: null, validityIntervals: [{ from: event.occurredAt, until: null }] });
-      } else if (event.action === 'REVOKE') {
-        if (event.nextKeyId !== null || event.nextPublicKeyPem !== null || event.previousKeyFingerprint !== current.fingerprint) {
-          errors.push('anchor_key_revocation_invalid'); break;
-        }
-        current.status = 'REVOKED'; current.revokedAt = event.occurredAt;
-        const interval = current.validityIntervals[current.validityIntervals.length - 1];
-        if (interval.until === null) interval.until = event.occurredAt;
-      } else { errors.push('anchor_key_action_invalid'); break; }
-      generation = event.generation; headHash = eventHash; previousTime = Date.parse(event.occurredAt);
-      seenIds.add(event.eventId); seenHashes.add(eventHash);
-    } catch { errors.push('trust_event_cryptographic_validation_failed'); break; }
-  }
-  if (generation !== input.expectedGeneration || headHash !== input.expectedHeadHash) errors.push('trust_registry_head_anchor_mismatch');
+      if (!event || ![1, 2].includes(event.version) || (event.version === 2 && (!Number.isSafeInteger(event.govern󾼯+^򉢶םgeneration !== input.expectedGeneration || headHash !== input.expectedHeadHash) errors.push('trust_registry_head_anchor_mismatch');
   if (errors.length) return rejected(errors);
   const registry: RecoveryAnchorTrustRegistrySnapshot = { authorityId: input.authority.authorityId, generation, headHash,
     evaluatedAt: new Date(input.now).toISOString(), keys: [...keys.values()].sort((a, b) => a.keyId.localeCompare(b.keyId)) };
@@ -176,11 +114,13 @@ export function isRecoveryAnchorKeyValidAt(registry: RecoveryAnchorTrustRegistry
 
 export interface RecoveryAnchorTrustPostgresReaderOptions {
   pool: Pool; authority: RecoveryAuthorityContract; governanceSigners: readonly RecoveryAnchorTrustGovernanceSigner[];
+  governanceSignersForEvent?: (event: RecoveryAnchorTrustEvent) => readonly RecoveryAnchorTrustGovernanceSigner[] | undefined;
   minimumApprovals: number; expectedGeneration: number; expectedHeadHash: string; now: string;
 }
 interface TrustEventRow extends QueryResultRow {
   event_id: string; authority_id: string; generation: string; previous_event_hash: string;
   event_hash: string; action: string; key_id: string; occurred_at: string; event_payload: RecoveryAnchorTrustEvent;
+  governance_bundle_epoch: string | null; governance_bundle_hash: string | null;
 }
 /** Reads the durable trust ledger from a primary using a read-only repeatable-read snapshot and an external head anchor. */
 export class RecoveryAnchorTrustPostgresReader {
@@ -195,7 +135,8 @@ export class RecoveryAnchorTrustPostgresReader {
       if (confirmedPrimary.rows[0]?.in_recovery !== false) throw new Error('anchor_trust_registry_primary_changed');
       const [eventsResult, headResult] = await Promise.all([
         client.query<TrustEventRow>(`SELECT event_id::text, authority_id, generation::text, previous_event_hash,
-          event_hash, action, key_id, occurred_at::text, event_payload FROM recovery_anchor_trust_events
+          event_hash, action, key_id, occurred_at::text, event_payload, governance_bundle_epoch::text, governance_bundle_hash
+          FROM recovery_anchor_trust_events
           WHERE authority_id = $1 ORDER BY generation ASC LIMIT 10001`, [this.options.authority.authorityId]),
         client.query<{ generation: string; event_id: string; event_hash: string }>(`SELECT generation::text, event_id::text, event_hash
           FROM recovery_anchor_trust_heads WHERE authority_id = $1`, [this.options.authority.authorityId]),
@@ -207,6 +148,9 @@ export class RecoveryAnchorTrustPostgresReader {
           || event.generation !== Number(row.generation) || event.previousEventHash !== row.previous_event_hash
           || event.action !== row.action || event.keyId !== row.key_id
           || Date.parse(event.occurredAt) !== Date.parse(row.occurred_at)
+          || (event.version === 2 && (Number(row.governance_bundle_epoch) !== event.governanceBundleEpoch
+            || row.governance_bundle_hash !== event.governanceBundleHash))
+          || (event.version === 1 && (row.governance_bundle_epoch !== null || row.governance_bundle_hash !== null))
           || hashRecoveryAnchorTrustEvent(event) !== row.event_hash)
           throw new Error('anchor_trust_registry_row_payload_mismatch');
         return event;
@@ -220,7 +164,8 @@ export class RecoveryAnchorTrustPostgresReader {
         || (events.length === 0 && head)) throw new Error('anchor_trust_registry_external_head_mismatch');
       await client.query('COMMIT');
       return evaluateRecoveryAnchorTrustRegistry({ authority: this.options.authority, events,
-        governanceSigners: this.options.governanceSigners, minimumApprovals: this.options.minimumApprovals,
+        governanceSigners: this.options.governanceSigners, governanceSignersForEvent: this.options.governanceSignersForEvent,
+        minimumApprovals: this.options.minimumApprovals,
         expectedGeneration: this.options.expectedGeneration, expectedHeadHash: this.options.expectedHeadHash, now: this.options.now });
     } catch (error) {
       try { await client.query('ROLLBACK'); } catch { destroy = true; }
@@ -237,6 +182,7 @@ export class RecoveryAnchorTrustCommitOutcomeUnknownError extends Error {
 }
 export interface RecoveryAnchorTrustPostgresWriterOptions {
   pool: Pool; governanceSigners: readonly RecoveryAnchorTrustGovernanceSigner[];
+  governanceSignersForEvent?: (event: RecoveryAnchorTrustEvent) => readonly RecoveryAnchorTrustGovernanceSigner[] | undefined;
   minimumApprovals: number; now: string;
 }
 export interface RecoveryAnchorTrustAppendInput {
@@ -256,7 +202,8 @@ export class RecoveryAnchorTrustPostgresWriter {
       : hashRecoveryAnchorTrustEvent(input.events[input.expectedGeneration - 1]);
     if (prefixHash !== input.expectedHeadHash) throw new Error('anchor_trust_append_external_prefix_anchor_mismatch');
     const verification = evaluateRecoveryAnchorTrustRegistry({ authority: input.authority, events: input.events,
-      governanceSigners: this.options.governanceSigners, minimumApprovals: this.options.minimumApprovals,
+      governanceSigners: this.options.governanceSigners, governanceSignersForEvent: this.options.governanceSignersForEvent,
+      minimumApprovals: this.options.minimumApprovals,
       expectedGeneration: finalGeneration, expectedHeadHash: finalHash, now: this.options.now });
     if (verification.status !== 'VERIFIED') throw new Error(`anchor_trust_batch_rejected:${verification.errors.join(',')}`);
     const client = await this.options.pool.connect(); let destroy = false; let commitAttempted = false;
@@ -324,7 +271,7 @@ export class RecoveryAnchorTrustPostgresWriter {
     const finalHash = hashRecoveryAnchorTrustEvent(input.events[input.events.length - 1]);
     const readerFor = (expectedGeneration: number, expectedHeadHash: string) => new RecoveryAnchorTrustPostgresReader({
       pool: this.options.pool, authority: input.authority, governanceSigners: this.options.governanceSigners,
-      minimumApprovals: this.options.minimumApprovals, expectedGeneration, expectedHeadHash, now: this.options.now });
+      governanceSignersForEvent: this.options.governanceSignersForEvent, minimumApprovals: this.options.minimumApprovals, expectedGeneration, expectedHeadHash, now: this.options.now });
     try {
       const final = await readerFor(finalGeneration, finalHash).loadAndVerify();
       if (final.status === 'VERIFIED' && final.acceptedEventIds.length === input.events.length
