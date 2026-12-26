@@ -61,6 +61,20 @@ function fixture() {
 }
 
 describe('recovery root-transition independent witness quorum', () => {
+  it('hashes attestations independently of JSON object property order', () => {
+    const { checkpoint: makeCheckpoint } = fixture();
+    const checkpoint = makeCheckpoint();
+    const reordered = {
+      ...checkpoint,
+      attestations: checkpoint.attestations.map((attestation) => ({
+        signatureBase64: attestation.signatureBase64,
+        witnessId: attestation.witnessId,
+        keyId: attestation.keyId,
+      })),
+    };
+    expect(hashRecoveryRootTransitionWitnessCheckpoint(reordered)).toBe(checkpoint.checkpointHash);
+  });
+
   it('verifies a fresh checkpoint with a distinct Ed25519 witness quorum', () => {
     const { verifyInput } = fixture();
     const result = verifyRecoveryRootTransitionWitnessCheckpoint(verifyInput());
