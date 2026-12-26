@@ -21,4 +21,3 @@
 - The envelope is a verification primitive, not a live external anchor service. No HTTP endpoint, scheduler, secret-manager/KMS/HSM integration, durable publisher-key registry, automatic runtime refresh, or production key rotation is included.
 - Publisher-key rotation and offline-root-key rotation require a separately reviewed cross-signing/retirement protocol and are not silently inferred from a new key identifier.
 - No database migration, production database connection, role grant, or deployment was performed. Runtime remains disabled by default.
-[exit status 0]
