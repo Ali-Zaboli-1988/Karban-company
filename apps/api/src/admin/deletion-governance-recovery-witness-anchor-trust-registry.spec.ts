@@ -171,7 +171,7 @@ describe('independent anchor trust registry — Stage 226', () => {
       if (sql.includes('pg_is_in_recovery')) return { rows: [{ in_recovery: false }] };
       if (sql.includes('FROM recovery_anchor_trust_events')) return { rows: [{ event_id: row.eventId,
         authority_id: row.authorityId, generation: '1', previous_event_hash: row.previousEventHash,
-        event_hash: eventHash, action: row.action, key_id: row.keyId, occurred_at: row.occurredAt, event_payload: row }] };
+        event_hash: eventHash, action: row.action, key_id: row.keyId, occurred_at: row.occurredAt, event_payload: row, governance_bundle_epoch: null, governance_bundle_hash: null }] };
       if (sql.includes('FROM recovery_anchor_trust_heads')) return { rows: [{ generation: '1', event_id: row.eventId, event_hash: eventHash }] };
       return { rows: [] };
     }), release };
@@ -241,7 +241,7 @@ describe('independent anchor trust registry — Stage 226', () => {
       if (sql.includes('FROM recovery_anchor_trust_events')) return { rows: [{ event_id: row.eventId,
         authority_id: row.authorityId, generation: String(row.generation), previous_event_hash: row.previousEventHash,
         event_hash: hashRecoveryAnchorTrustEvent(row), action: row.action, key_id: row.keyId,
-        occurred_at: row.occurredAt, event_payload: row }] };
+        occurred_at: row.occurredAt, event_payload: row, governance_bundle_epoch: null, governance_bundle_hash: null }] };
       if (sql.includes('FROM recovery_anchor_trust_heads')) return { rows: [{ generation: '1', event_id: row.eventId,
         event_hash: hashRecoveryAnchorTrustEvent(row) }] };
       return { rows: [] };
@@ -263,7 +263,7 @@ describe('independent anchor trust registry — Stage 226', () => {
       if (sql.includes('FROM recovery_anchor_trust_events')) return { rows: [{ event_id: row.eventId,
         authority_id: row.authorityId, generation: '1', previous_event_hash: row.previousEventHash,
         event_hash: hashRecoveryAnchorTrustEvent(row), action: row.action, key_id: row.keyId,
-        occurred_at: row.occurredAt, event_payload: row }] };
+        occurred_at: row.occurredAt, event_payload: row, governance_bundle_epoch: null, governance_bundle_hash: null }] };
       if (sql.includes('FROM recovery_anchor_trust_heads')) return { rows: [{ generation: '1', event_id: row.eventId,
         event_hash: hashRecoveryAnchorTrustEvent(row) }] };
       return { rows: [] };
