@@ -10,6 +10,11 @@
 - Rejected results return no trusted archive hash or attestation hash. Automatic mutation, replay, source deletion and compaction are always false.
 - Added 13 focused tests for valid quorum, property-order invariance, archive parent/generation/hash substitution, witness/root pin mismatch, challenge substitution, stale/future/overlong time windows, insufficient quorum, duplicate identities, untrusted/inactive/expired keys, malformed signatures, oversized roster, invalid quorum and hash tampering.
 
+## GitHub Actions CI
+
+- CI run #51943743340 passed all 40 steps, including API/Web lint and production builds, Docker builds and runtime smoke checks. The Stage 244 test file passed all 13 tests.
+- CI API suite: 93 files passed / 4 skipped (710 tests passed / 12 skipped). The four skipped files are PostgreSQL integration suites not required by this pure-protocol stage.
+
 ## Operational boundaries
 
 - This is a pure signing/verifier protocol only. It does not persist attestations, advance any external high-water, issue challenges, schedule archive work, or connect to runtime/database code.
