@@ -134,18 +134,6 @@ export class RecoveryRootTransitionWitnessPostgresStore {
     status: 'ADVANCED' | 'IDEMPOTENT_REPLAY'; decision: RecoveryRootTransitionWitnessDecision;
   }> {
     validateAnchor(input);
-    const decision = verifyRecoveryRootTransitionWitnessCheckpoint({
-      checkpoint: input.checkpoint, authorityId: input.authorityId,
-      trustedWitnesses: input.trustedWitnesses, minimumApprovals: input.minimumApprovals,
-      expectedWitnessGeneration: input.expectedWitnessGeneration,
-      expectedPreviousWitnessHash: input.expectedPreviousWitnessHash,
-      expectedRootTransitionGeneration: input.expectedRootTransitionGeneration,
-      expectedRootTransitionHash: input.expectedRootTransitionHash,
-      expectedChallengeNonce: input.expectedChallengeNonce, now: input.now,
-    });
-    if (decision.status !== 'VERIFIED' || decision.checkpointHash !== input.checkpoint.checkpointHash)
-      throw new RecoveryRootTransitionWitnessStoreConflictError(decision.errors.length ? decision.errors : ['checkpoint_verification_failed']);
-
     const client = await this.pool.connect();
     let transactionOpen = false;
     try {
@@ -157,13 +145,62 @@ export class RecoveryRootTransitionWitnessPostgresStore {
       const currentRootGeneration = head ? Number(head.root_transition_generation) : 0;
       const currentRootHash = head?.root_transition_hash ?? RECOVERY_ROOT_TRANSITION_WITNESS_GENESIS_HASH;
 
-      if (currentGeneration === input.checkpoint.witnessGeneration
-        && currentHash === input.checkpoint.checkpointHash
-        && currentRootGeneration === input.checkpoint.rootTransitionGeneration
-        && currentRootHash === input.checkpoint.rootTransitionHash) {
+      const checkpoint = input.checkpoint;
+      const isExactHeadReplay = currentGeneration === checkpoint.witnessGeneration
+        && currentHash === checkpoint.checkpointHash
+        && currentRootGeneration === checkpoint.rootTransitionGeneration
+        && currentRootHash === checkpoint.rootTransitionHash
+        && checkpoint.witnessGeneration === input.expectedWitnessGeneration + 1
+        && checkpoint.previousWitnessHash === input.expectedPreviousWitnessHash
+        && checkpoint.rootTransitionGeneration === input.expectedRootTransitionGeneration
+        && checkpoint.rootTransitionHash === input.expectedRootTransitionHash
+        && checkpoint.challengeNonce === input.expectedChallengeNonce;
+
+      if (isExactHeadReplay) {
+        const persisted = await client.query<PersistedCheckpointRow>(
+          `SELECT authority_id, generation::text, previous_checkpoint_hash, checkpoint_hash,
+                  root_transition_generation::text, root_transition_hash, challenge_nonce, checkpoint_payload
+             FROM recovery_root_transition_witness_checkpoints WHERE authority_id = $1 AND generation = $2`,
+          [input.authorityId, checkpoint.witnessGeneration]);
+        const row = persisted.rows[0];
+        const incomingHash = hashRecoveryRootTransitionWitnessCheckpoint(checkpoint);
+        if (!row || row.authority_id !== input.authorityId
+          || Number(row.generation) !== checkpoint.witnessGeneration
+          || row.previous_checkpoint_hash !== checkpoint.previousWitnessHash
+          || row.checkpoint_hash !== currentHash || incomingHash !== currentHash
+          || row.root_transition_generation !== String(checkpoint.rootTransitionGeneration)
+          || row.root_transition_hash !== checkpoint.rootTransitionHash
+          || row.challenge_nonce !== checkpoint.challengeNonce
+          || row.checkpoint_payload.checkpointHash !== currentHash
+          || hashRecoveryRootTransitionWitnessCheckpoint(row.checkpoint_payload) !== currentHash)
+          throw new RecoveryRootTransitionWitnessStoreConflictError(['persisted_replay_checkpoint_mismatch']);
+
+        // This exact immutable payload was accepted before it was persisted. Reconcile it
+        // before freshness checks so a lost response can be retried after its TTL expires.
+        const decision: RecoveryRootTransitionWitnessDecision = {
+          status: 'VERIFIED', checkpointHash: currentHash,
+          witnessGeneration: checkpoint.witnessGeneration,
+          rootTransitionGeneration: checkpoint.rootTransitionGeneration,
+          verifiedWitnessIds: checkpoint.attestations.map((item) => item.witnessId).sort(),
+          errors: [], automaticMutationAllowed: false, replayAllowed: false,
+          deletionAllowed: false, releaseAllowed: false,
+        };
         await client.query('COMMIT'); transactionOpen = false;
         return { status: 'IDEMPOTENT_REPLAY', decision };
       }
+
+      const decision = verifyRecoveryRootTransitionWitnessCheckpoint({
+        checkpoint, authorityId: input.authorityId,
+        trustedWitnesses: input.trustedWitnesses, minimumApprovals: input.minimumApprovals,
+        expectedWitnessGeneration: input.expectedWitnessGeneration,
+        expectedPreviousWitnessHash: input.expectedPreviousWitnessHash,
+        expectedRootTransitionGeneration: input.expectedRootTransitionGeneration,
+        expectedRootTransitionHash: input.expectedRootTransitionHash,
+        expectedChallengeNonce: input.expectedChallengeNonce, now: input.now,
+      });
+      if (decision.status !== 'VERIFIED' || decision.checkpointHash !== checkpoint.checkpointHash)
+        throw new RecoveryRootTransitionWitnessStoreConflictError(decision.errors.length ? decision.errors : ['checkpoint_verification_failed']);
+
       if (currentGeneration !== input.expectedWitnessGeneration
         || currentHash !== input.expectedPreviousWitnessHash
         || currentRootGeneration !== input.expectedRootTransitionGeneration
@@ -174,9 +211,9 @@ export class RecoveryRootTransitionWitnessPostgresStore {
         `SELECT append_recovery_root_transition_witness_checkpoint(
           $1::varchar, $2::bigint, $3::varchar, $4::varchar, $5::bigint, $6::varchar, $7::varchar, $8::jsonb
         ) AS append_status`,
-        [input.authorityId, input.checkpoint.witnessGeneration, input.checkpoint.previousWitnessHash,
-          input.checkpoint.checkpointHash, input.checkpoint.rootTransitionGeneration,
-          input.checkpoint.rootTransitionHash, input.checkpoint.challengeNonce, JSON.stringify(input.checkpoint)]);
+        [input.authorityId, checkpoint.witnessGeneration, checkpoint.previousWitnessHash,
+          checkpoint.checkpointHash, checkpoint.rootTransitionGeneration,
+          checkpoint.rootTransitionHash, checkpoint.challengeNonce, JSON.stringify(checkpoint)]);
       if (inserted.rows[0]?.append_status !== 'ADVANCED')
         throw new RecoveryRootTransitionWitnessStoreConflictError(['unexpected_append_status']);
       await client.query('COMMIT'); transactionOpen = false;
@@ -187,4 +224,3 @@ export class RecoveryRootTransitionWitnessPostgresStore {
     } finally { client.release(); }
   }
 }
-[exit status 0]

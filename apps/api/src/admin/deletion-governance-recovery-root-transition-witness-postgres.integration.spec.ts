@@ -90,6 +90,8 @@ describe.skipIf(!enabled)('independent recovery root-transition witness PostgreS
     const input = fixture(); const store = new RecoveryRootTransitionWitnessPostgresStore(pool!);
     expect((await store.append(appendInput(input))).status).toBe('ADVANCED');
     expect((await store.append(appendInput(input))).status).toBe('IDEMPOTENT_REPLAY');
+    expect((await store.append({ ...appendInput(input), now: '2026-12-26T12:10:00.000Z' })).status)
+      .toBe('IDEMPOTENT_REPLAY');
     await expect(store.append({ ...appendInput(input), expectedWitnessGeneration: 1,
       expectedPreviousWitnessHash: input.checkpoint.checkpointHash })).rejects.toThrow();
   });
@@ -106,4 +108,3 @@ describe.skipIf(!enabled)('independent recovery root-transition witness PostgreS
       [input.authorityId])).rejects.toThrow(/append-only/);
   });
 });
-[exit status 0]

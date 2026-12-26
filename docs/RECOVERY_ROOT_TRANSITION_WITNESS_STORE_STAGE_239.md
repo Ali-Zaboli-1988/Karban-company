@@ -4,11 +4,11 @@
 
 - Added `RecoveryRootTransitionWitnessPostgresStore`, a persistence adapter for Stage 238 quorum-signed witness checkpoints.
 - Before a write, the adapter verifies the Ed25519 witness quorum, trusted roster/key validity, authority, exact expected witness generation and parent hash, exact externally supplied root-transition generation/hash, challenge nonce, canonical checkpoint hash and bounded validity window.
-- Appends are serialized per authority and use a strict next-generation/parent compare-and-swap. The persisted root-transition generation cannot move backwards; a same-generation checkpoint must retain the same root-transition hash. A challenge nonce is unique per authority.
+- Appends are serialized per authority and use a strict next-generation/parent compare-and-swap. The persisted root-transition generation cannot move backwards; a same-generation checkpoint must retain the same root-transition hash. A challenge nonce is unique per authority. An exact replay is reconciled against the immutable persisted head and payload before freshness checks, so a retry after the checkpoint TTL can return `IDEMPOTENT_REPLAY` without reopening or advancing state.
 - Added repeatable-read head/history inspection. Reads validate contiguous witness generations, predecessor links, canonical checkpoint hashes, payload/column bindings, monotonic root-transition pins and exact terminal-head agreement.
 - Added migration `0006_independent_root_transition_witness_checkpoints.sql`: append-only checkpoint ledger, CAS head projection, immutable UPDATE/DELETE/TRUNCATE triggers, unique checkpoint hashes and challenge nonces, payload consistency checks, a fixed-search-path `SECURITY DEFINER` append function and revoked PUBLIC privileges.
 - GitHub Actions now provisions a fourth dedicated ephemeral PostgreSQL 17 endpoint for witness-store integration tests, distinct from the primary application DB and the three existing governance stores.
-- Added PostgreSQL integration coverage for endpoint separation, migration application, quorum-approved persistence, pool recreation, exact replay, stale-generation rejection, tampered quorum rejection and append-only enforcement.
+- Added PostgreSQL integration coverage for endpoint separation, migration application, quorum-approved persistence, pool recreation, exact replay both within and after the TTL, stale-generation rejection, tampered quorum rejection and append-only enforcement.
 
 ## Verification
 
@@ -23,4 +23,3 @@
 - The trusted witness roster, quorum policy, expected witness head, expected root-transition head and challenge nonce remain independently supplied by the caller. A production deployment must obtain these from separately administered and protected sources; neither this DB nor the root-transition DB may be treated as its own independent anti-rollback authority.
 - Migration 0006 is not applied to any production database. No production credentials, role grants, witness private keys, KMS/HSM, live DB, runtime enablement or deployment were used.
 - The store is not wired into the application runtime. Automatic mutation, replay, deletion and release remain disabled.
-[exit status 0]
