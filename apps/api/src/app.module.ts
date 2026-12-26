@@ -12,6 +12,7 @@ import { JobsModule } from './jobs/jobs.module.js';
 import { TaxonomyModule } from './taxonomy/taxonomy.module.js';
 import { ApplicationsModule } from './applications/applications.module.js';
 import { AdminModule } from './admin/admin.module.js';
+import { RecoveryGovernanceRuntimeModule } from './admin/recovery-governance-runtime.module.js';
 import { MessagingModule } from './messaging/messaging.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
 import { ReportsModule } from './reports/reports.module.js';
@@ -47,6 +48,7 @@ import { validateEnvironment } from './config/validate-environment.js';
     TaxonomyModule,
     ApplicationsModule,
     AdminModule,
+    RecoveryGovernanceRuntimeModule,
     MessagingModule,
     NotificationsModule,
     ReportsModule,
