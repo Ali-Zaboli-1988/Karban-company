@@ -14,7 +14,7 @@
 - Full API suite: 89 files passed / 7 skipped (675 tests passed / 30 skipped).
 - Focused protocol/runtime suite: 38 passed; 10 PostgreSQL integration tests are skipped locally because this Box has no PostgreSQL/Docker service.
 - API lint: zero warnings/errors across 255 files; Web lint; API and Web production builds; CSP hash verification; service-worker cache verification; and `git diff --check` passed.
-- GitHub Actions CI must apply migrations 0006, 0007 and 0008 in order to the isolated PostgreSQL 17 witness database and run the 10 integration tests before this stage is considered complete.
+- GitHub Actions CI #51938880922 passed all 40 steps. The PostgreSQL 17 witness-store integration suite applied migrations 0006, 0007 and 0008 in order and passed all 10 integration tests. CI full API suite: 92 files passed / 4 skipped (693 tests passed / 12 skipped).
 
 ## Operational boundaries
 
