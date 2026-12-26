@@ -12,15 +12,14 @@
 - دیتابیس توسعهٔ محلی Box پس از ممیزی فقط‌خواندنی (۸ شرکت نمایشی، بدون anomaly ساختاری) migration `0025` را با موفقیت اعمال کرد؛ تست PostgreSQL آن نیز موفق شد. اسکریپت Seed اصلاح شد تا user، نقش `employer` در `user_roles`، company و owner را در یک transaction ثبت کند و با triggerهای deferred سازگار باشد. CI این مسیر را روی PostgreSQL تازه اجرا و audit پس از Seed را موفق کرد. audit دیتابیس واقعی مقصد پیش از اجرای Production همچنان الزامی است.
 - Marketplace smoke test روی Box با موفقیت تمام ۲۵ جریان اصلی را اجرا کرد: ثبت‌نام/تأیید ایمیل، چرخش و revoke نشست، چندنقشی، پروفایل، شرکت، آگهی و moderation، درخواست استخدام، پیام‌رسانی، اعلان، گزارش، پشتیبانی، پیشنهادها و fail-closed فایل خصوصی. cleanup نیز تأیید شد؛ صفر کاربر/شرکت/آگهی/تیکت آزمایشی باقی ماند.
 - پیش‌نمایش توسعه روی Box فعال است: Web روی پورت ۳۰۰۰ با HTTP 200 و API روی پورت ۴۰۰۰ با health/readiness موفق. این فقط محیط توسعه است، نه Production. جستجوی عمومی فعلاً صفر آگهی نشان می‌دهد، چون تمام شرکت‌های نمونه عمداً unverified هستند و آگهی‌های آن‌ها برای رعایت سیاست تأیید شرکت منتشر نمی‌شوند.
-- bucket خصوصی `karban-company-private-files-20261223` در پنل آروان موجود و 
-[... 80679 bytes omitted ...]
-قعی S3 نیز تنظیم نشده‌اند، بنابراین آپلود تا زمان تنظیم وابستگی‌های محیط مقصد عمداً fail-closed و غیرقابل‌فعال‌سازی است. `.env.example` برای توسعه، تنظیمات S3 را خالی می‌گذارد؛ Production بدون S3 معتبر و HTTPS بالا نمی‌آید. SMS و پرداخت هنوز متصل نیستند.
+- bucket خصوصی `karban-company-private-files-20261223` در پنل آروان موجود و
+  [... 80679 bytes omitted ...]
+  قعی S3 نیز تنظیم نشده‌اند، بنابراین آپلود تا زمان تنظیم وابستگی‌های محیط مقصد عمداً fail-closed و غیرقابل‌فعال‌سازی است. `.env.example` برای توسعه، تنظیمات S3 را خالی می‌گذارد؛ Production بدون S3 معتبر و HTTPS بالا نمی‌آید. SMS و پرداخت هنوز متصل نیستند.
 - پنل ادمین صف گزارش‌های آگهی/شرکت/پروفایل/پیام/حساب و مسیر رسیدگی/اعتراض را دارد؛ صف مستقل بازبینی تغییرات پروفایل یا شرکت و گزارش مستقل فایل هنوز تعریف نشده است. CRUD دسته‌بندی و مهارت نیز پیاده‌سازی شده است.
 - بکاپ‌های محیط توسعه در `.backups/` نگهداری می‌شوند و از Git/Docker build context مستثنا شده‌اند. ابزار Production در `apps/api/scripts/backup-postgres.mjs` و `restore-postgres-backup.mjs` از کلید مستقل AES-256-GCM و bucket مستقل استفاده می‌کند؛ هنوز روی VPS نصب یا به provider واقعی متصل نشده است.
 - سرویس ClamAV، شبکه egress اختصاصی FreshClam، healthcheck و readiness وابسته به S3/ClamAV در Compose/API تعریف شده‌اند. image و دریافت signatureها در GitHub Actions اجرا و با اسکن واقعی stream آزمایش شده‌اند؛ اجرای Compose و deployment روی staging هنوز انجام نشده است.
 - محیط فعلی Production نیست؛ تا تکمیل P0، آن را در اینترنت عمومی عرضه نکنید.
 - برای ادامه کار، ابتدا این سند و PRODUCT_BLUEPRINT.md را بخوانید و از وضعیت فعلی ادامه دهید؛ پروژه را از ابتدا نسازید.
-
 
 ## بازیابی و بازسازی حاکمیت حذف — ۱۴۰۵/۱۰/۰۵
 
@@ -29,9 +28,7 @@
 - **Stage 196:** قرارداد pure و fail-closed برای preflight حاکمیت حذف اضافه شد. تمام درخواست‌ها حتی در نبود blocker در `on_hold` باقی می‌مانند؛ هیچ مجوز حذف، replay یا mutation صادر نمی‌شود. این قرارداد هنوز به DB، endpoint یا worker متصل نیست.
 - محدودیت بازیابی: مراحل ۱۹۷ تا ۲۱۶ در HEAD بازیابی‌شدهٔ GitHub وجود نداشتند و باید از سوابق فنی بازسازی و جداگانه آزموده شوند. هیچ ادعایی دربارهٔ وجود آن کدها در مخزن فعلی نمی‌شود.
 
-
 - **Stage 197:** قرارداد بررسی کنترل‌شدهٔ hold و ledger append-only اضافه شد. تنها اقدام‌های `confirm_hold` و `escalate` مجازند و هر دو وضعیت `on_hold` را حفظ می‌کنند؛ release، deletion، replay و mutation مجاز نیست. migration شمارهٔ 0026 مطابق توالی واقعی مخزن بازیابی‌شده نوشته شده، اما روی هیچ دیتابیسی اجرا نشده است. اعتبارسنجی نقش reviewer و اتصال API/worker در دامنهٔ این مرحله نیست.
-
 
 - **Stage 198:** امضای مستقل Ed25519 برای attestation بررسی hold اضافه شد. امضا به شناسهٔ review/request، بازبین اصلی، اقدام، hold code و digest رکورد متصل است؛ attester باید کاربر متفاوت و دارای کلید trusted با نقش مستقل باشد. ledger جدید append-only است و قید DB برای جلوگیری از self-attestation و mismatch درخواست دارد. اعتبارسنجی کلید، KMS/HSM، API/worker و اجرای migration در محیط زنده انجام نشده؛ attestation هیچ مجوز release یا deletion صادر نمی‌کند.
 
@@ -48,8 +45,8 @@
 
 - Added deterministic, domain-separated canonical JSON and a SHA-256 approval hash bound to approval ID, deletion request ID, subject, request version/digest, hold code, status and threshold.
 - Added Ed25519 signature verification requiring at least two approvals from distinct users, authorities and permitted roles. Each signature bind
-[... 1736 bytes omitted ...]
-arnings/errors across 228 files; Nest API build and diff check passed.
+  [... 1736 bytes omitted ...]
+  arnings/errors across 228 files; Nest API build and diff check passed.
 
 ## Stage 227 — Offline-Root-Signed Governance Signer Trust Bundle
 
@@ -116,6 +113,7 @@ arnings/errors across 228 files; Nest API build and diff check passed.
 - Successful decisions return the new root pin and old-root retirement metadata (`validUntil` at cut-over), preserving the information needed to verify pre-cut-over historical artifacts without authorizing the retired key for new operations.
 - Focused Stage 234 suite: 7 passed; API lint: zero warnings/errors across 245 files.
 - This is a pure verifier, not a durable rotation service. Expected generation/parent hash must come from an independently protected high-water source; historical transition chain persistence and time-based artifact verification remain external. No emergency compromise procedure, runtime rotation endpoint, migration, production DB operation, role grant, KMS/HSM integration or deployment. Runtime remains disabled by default.
+
 ## Stage 235 — Historical Recovery Governance Root-Key Transition Chain
 
 - Added a bounded (maximum 256 transitions), read-only historical chain verifier starting from a pinned initial Ed25519 root and ending at an independently supplied terminal generation/hash.
@@ -123,6 +121,7 @@ arnings/errors across 228 files; Nest API build and diff check passed.
 - Returns non-overlapping root validity intervals for historical artifact verification; rejected histories return no trusted root intervals. Automatic mutation, replay, deletion and release remain disabled.
 - This remains a pure verifier: complete-chain persistence, independent initial/terminal high-water custody and selecting the correct interval for each artifact remain caller responsibilities. No migration, live DB operation, role grant, runtime endpoint, scheduler, KMS/HSM, key custody or deployment. Runtime remains disabled by default.
 - Verification: Stage 234 + Stage 235 focused tests 13 passed; full API suite 87 files passed / 5 skipped (645 passed / 16 skipped); API lint zero warnings/errors across 246 files; Web lint and API/Web production builds passed; diff check passed. PostgreSQL-dependent suites skipped locally; no live database operation.
+
 ## Stage 236 — Durable Recovery Governance Root-Key Transition Store
 
 - Added a standalone Anchor Store migration `0005_recovery_root_key_transition_history.sql` for an append-only Ed25519 root-transition ledger and CAS-protected terminal head. The SQL function enforces authority/generation/parent binding, exact-next-generation writes, advisory-lock serialization and exact replay; history UPDATE/DELETE/TRUNCATE are blocked. Public privileges are revoked; the security-definer append function uses a fixed search path and requires a deliberately scoped EXECUTE grant for any future writer role.
@@ -131,6 +130,7 @@ arnings/errors across 228 files; Nest API build and diff check passed.
 - The store is not runtime-wired. Initial root pin and terminal generation/hash remain independently supplied; a database snapshot rollback requires an external witness/high-water source to detect it. Only full genesis-based history is supported; compaction is not implemented.
 - Local verification: Stage 234/235 focused regression 13 passed; full API suite 87 files passed / 6 skipped (645 passed / 20 skipped); API lint zero warnings/errors across 248 files; Web lint, API/Web builds and diff check passed. The four Stage 236 PostgreSQL integration tests were skipped locally because Box has no PostgreSQL/Docker service; all four passed in GitHub Actions CI #51879943520 (89 files passed / 4 skipped; 653 tests passed / 12 skipped).
 - Migration 0005 is not applied to production or runtime databases. No role grant, live production DB operation, endpoint, scheduler, KMS/HSM, root custody, deployment or automatic root advancement was performed. CI database is ephemeral and test-only.
+
 ## Stage 237 — Recovery Root Transition Runtime Integration
 
 - Connected the Stage 236 durable root-transition PostgreSQL adapter to the opt-in Nest Recovery Governance runtime using a third dedicated connection pool. The roster-history, anchor-trust and root-transition stores must be distinct PostgreSQL server endpoints; production connections require certificate-verifying TLS.
@@ -139,6 +139,7 @@ arnings/errors across 228 files; Nest API build and diff check passed.
 - New required enabled-runtime variables: `RECOVERY_GOVERNANCE_ROOT_TRANSITION_DATABASE_URL`, `RECOVERY_GOVERNANCE_ROOT_TRANSITION_EXPECTED_GENERATION`, and `RECOVERY_GOVERNANCE_ROOT_TRANSITION_EXPECTED_HEAD_HASH`. Existing offline-root key ID/public key remain the genesis pin. Migration 0005 must be manually installed on the dedicated root-transition database before enabling the runtime.
 - Verification: focused runtime/root-transition suites 25 passed; full API suite 87 files passed / 6 skipped (649 passed / 20 skipped); API lint zero warnings/errors across 248 files; Web lint and API/Web production builds passed; diff check passed. PostgreSQL integration tests remain CI-only in this Box environment.
 - Runtime remains OFF by default and was not enabled. No migration was applied to a live database, no production credentials or role grants were configured, and no deployment, key custody, KMS/HSM or automatic rotation was performed. Independent high-water custody, emergency compromised-root procedure, replicated/WORM root-store durability and production failover/restore remain outstanding.
+
 ## Stage 238 — Independent Root-Transition High-Water Witness Protocol
 
 - Added a transport- and persistence-agnostic quorum-signed witness checkpoint protocol binding authority, strictly next witness generation/parent hash, exact root-transition terminal generation/hash, a 256-bit challenge nonce, issue/expiry times and a canonical checkpoint hash.
@@ -146,6 +147,7 @@ arnings/errors across 228 files; Nest API build and diff check passed.
 - Rejected checkpoints return no trusted hash; automatic mutation, replay, deletion and release remain false. The verifier never advances witness high-water state and never trusts a value read from the root-transition database as its independent expected pin.
 - Focused Stage 238 suite: 15 passed. Full API suite: 88 files passed / 6 skipped (664 tests passed / 20 skipped); API lint: zero warnings/errors across 250 files; Web lint, API/Web production builds and diff check passed. PostgreSQL integration suites remain skipped locally because this Box has no PostgreSQL/Docker test services.
 - This is a protocol/verifier only, not a deployed independent witness service. Network transport, independently administered witness operators, durable monotonic witness state, out-of-band roster/high-water custody, KMS/HSM, runtime integration, monitoring and failover are not implemented. No production DB, runtime or witness keys were accessed or changed.
+
 ## Stage 239 — Independent Recovery Root-Transition Witness Store
 
 - Added a PostgreSQL adapter for Stage 238 quorum-signed checkpoints. Writes verify the signed witness quorum, authority, active key validity, exact challenge, canonical hash, externally supplied witness/root-transition pins and bounded time window before strict per-authority generation/parent CAS.
@@ -161,4 +163,13 @@ arnings/errors across 228 files; Nest API build and diff check passed.
 - Enabled runtime configuration now requires `RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_DATABASE_URL`, `RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_EXPECTED_GENERATION`, `RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_EXPECTED_HEAD_HASH`, and `RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_ROSTER_JSON`. The roster is out-of-band trusted public-key material, limited to 32 unique Ed25519 witnesses, constrained by the authority allowlist/quorum and checked for current validity.
 - Added explicit caller-driven `appendRootTransitionWitnessCheckpoint()`: it requires exact independently configured witness/root high-water pins, verifies the complete root-transition chain before touching the witness store, then delegates challenge, signature quorum, freshness, canonical hash and CAS checks to the Stage 239 adapter. Caller-supplied replacement trust rosters are not accepted. External high-water configuration is never advanced automatically.
 - Runtime remains OFF by default. No HTTP/gRPC/mTLS witness transport, witness operator service, challenge issuer, scheduler, production migration, role grant, live DB operation or deployment was added. Independent witness services/private keys and their durable monotonic state remain external prerequisites.
-- Verification in Box: full API suite 88 files passed / 7 skipped (667 tests passed / 23 skipped); API lint zero warnings/errors across 252 files; Web lint, API/Web production builds, CSP hash and service-worker cache verification, and diff check passed. PostgreSQL integration suites remain CI-only in this Box environment; GitHub Actions CI for the Stage 240 branch is pending.
+- Verification in Box: full API suite 88 files passed / 7 skipped (667 tests passed / 23 skipped); API lint zero warnings/errors across 252 files; Web lint, API/Web production builds, CSP hash and service-worker cache verification, and diff check passed. PostgreSQL integration suites remain CI-only in this Box environment; GitHub Actions CI #51916141693 passed on the Stage 240 branch and main CI #51933887923 passed after merge (40/40 steps).
+
+## Stage 241 — Single-Use Root-Transition Witness Challenges
+
+- Added migration `0007_single_use_root_transition_witness_challenges.sql` for an append-only challenge ledger in the separately administered witness database. Challenges bind authority, next witness generation/parent hash, root-transition generation/hash, a 256-bit nonce and a maximum five-minute issue/expiry window. SQL permits only one immutable transition from issued to consumed; deletion and truncation are blocked, and PUBLIC privileges are revoked.
+- Added transactional challenge issuance with an advisory-lock/CAS recheck of the persisted witness head and monotonic root-transition pin. Runtime challenge issuance first verifies the complete root-transition history against the independently configured terminal pin and validates the persisted witness history against its independent generation/hash. Runtime issues a random 256-bit nonce with a two-minute lifetime.
+- Checkpoint append now requires a matching, unexpired, unconsumed persisted challenge; the signed checkpoint issue/expiry window must exactly equal the persisted challenge window. Challenge consumption and checkpoint append occur in the same database transaction, so rejected signatures or failed inserts do not burn a valid challenge. Exact already-persisted checkpoint retries remain idempotent after challenge expiry; a challenge cannot authorize another checkpoint.
+- Corrected root-transition witness progression so a checkpoint may attest a later verified root-transition generation while never rolling back; if the generation is unchanged, its hash must remain identical. Added integration coverage for forward progression and rollback rejection.
+- The API remains an internal runtime service only: no public HTTP/gRPC endpoint, mTLS transport, independently operated witness signing service, private-key custody, automatic external high-water advancement, scheduler, or monitoring was added. Runtime remains disabled by default. Migration 0007 must follow migration 0006 on the dedicated witness database. It has not been applied to any live/production database; no production DB operation, role grant or deployment occurred. The append-only challenge ledger has no automated expiry cleanup/compaction yet, so retention and partitioning need separate governance before high-volume operation.
+- Verification in Box: full API suite 88 files passed / 7 skipped (668 tests passed / 26 skipped); six PostgreSQL-backed witness-store integration tests are CI-only and skipped locally because Box has no PostgreSQL/Docker service. API lint zero warnings/errors across 252 files; Web lint; API/Web production builds; CSP hash and service-worker cache verification; and `git diff --check` passed. GitHub Actions CI remains pending for Stage 241.
