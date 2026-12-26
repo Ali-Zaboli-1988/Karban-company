@@ -15,6 +15,8 @@ import {
   RecoveryGovernanceRuntimeService,
 } from './recovery-governance-runtime.module.js';
 import { parseRecoveryGovernanceRuntimeConfig } from './recovery-governance-runtime.config.js';
+import { RecoveryRootTransitionWitnessPostgresStore } from './deletion-governance-recovery-root-transition-witness-postgres.js';
+import { RecoveryRootTransitionWitnessChallengeArchivePostgresStore } from './deletion-governance-recovery-root-transition-witness-challenge-archive-postgres.js';
 
 function configuredEnvironment(): Record<string, string> {
   const root = generateKeyPairSync('ed25519');
@@ -107,6 +109,13 @@ describe('RecoveryGovernanceRuntimeModule', () => {
       await expect(service.loadAndVerifyAnchorTrustRegistry()).rejects.toThrow(
         'recovery_governance_runtime_not_configured',
       );
+      await expect(
+        service.archiveExpiredRootTransitionWitnessChallenges({
+          expectedArchiveGeneration: 0,
+          expectedArchiveHash: '0'.repeat(64),
+          cutoffAt: '2026-12-25T00:00:00.000Z',
+        }),
+      ).rejects.toThrow('recovery_governance_runtime_not_configured');
     } finally {
       await moduleRef.close();
       vi.unstubAllEnvs();
@@ -309,6 +318,229 @@ describe('RecoveryGovernanceRuntimeModule', () => {
     );
     expect(rootConnect).toHaveBeenCalledOnce();
     expect(witnessConnect).not.toHaveBeenCalled();
+  });
+
+  it('archives expired witness challenges only after verifying all independent high-water pins', async () => {
+    const env = configuredEnvironment();
+    const config = parseRecoveryGovernanceRuntimeConfig(
+      env as NodeJS.ProcessEnv,
+    );
+    if (!config.enabled)
+      throw new Error('test runtime configuration unexpectedly disabled');
+    const inertPool = {} as Pool;
+    const witnessPool = {} as Pool;
+    const service = new RecoveryGovernanceRuntimeService(
+      config,
+      inertPool,
+      inertPool,
+      inertPool,
+      witnessPool,
+    );
+    vi.spyOn(service, 'loadRootKeyTransitionHistory').mockResolvedValue({
+      status: 'VERIFIED',
+      terminalGeneration: 0,
+      terminalTransitionHash: '0'.repeat(64),
+      terminalRoot: null,
+      historicalRootIntervals: [],
+      verifiedTransitions: 0,
+      errors: [],
+      automaticMutationAllowed: false,
+      replayAllowed: false,
+      deletionAllowed: false,
+      releaseAllowed: false,
+    });
+    const loadWitnessHead = vi
+      .spyOn(RecoveryRootTransitionWitnessPostgresStore.prototype, 'loadHead')
+      .mockResolvedValue(null);
+    const loadArchiveHistory = vi
+      .spyOn(
+        RecoveryRootTransitionWitnessChallengeArchivePostgresStore.prototype,
+        'loadHistory',
+      )
+      .mockResolvedValue(null);
+    const archive = vi
+      .spyOn(
+        RecoveryRootTransitionWitnessChallengeArchivePostgresStore.prototype,
+        'archiveExpiredChallenges',
+      )
+      .mockResolvedValue({ status: 'NOOP', bundle: null });
+    try {
+      await expect(
+        service.archiveExpiredRootTransitionWitnessChallenges({
+          expectedArchiveGeneration: 0,
+          expectedArchiveHash: '0'.repeat(64),
+          cutoffAt: '2026-12-25T00:00:00.000Z',
+          limit: 100,
+        }),
+      ).resolves.toEqual({ status: 'NOOP', bundle: null });
+      expect(loadWitnessHead).toHaveBeenCalledWith(
+        config.authority.authorityId,
+      );
+      expect(loadArchiveHistory).toHaveBeenCalledWith(
+        config.authority.authorityId,
+        0,
+        '0'.repeat(64),
+        expect.any(String),
+      );
+      expect(archive).toHaveBeenCalledWith(
+        expect.objectContaining({
+          authorityId: config.authority.authorityId,
+          expectedArchiveGeneration: 0,
+          expectedPreviousArchiveHash: '0'.repeat(64),
+          cutoffAt: '2026-12-25T00:00:00.000Z',
+          limit: 100,
+        }),
+      );
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('rejects invalid archive cutoffs and batch limits before reading recovery stores', async () => {
+    const env = configuredEnvironment();
+    const config = parseRecoveryGovernanceRuntimeConfig(
+      env as NodeJS.ProcessEnv,
+    );
+    if (!config.enabled)
+      throw new Error('test runtime configuration unexpectedly disabled');
+    const inertPool = {} as Pool;
+    const service = new RecoveryGovernanceRuntimeService(
+      config,
+      inertPool,
+      inertPool,
+      inertPool,
+      inertPool,
+    );
+    const rootHistory = vi.spyOn(service, 'loadRootKeyTransitionHistory');
+    const witnessHead = vi.spyOn(
+      RecoveryRootTransitionWitnessPostgresStore.prototype,
+      'loadHead',
+    );
+    try {
+      await expect(
+        service.archiveExpiredRootTransitionWitnessChallenges({
+          expectedArchiveGeneration: 0,
+          expectedArchiveHash: '0'.repeat(64),
+          cutoffAt: 'not-a-date',
+          limit: 1,
+        }),
+      ).rejects.toThrow(
+        'recovery_root_transition_witness_archive_external_high_water_invalid',
+      );
+      await expect(
+        service.archiveExpiredRootTransitionWitnessChallenges({
+          expectedArchiveGeneration: 0,
+          expectedArchiveHash: '0'.repeat(64),
+          cutoffAt: '2026-12-25T00:00:00.000Z',
+          limit: 501,
+        }),
+      ).rejects.toThrow(
+        'recovery_root_transition_witness_archive_external_high_water_invalid',
+      );
+      expect(rootHistory).not.toHaveBeenCalled();
+      expect(witnessHead).not.toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('refuses challenge archival when the persisted witness head differs from its external pin', async () => {
+    const env = configuredEnvironment();
+    const config = parseRecoveryGovernanceRuntimeConfig(
+      env as NodeJS.ProcessEnv,
+    );
+    if (!config.enabled)
+      throw new Error('test runtime configuration unexpectedly disabled');
+    const inertPool = {} as Pool;
+    const service = new RecoveryGovernanceRuntimeService(
+      config,
+      inertPool,
+      inertPool,
+      inertPool,
+      inertPool,
+    );
+    vi.spyOn(service, 'loadRootKeyTransitionHistory').mockResolvedValue({
+      status: 'VERIFIED',
+      terminalGeneration: 0,
+      terminalTransitionHash: '0'.repeat(64),
+      terminalRoot: null,
+      historicalRootIntervals: [],
+      verifiedTransitions: 0,
+      errors: [],
+      automaticMutationAllowed: false,
+      replayAllowed: false,
+      deletionAllowed: false,
+      releaseAllowed: false,
+    });
+    vi.spyOn(
+      RecoveryRootTransitionWitnessPostgresStore.prototype,
+      'loadHead',
+    ).mockResolvedValue({
+      generation: 1,
+      checkpointHash: 'a'.repeat(64),
+      rootTransitionGeneration: 0,
+      rootTransitionHash: '0'.repeat(64),
+    });
+    const loadArchiveHistory = vi.spyOn(
+      RecoveryRootTransitionWitnessChallengeArchivePostgresStore.prototype,
+      'loadHistory',
+    );
+    const archive = vi.spyOn(
+      RecoveryRootTransitionWitnessChallengeArchivePostgresStore.prototype,
+      'archiveExpiredChallenges',
+    );
+    try {
+      await expect(
+        service.archiveExpiredRootTransitionWitnessChallenges({
+          expectedArchiveGeneration: 0,
+          expectedArchiveHash: '0'.repeat(64),
+          cutoffAt: '2026-12-25T00:00:00.000Z',
+        }),
+      ).rejects.toThrow(
+        'recovery_root_transition_witness_archive_witness_history_not_at_external_high_water',
+      );
+      expect(loadArchiveHistory).not.toHaveBeenCalled();
+      expect(archive).not.toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('rejects malformed archive high-water pins before reading any recovery store', async () => {
+    const env = configuredEnvironment();
+    const config = parseRecoveryGovernanceRuntimeConfig(
+      env as NodeJS.ProcessEnv,
+    );
+    if (!config.enabled)
+      throw new Error('test runtime configuration unexpectedly disabled');
+    const inertPool = {} as Pool;
+    const service = new RecoveryGovernanceRuntimeService(
+      config,
+      inertPool,
+      inertPool,
+      inertPool,
+      inertPool,
+    );
+    const rootHistory = vi.spyOn(service, 'loadRootKeyTransitionHistory');
+    const witnessHead = vi.spyOn(
+      RecoveryRootTransitionWitnessPostgresStore.prototype,
+      'loadHead',
+    );
+    try {
+      await expect(
+        service.archiveExpiredRootTransitionWitnessChallenges({
+          expectedArchiveGeneration: 0,
+          expectedArchiveHash: 'f'.repeat(64),
+          cutoffAt: '2026-12-25T00:00:00.000Z',
+        }),
+      ).rejects.toThrow(
+        'recovery_root_transition_witness_archive_external_high_water_invalid',
+      );
+      expect(rootHistory).not.toHaveBeenCalled();
+      expect(witnessHead).not.toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it('creates distinct pools and exposes only the internal runtime service when explicitly enabled', async () => {

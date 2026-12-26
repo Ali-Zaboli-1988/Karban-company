@@ -40,6 +40,11 @@ import {
   type RecoveryRootTransitionWitnessChallenge,
 } from './deletion-governance-recovery-root-transition-witness-postgres.js';
 import {
+  RecoveryRootTransitionWitnessChallengeArchivePostgresStore,
+  type RecoveryRootTransitionWitnessChallengeArchiveInput,
+} from './deletion-governance-recovery-root-transition-witness-challenge-archive-postgres.js';
+import type { RecoveryRootTransitionWitnessChallengeArchiveBundle } from './deletion-governance-recovery-root-transition-witness-challenge-archive.js';
+import {
   parseRecoveryGovernanceRuntimeConfig,
   type ParsedRecoveryGovernanceRuntimeConfig,
   type RecoveryGovernanceRuntimeConfig,
@@ -67,6 +72,13 @@ export interface RecoveryGovernanceRootTransitionWitnessAppendInput {
   expectedRootTransitionGeneration: number;
   expectedRootTransitionHash: string;
   checkpoint: SignedRecoveryRootTransitionWitnessCheckpoint;
+}
+
+export interface RecoveryGovernanceRootTransitionWitnessArchiveInput {
+  expectedArchiveGeneration: number;
+  expectedArchiveHash: string;
+  cutoffAt: string;
+  limit?: number;
 }
 
 export interface RecoveryGovernanceRootTransitionAppendInput {
@@ -237,6 +249,93 @@ export class RecoveryGovernanceRuntimeService {
       expiresAt,
       now: issuedAt,
     });
+  }
+
+  /** Explicit caller-driven archive. Archive high-water must be supplied by an independently protected source. */
+  async archiveExpiredRootTransitionWitnessChallenges(
+    input: RecoveryGovernanceRootTransitionWitnessArchiveInput,
+  ): Promise<{
+    status: 'ARCHIVED' | 'NOOP';
+    bundle: RecoveryRootTransitionWitnessChallengeArchiveBundle | null;
+  }> {
+    const { config, witnessPool } = this.requireEnabled();
+    const cutoff = Date.parse(input.cutoffAt);
+    const limit = input.limit ?? 500;
+    if (
+      !Number.isSafeInteger(input.expectedArchiveGeneration) ||
+      input.expectedArchiveGeneration < 0 ||
+      !/^[a-f0-9]{64}$/.test(input.expectedArchiveHash) ||
+      (input.expectedArchiveGeneration === 0 &&
+        input.expectedArchiveHash !== '0'.repeat(64)) ||
+      (input.expectedArchiveGeneration > 0 &&
+        input.expectedArchiveHash === '0'.repeat(64)) ||
+      !Number.isFinite(cutoff) ||
+      cutoff > Date.now() ||
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > 500
+    )
+      throw new Error(
+        'recovery_root_transition_witness_archive_external_high_water_invalid',
+      );
+
+    const rootHistory = await this.loadRootKeyTransitionHistory();
+    if (
+      rootHistory.status !== 'VERIFIED' ||
+      rootHistory.terminalGeneration !==
+        config.expectedRootTransitionGeneration ||
+      rootHistory.terminalTransitionHash !== config.expectedRootTransitionHash
+    )
+      throw new Error(
+        'recovery_root_transition_witness_archive_root_history_not_verified',
+      );
+
+    const now = new Date().toISOString();
+    const witnessStore = new RecoveryRootTransitionWitnessPostgresStore(
+      witnessPool,
+    );
+    const witnessHead = await witnessStore.loadHead(
+      config.authority.authorityId,
+    );
+    const witnessGeneration = witnessHead?.generation ?? 0;
+    const witnessHash =
+      witnessHead?.checkpointHash ??
+      RECOVERY_ROOT_TRANSITION_WITNESS_GENESIS_HASH;
+    const witnessRootGeneration = witnessHead?.rootTransitionGeneration ?? 0;
+    const witnessRootHash =
+      witnessHead?.rootTransitionHash ??
+      RECOVERY_ROOT_TRANSITION_WITNESS_GENESIS_HASH;
+    if (
+      witnessGeneration !== config.expectedWitnessGeneration ||
+      witnessHash !== config.expectedWitnessHash ||
+      witnessRootGeneration > config.expectedRootTransitionGeneration ||
+      (witnessRootGeneration === config.expectedRootTransitionGeneration &&
+        witnessRootHash !== config.expectedRootTransitionHash)
+    )
+      throw new Error(
+        'recovery_root_transition_witness_archive_witness_history_not_at_external_high_water',
+      );
+
+    const archiveStore =
+      new RecoveryRootTransitionWitnessChallengeArchivePostgresStore(
+        witnessPool,
+      );
+    await archiveStore.loadHistory(
+      config.authority.authorityId,
+      input.expectedArchiveGeneration,
+      input.expectedArchiveHash,
+      now,
+    );
+    const archiveInput: RecoveryRootTransitionWitnessChallengeArchiveInput = {
+      authorityId: config.authority.authorityId,
+      expectedArchiveGeneration: input.expectedArchiveGeneration,
+      expectedPreviousArchiveHash: input.expectedArchiveHash,
+      cutoffAt: input.cutoffAt,
+      createdAt: now,
+      now,
+      ...(input.limit === undefined ? {} : { limit: input.limit }),
+    };
+    return archiveStore.archiveExpiredChallenges(archiveInput);
   }
 
   /** Explicit caller-driven append. Witness roster and both high-water pins must come from independently protected sources. */
