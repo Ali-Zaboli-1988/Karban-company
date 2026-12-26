@@ -8,6 +8,11 @@ function validEnv() {
   const authority: RecoveryAuthorityContract = { authorityId: 'runtime-authority', contractVersion: 1, active: true,
     minimumWitnesses: 2, allowedWitnessIds: ['witness-a', 'witness-b'],
     allowedSignerKeyIds: ['governance-a', 'governance-b'], createdAt: '2026-12-20T00:00:00.000Z' };
+  const witnessPairs = [generateKeyPairSync('ed25519'), generateKeyPairSync('ed25519')];
+  const witnessRoster = witnessPairs.map((pair, index) => ({ witnessId: `witness-${index === 0 ? 'a' : 'b'}`,
+    authorityId: authority.authorityId, keyId: `witness-key-${index + 1}`,
+    publicKeyPem: pair.publicKey.export({ type: 'spki', format: 'pem' }).toString(),
+    active: true, validFrom: '2026-12-01T00:00:00.000Z', validUntil: null }));
   const bundleHash = 'a'.repeat(64);
   const anchor: SignedRecoveryGovernanceRosterTerminalAnchor = { version: 1, authorityId: authority.authorityId,
     epoch: 1, bundleHash, previousAnchorHash: '0'.repeat(64), rootKeyId: 'offline-root',
@@ -19,6 +24,10 @@ function validEnv() {
     RECOVERY_GOVERNANCE_ROSTER_HISTORY_DATABASE_URL: 'postgresql://history:history-password@history-db:5432/roster?sslmode=verify-full',
     RECOVERY_GOVERNANCE_ANCHOR_DATABASE_URL: 'postgresql://anchor:anchor-password@anchor-db:5432/anchor?sslmode=verify-full',
     RECOVERY_GOVERNANCE_ROOT_TRANSITION_DATABASE_URL: 'postgresql://root:root-password@root-db:5432/root?sslmode=verify-full',
+    RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_DATABASE_URL: 'postgresql://witness:witness-password@witness-db:5432/witness?sslmode=verify-full',
+    RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_EXPECTED_GENERATION: '0',
+    RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_EXPECTED_HEAD_HASH: '0'.repeat(64),
+    RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_ROSTER_JSON: JSON.stringify(witnessRoster),
     RECOVERY_GOVERNANCE_ROOT_TRANSITION_EXPECTED_GENERATION: '0', RECOVERY_GOVERNANCE_ROOT_TRANSITION_EXPECTED_HEAD_HASH: '0'.repeat(64),
     RECOVERY_GOVERNANCE_ROSTER_TERMINAL_ANCHOR_JSON: JSON.stringify(anchor),
     RECOVERY_ANCHOR_TRUST_EXPECTED_GENERATION: '0', RECOVERY_ANCHOR_TRUST_EXPECTED_HEAD_HASH: '0'.repeat(64),
@@ -38,6 +47,8 @@ describe('recovery governance runtime configuration', () => {
     if (config.enabled) {
       expect(config.authority.authorityId).toBe('runtime-authority');
       expect(config.minimumApprovals).toBe(2);
+      expect(config.expectedWitnessGeneration).toBe(0);
+      expect(config.trustedRootTransitionWitnesses).toHaveLength(2);
     }
   });
 
@@ -69,6 +80,9 @@ describe('recovery governance runtime configuration', () => {
     const sharedServer = validEnv();
     sharedServer.RECOVERY_GOVERNANCE_ROOT_TRANSITION_DATABASE_URL = 'postgresql://root:password@anchor-db:5432/different_db?sslmode=verify-full';
     expect(() => parseRecoveryGovernanceRuntimeConfig(sharedServer as NodeJS.ProcessEnv)).toThrow('must use distinct PostgreSQL endpoints');
+    const sharedWitness = validEnv();
+    sharedWitness.RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_DATABASE_URL = 'postgresql://witness:password@root-db:5432/another?sslmode=verify-full';
+    expect(() => parseRecoveryGovernanceRuntimeConfig(sharedWitness as NodeJS.ProcessEnv)).toThrow('must use distinct PostgreSQL endpoints');
     const tampered = validEnv();
     const anchor = JSON.parse(tampered.RECOVERY_GOVERNANCE_ROSTER_TERMINAL_ANCHOR_JSON) as SignedRecoveryGovernanceRosterTerminalAnchor;
     anchor.bundleHash = 'b'.repeat(64);
@@ -95,6 +109,12 @@ describe('recovery governance runtime configuration', () => {
     const badRootHead = validEnv();
     badRootHead.RECOVERY_GOVERNANCE_ROOT_TRANSITION_EXPECTED_HEAD_HASH = 'not-a-hash';
     expect(() => parseRecoveryGovernanceRuntimeConfig(badRootHead as NodeJS.ProcessEnv)).toThrow('root-transition external high-water anchor is invalid');
+    const badWitnessHead = validEnv();
+    badWitnessHead.RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_EXPECTED_HEAD_HASH = 'not-a-hash';
+    expect(() => parseRecoveryGovernanceRuntimeConfig(badWitnessHead as NodeJS.ProcessEnv)).toThrow('witness external high-water anchor is invalid');
+    const badWitnessRoster = validEnv();
+    badWitnessRoster.RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_ROSTER_JSON = '[]';
+    expect(() => parseRecoveryGovernanceRuntimeConfig(badWitnessRoster as NodeJS.ProcessEnv)).toThrow('must contain 1 to 32 witnesses');
     const badHead = validEnv();
     badHead.RECOVERY_ANCHOR_TRUST_EXPECTED_HEAD_HASH = 'not-a-hash';
     expect(() => parseRecoveryGovernanceRuntimeConfig(badHead as NodeJS.ProcessEnv)).toThrow('external head or approval quorum configuration is invalid');

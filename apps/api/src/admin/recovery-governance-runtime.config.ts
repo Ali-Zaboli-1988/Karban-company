@@ -1,5 +1,6 @@
-import { createPublicKey } from 'node:crypto';
+import { createHash, createPublicKey } from 'node:crypto';
 import type { RecoveryAuthorityContract } from './deletion-governance-recovery-authority-contract.js';
+import type { TrustedRecoveryRootTransitionWitness } from './deletion-governance-recovery-root-transition-witness.js';
 import { verifyRecoveryGovernanceRosterTerminalAnchor, type SignedRecoveryGovernanceRosterTerminalAnchor } from './deletion-governance-recovery-governance-roster-history-postgres.js';
 
 const HASH = /^[a-f0-9]{64}$/;
@@ -15,6 +16,10 @@ export interface RecoveryGovernanceRuntimeConfig {
   historyDatabaseUrl: string;
   anchorDatabaseUrl: string;
   rootTransitionDatabaseUrl: string;
+  witnessDatabaseUrl: string;
+  expectedWitnessGeneration: number;
+  expectedWitnessHash: string;
+  trustedRootTransitionWitnesses: TrustedRecoveryRootTransitionWitness[];
   expectedRootTransitionGeneration: number;
   expectedRootTransitionHash: string;
   expectedTerminalAnchor: SignedRecoveryGovernanceRosterTerminalAnchor;
@@ -45,6 +50,48 @@ function postgresUrl(raw: string, name: string, production: boolean): URL {
     throw new Error(`${name} must not point to a loopback host in production.`);
   return parsed;
 }
+function validateRootTransitionWitnessRoster(
+  value: unknown,
+  authority: RecoveryAuthorityContract,
+): TrustedRecoveryRootTransitionWitness[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 32)
+    throw new Error('RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_ROSTER_JSON must contain 1 to 32 witnesses.');
+  const witnessIds = new Set<string>();
+  const keyIds = new Set<string>();
+  const fingerprints = new Set<string>();
+  const roster = value as TrustedRecoveryRootTransitionWitness[];
+  for (const witness of roster) {
+    if (!witness || !/^[A-Za-z0-9._:-]{1,128}$/.test(witness.witnessId)
+      || !KEY_ID.test(witness.keyId) || witness.authorityId !== authority.authorityId
+      || !authority.allowedWitnessIds.includes(witness.witnessId)
+      || typeof witness.active !== 'boolean'
+      || !Number.isFinite(Date.parse(witness.validFrom))
+      || !(witness.validUntil === null || Number.isFinite(Date.parse(witness.validUntil)))
+      || (witness.validUntil !== null && Date.parse(witness.validUntil) <= Date.parse(witness.validFrom)))
+      throw new Error('RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_ROSTER_JSON contains an invalid witness entry.');
+    if (witnessIds.has(witness.witnessId) || keyIds.has(witness.keyId))
+      throw new Error('RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_ROSTER_JSON contains duplicate witness or key identifiers.');
+    let fingerprint: string;
+    try {
+      const key = createPublicKey(witness.publicKeyPem);
+      if (key.asymmetricKeyType !== 'ed25519') throw new Error();
+      fingerprint = createHash('sha256').update(key.export({ type: 'spki', format: 'der' })).digest('hex');
+    } catch { throw new Error('RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_ROSTER_JSON keys must be valid Ed25519 public keys.'); }
+    if (fingerprints.has(fingerprint))
+      throw new Error('RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_ROSTER_JSON contains duplicate public keys.');
+    witnessIds.add(witness.witnessId);
+    keyIds.add(witness.keyId);
+    fingerprints.add(fingerprint);
+  }
+  const now = Date.now();
+  const currentlyUsable = roster.filter((witness) => witness.active
+    && Date.parse(witness.validFrom) <= now
+    && (witness.validUntil === null || Date.parse(witness.validUntil) > now));
+  if (currentlyUsable.length < authority.minimumWitnesses)
+    throw new Error('RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_ROSTER_JSON has fewer currently valid active witnesses than the authority quorum.');
+  return roster;
+}
+
 function validateAuthority(value: RecoveryAuthorityContract): void {
   if (!value || value.contractVersion !== 1 || value.active !== true || !/^[a-zA-Z0-9._:-]{1,128}$/.test(value.authorityId)
     || !Number.isSafeInteger(value.minimumWitnesses) || value.minimumWitnesses < 1 || value.minimumWitnesses > 16
@@ -73,10 +120,22 @@ export function parseRecoveryGovernanceRuntimeConfig(env: NodeJS.ProcessEnv): Pa
     'RECOVERY_GOVERNANCE_ANCHOR_DATABASE_URL', env.NODE_ENV === 'production');
   const rootTransitionUrl = postgresUrl(required(env, 'RECOVERY_GOVERNANCE_ROOT_TRANSITION_DATABASE_URL'),
     'RECOVERY_GOVERNANCE_ROOT_TRANSITION_DATABASE_URL', env.NODE_ENV === 'production');
-  const endpoints = [historyUrl, anchorUrl, rootTransitionUrl].map((url) =>
+  const witnessUrl = postgresUrl(required(env, 'RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_DATABASE_URL'),
+    'RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_DATABASE_URL', env.NODE_ENV === 'production');
+  const endpoints = [historyUrl, anchorUrl, rootTransitionUrl, witnessUrl].map((url) =>
     `${url.hostname.toLowerCase()}:${url.port || '5432'}`);
   if (new Set(endpoints).size !== endpoints.length)
-    throw new Error('Recovery roster history, anchor and root-transition stores must use distinct PostgreSQL endpoints.');
+    throw new Error('Recovery stores must use distinct PostgreSQL endpoints; roster history, anchor, root-transition and witness stores require four separate servers.');
+  const trustedRootTransitionWitnesses = validateRootTransitionWitnessRoster(
+    parseJson<unknown>(required(env, 'RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_ROSTER_JSON'),
+      'RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_ROSTER_JSON'), authority);
+  const expectedWitnessGeneration = Number(required(env, 'RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_EXPECTED_GENERATION'));
+  const expectedWitnessHash = required(env, 'RECOVERY_GOVERNANCE_ROOT_TRANSITION_WITNESS_EXPECTED_HEAD_HASH');
+  if (!Number.isSafeInteger(expectedWitnessGeneration) || expectedWitnessGeneration < 0
+    || !HASH.test(expectedWitnessHash)
+    || (expectedWitnessGeneration === 0 && expectedWitnessHash !== ZERO)
+    || (expectedWitnessGeneration > 0 && expectedWitnessHash === ZERO))
+    throw new Error('Recovery witness external high-water anchor is invalid.');
   const expectedRootTransitionGeneration = Number(required(env, 'RECOVERY_GOVERNANCE_ROOT_TRANSITION_EXPECTED_GENERATION'));
   const expectedRootTransitionHash = required(env, 'RECOVERY_GOVERNANCE_ROOT_TRANSITION_EXPECTED_HEAD_HASH');
   if (!Number.isSafeInteger(expectedRootTransitionGeneration) || expectedRootTransitionGeneration < 0
@@ -105,6 +164,7 @@ export function parseRecoveryGovernanceRuntimeConfig(env: NodeJS.ProcessEnv): Pa
     throw new Error('Recovery anchor trust external head or approval quorum configuration is invalid.');
   return { enabled: true, authority, pinnedRootKeyId, pinnedRootPublicKeyPem, historyDatabaseUrl: historyUrl.toString(),
     anchorDatabaseUrl: anchorUrl.toString(), rootTransitionDatabaseUrl: rootTransitionUrl.toString(),
-    expectedRootTransitionGeneration, expectedRootTransitionHash, expectedTerminalAnchor, expectedTrustGeneration,
+    witnessDatabaseUrl: witnessUrl.toString(), expectedWitnessGeneration, expectedWitnessHash,
+    trustedRootTransitionWitnesses, expectedRootTransitionGeneration, expectedRootTransitionHash, expectedTerminalAnchor, expectedTrustGeneration,
     expectedTrustHeadHash, minimumApprovals };
 }
