@@ -154,4 +154,3 @@ ITNESS_LIFECYCLE_TEST_DATABASE_URL` and `KARBAN_WITNESS_LIFECYCLE_TEST_DATABASE_
 - Added deterministic envelope/nested-anchor hashes and seven focused tests. The verifier is read-only and does not advance either database head or authorize mutation, deletion or release.
 - Verification: focused suite 7 passed; full API suite 85 files passed / 5 skipped (632 passed / 16 skipped); API lint zero warnings/errors across 243 files; Nest API build and diff check passed.
 - This is a verification primitive only. The expected generation/parent hash still comes from an independently protected source; no durable high-water state, external anchor service, scheduled/runtime refresh, KMS/HSM, publisher/offline-root key rotation protocol, migration, production DB operation, role grant or deployment was implemented. Runtime remains disabled by default.
-[exit status 0]
