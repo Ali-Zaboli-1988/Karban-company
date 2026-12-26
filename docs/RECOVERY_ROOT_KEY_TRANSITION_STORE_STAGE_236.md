@@ -24,6 +24,6 @@ Stage 236 adds a dedicated PostgreSQL persistence adapter and standalone migrati
 ## Verification
 
 - Stage 234/235 focused regression: 13 passed locally.
-- Full API suite: 87 files passed / 6 skipped (645 passed / 20 skipped). The four Stage 236 PostgreSQL integration tests were skipped locally because Box has no PostgreSQL/Docker service.
+- Full API suite: 87 files passed / 6 skipped (645 passed / 20 skipped). The four Stage 236 PostgreSQL integration tests were skipped locally because Box has no PostgreSQL/Docker service; all four passed in GitHub Actions CI run #51879943520.
 - API lint: zero warnings/errors across 248 files; Web lint and API/Web production builds passed; `git diff --check` passed.
-- The four Stage 236 PostgreSQL integration tests are configured to run in GitHub Actions against an isolated ephemeral PostgreSQL 17 service; their live execution remains pending the next CI run.
+- The four Stage 236 PostgreSQL integration tests are configured to run in GitHub Actions against an isolated ephemeral PostgreSQL 17 service; they passed in GitHub Actions CI run #51879943520 (89 test files passed, 4 skipped; 653 tests passed, 12 skipped).
