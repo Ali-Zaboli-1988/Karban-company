@@ -48,8 +48,22 @@
 
 - Added deterministic, domain-separated canonical JSON and a SHA-256 approval hash bound to approval ID, deletion request ID, subject, request version/digest, hold code, status and threshold.
 - Added Ed25519 signature verification requiring at least two approvals from distinct users, authorities and permitted roles. Each signature bind
-[... 2074 bytes omitted ...]
-ient transaction, transaction-local `synchronous_commit=remote_apply`, authoritative-primary and synchronous-standby/WAL-archive readiness checks, per-authority transaction advisory lock, Stage 213 signature/observation verification, and database append-function CAS.
+[... 1315 bytes omitted ...]
+unt/content tampering, invalid signer/signature/timestamps and mismatched independent observations fail closed. Mutation, replay, deletion and release remain disabled.
+- Focused Stage 212 suite: 10 passed. Full API suite: 63 files passed and 1 skipped; 448 tests passed and 6 skipped. API lint: zero warnings/errors across 195 files. Nest API build and `git diff --check` passed.
+- No durable registry history, external high-water mark, archive, KMS/HSM, consensus, runtime wiring, live DB, migration or deployment exists. Caller-supplied observations do not prove operational independence or immutability.
+
+## Stage 213 — Independent Recovery High-Water Authority
+
+- Added a pure high-water transition evaluator integrated with the Ed25519 checkpoint verifier and independent observation. Requires exact authority, contiguous next generation, exact parent hash and expected-head compare-and-swap.
+- Rejects stale CAS, generation skip/rollback, forks, duplicate checkpoint IDs/generations/hashes, malformed history and current-head mismatch. Exact idempotent retry is accepted only when the exact checkpoint remains the current head.
+- Added migration `0030_recovery_high_water_authority.sql` with an immutable event ledger, authority-scoped head projection, uniqueness constraints, append-only trigger and advisory-lock/CAS append function. No application role is granted access; PUBLIC execution is revoked.
+- Focused Stage 213 suite: 8 passed. Full API suite: 64 files passed and 1 skipped; 456 tests passed and 6 skipped. API lint: zero warnings/errors across 197 files. Nest API build and `git diff --check` passed.
+- Migration was not applied or executed; this Box session had no PostgreSQL endpoint or `psql` client. No runtime adapter, role grant, live DB operation, failover validation or deployment was performed. The SQL function relies on the caller to verify checkpoint signatures and witness observations before append.
+
+## Stage 214 — PostgreSQL High-Water Adapter
+
+- Added `RecoveryHighWaterPostgresAdapter` with a single-client transaction, transaction-local `synchronous_commit=remote_apply`, authoritative-primary and synchronous-standby/WAL-archive readiness checks, per-authority transaction advisory lock, Stage 213 signature/observation verification, and database append-function CAS.
 - Added a dedicated ambiguous-COMMIT error carrying authority/checkpoint/generation/hash. The connection is destroyed, no blind retry or rollback is issued, and a read-only primary reconciliation method returns `APPLIED`, `NOT_APPLIED`, or `CONFLICT`.
 - Added adapter unit tests and gated PostgreSQL integration tests for concurrent idempotent writers and persistence across connection-pool recreation.
 - Full API suite: 65 files passed and 2 skipped; 463 tests passed and 8 skipped. Adapter unit tests: 7 passed. PostgreSQL integration tests: 2 skipped because no dedicated test database endpoint/credentials were configured. API lint: zero warnings/errors across 200 files. Nest API build and `git diff --check` passed.
