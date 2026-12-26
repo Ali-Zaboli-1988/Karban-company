@@ -23,6 +23,32 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 12
+      roster_history_postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: karban
+          POSTGRES_PASSWORD: KarbanCI_Password_2026_OnlyForTests
+          POSTGRES_DB: roster_history_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U karban -d roster_history_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      roster_anchor_postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: karban
+          POSTGRES_PASSWORD: KarbanCI_Password_2026_OnlyForTests
+          POSTGRES_DB: roster_anchor_test
+        ports:
+          - 5434:5432
+        options: >-
+          --health-cmd "pg_isready -U karban -d roster_anchor_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
       redis:
         image: redis:7-alpine
         ports:
@@ -348,9 +374,13 @@ jobs:
           DATABASE_URL: postgresql://karban:KarbanCI_Password_2026_OnlyForTests@127.0.0.1:5432/karban_ci
         run: npm exec --workspace=apps/api -- tsx scripts/test-public-candidate-profile.ts
       - run: npm run lint
-      - name: Run unit and Redis integration tests
+      - name: Run unit, Redis and recovery roster PostgreSQL integration tests
         env:
           REDIS_URL: redis://127.0.0.1:6379
+          KARBAN_GOVERNANCE_ROSTER_HISTORY_TEST_DATABASE_URL: postgresql://karban:KarbanCI_Password_2026_OnlyForTests@127.0.0.1:5433/roster_history_test
+          KARBAN_GOVERNANCE_ROSTER_HISTORY_TEST_DATABASE_NAME: roster_history_test
+          KARBAN_GOVERNANCE_ROSTER_ANCHOR_TEST_DATABASE_URL: postgresql://karban:KarbanCI_Password_2026_OnlyForTests@127.0.0.1:5434/roster_anchor_test
+          KARBAN_GOVERNANCE_ROSTER_ANCHOR_TEST_DATABASE_NAME: roster_anchor_test
         run: npm test
       - name: Verify real ClamAV daemon and signature detection
         env:
