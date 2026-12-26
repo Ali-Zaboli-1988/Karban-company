@@ -48,14 +48,8 @@
 
 - Added deterministic, domain-separated canonical JSON and a SHA-256 approval hash bound to approval ID, deletion request ID, subject, request version/digest, hold code, status and threshold.
 - Added Ed25519 signature verification requiring at least two approvals from distinct users, authorities and permitted roles. Each signature bind
-[... 2362 bytes omitted ...]
-sh linkage, distinct active Ed25519 governance signers, unique key IDs/fingerprints and irreversible revocation.
-- Reconstructs historical key-validity intervals so past anchors remain verifiable only when their issue time fell inside a registered active interval; revoked/suspended keys cannot authorize new anchors outside those intervals.
-- Added a primary-only PostgreSQL reader using a repeatable-read read-only transaction, row/payload/hash binding and an externally supplied generation/hash high-water anchor. Added a standalone writer that verifies full signed batches, requires primary/WAL archive/remote_apply/synchronous standby, uses SQL CAS and exact-history replay checks, and fails closed on ambiguous COMMIT; a read-only reconciler classifies APPLIED/NOT_APPLIED/CONFLICT without retry.
-- Added separate anchor-store migration `0002_anchor_signer_trust_registry.sql` with append-only events, immutable triggers, head projection, PUBLIC revocation and advisory-lock/CAS append function. It is not part of the main application migration runner.
-- Added Stage 225 integration entry point that derives anchor verification keys from the quorum-verified trust registry rather than accepting ad-hoc keys. Historical verification keys are separated from active keys permitted for new anchor issuance.
-- No live DB, migration, role grant, KMS/HSM, runtime wiring or deployment. The writer is not runtime-wired. Trust governance signer roots and external high-water anchor remain caller-provisioned; DB reader/writer tests use mocks.
-- Verification: trust-registry suite 18 passed; Stage 225 integration suite 12 passed; full API suite 78 files passed, 4 skipped (593 passed, 13 skipped); lint zero warnings/errors across 228 files; Nest API build and diff check passed.
+[... 1736 bytes omitted ...]
+arnings/errors across 228 files; Nest API build and diff check passed.
 
 ## Stage 227 — Offline-Root-Signed Governance Signer Trust Bundle
 
@@ -145,3 +139,10 @@ sh linkage, distinct active Ed25519 governance signers, unique key IDs/fingerpri
 - New required enabled-runtime variables: `RECOVERY_GOVERNANCE_ROOT_TRANSITION_DATABASE_URL`, `RECOVERY_GOVERNANCE_ROOT_TRANSITION_EXPECTED_GENERATION`, and `RECOVERY_GOVERNANCE_ROOT_TRANSITION_EXPECTED_HEAD_HASH`. Existing offline-root key ID/public key remain the genesis pin. Migration 0005 must be manually installed on the dedicated root-transition database before enabling the runtime.
 - Verification: focused runtime/root-transition suites 25 passed; full API suite 87 files passed / 6 skipped (649 passed / 20 skipped); API lint zero warnings/errors across 248 files; Web lint and API/Web production builds passed; diff check passed. PostgreSQL integration tests remain CI-only in this Box environment.
 - Runtime remains OFF by default and was not enabled. No migration was applied to a live database, no production credentials or role grants were configured, and no deployment, key custody, KMS/HSM or automatic rotation was performed. Independent high-water custody, emergency compromised-root procedure, replicated/WORM root-store durability and production failover/restore remain outstanding.
+## Stage 238 — Independent Root-Transition High-Water Witness Protocol
+
+- Added a transport- and persistence-agnostic quorum-signed witness checkpoint protocol binding authority, strictly next witness generation/parent hash, exact root-transition terminal generation/hash, a 256-bit challenge nonce, issue/expiry times and a canonical checkpoint hash.
+- Added domain-separated Ed25519 witness signing and verification. The verifier requires a distinct witness quorum from an out-of-band trusted roster, matching authority/key IDs, active key validity intervals, exact externally pinned witness parent and root-transition head, exact challenge nonce, a maximum five-minute checkpoint TTL and bounded clock skew. Roster/checkpoint size is capped at 32.
+- Rejected checkpoints return no trusted hash; automatic mutation, replay, deletion and release remain false. The verifier never advances witness high-water state and never trusts a value read from the root-transition database as its independent expected pin.
+- Focused Stage 238 suite: 15 passed. Full API suite: 88 files passed / 6 skipped (664 tests passed / 20 skipped); API lint: zero warnings/errors across 250 files; Web lint, API/Web production builds and diff check passed. PostgreSQL integration suites remain skipped locally because this Box has no PostgreSQL/Docker test services.
+- This is a protocol/verifier only, not a deployed independent witness service. Network transport, independently administered witness operators, durable monotonic witness state, out-of-band roster/high-water custody, KMS/HSM, runtime integration, monitoring and failover are not implemented. No production DB, runtime or witness keys were accessed or changed.
