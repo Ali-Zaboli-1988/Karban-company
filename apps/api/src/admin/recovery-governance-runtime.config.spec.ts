@@ -18,6 +18,8 @@ function validEnv() {
     RECOVERY_GOVERNANCE_OFFLINE_ROOT_PUBLIC_KEY_PEM: root.publicKey.export({ type: 'spki', format: 'pem' }).toString(),
     RECOVERY_GOVERNANCE_ROSTER_HISTORY_DATABASE_URL: 'postgresql://history:history-password@history-db:5432/roster?sslmode=verify-full',
     RECOVERY_GOVERNANCE_ANCHOR_DATABASE_URL: 'postgresql://anchor:anchor-password@anchor-db:5432/anchor?sslmode=verify-full',
+    RECOVERY_GOVERNANCE_ROOT_TRANSITION_DATABASE_URL: 'postgresql://root:root-password@root-db:5432/root?sslmode=verify-full',
+    RECOVERY_GOVERNANCE_ROOT_TRANSITION_EXPECTED_GENERATION: '0', RECOVERY_GOVERNANCE_ROOT_TRANSITION_EXPECTED_HEAD_HASH: '0'.repeat(64),
     RECOVERY_GOVERNANCE_ROSTER_TERMINAL_ANCHOR_JSON: JSON.stringify(anchor),
     RECOVERY_ANCHOR_TRUST_EXPECTED_GENERATION: '0', RECOVERY_ANCHOR_TRUST_EXPECTED_HEAD_HASH: '0'.repeat(64),
     RECOVERY_ANCHOR_TRUST_MINIMUM_APPROVALS: '2' };
@@ -61,6 +63,12 @@ describe('recovery governance runtime configuration', () => {
     const shared = validEnv();
     shared.RECOVERY_GOVERNANCE_ANCHOR_DATABASE_URL = shared.RECOVERY_GOVERNANCE_ROSTER_HISTORY_DATABASE_URL;
     expect(() => parseRecoveryGovernanceRuntimeConfig(shared as NodeJS.ProcessEnv)).toThrow('must use distinct PostgreSQL endpoints');
+    const sharedRoot = validEnv();
+    sharedRoot.RECOVERY_GOVERNANCE_ROOT_TRANSITION_DATABASE_URL = sharedRoot.RECOVERY_GOVERNANCE_ANCHOR_DATABASE_URL;
+    expect(() => parseRecoveryGovernanceRuntimeConfig(sharedRoot as NodeJS.ProcessEnv)).toThrow('must use distinct PostgreSQL endpoints');
+    const sharedServer = validEnv();
+    sharedServer.RECOVERY_GOVERNANCE_ROOT_TRANSITION_DATABASE_URL = 'postgresql://root:password@anchor-db:5432/different_db?sslmode=verify-full';
+    expect(() => parseRecoveryGovernanceRuntimeConfig(sharedServer as NodeJS.ProcessEnv)).toThrow('must use distinct PostgreSQL endpoints');
     const tampered = validEnv();
     const anchor = JSON.parse(tampered.RECOVERY_GOVERNANCE_ROSTER_TERMINAL_ANCHOR_JSON) as SignedRecoveryGovernanceRosterTerminalAnchor;
     anchor.bundleHash = 'b'.repeat(64);
@@ -68,11 +76,25 @@ describe('recovery governance runtime configuration', () => {
     expect(() => parseRecoveryGovernanceRuntimeConfig(tampered as NodeJS.ProcessEnv)).toThrow('signature or structure is invalid');
   });
 
+  it('defers rotated-root roster-anchor verification until the persisted root chain is loaded', () => {
+    const rotated = validEnv();
+    rotated.RECOVERY_GOVERNANCE_ROOT_TRANSITION_EXPECTED_GENERATION = '1';
+    rotated.RECOVERY_GOVERNANCE_ROOT_TRANSITION_EXPECTED_HEAD_HASH = 'c'.repeat(64);
+    const anchor = JSON.parse(rotated.RECOVERY_GOVERNANCE_ROSTER_TERMINAL_ANCHOR_JSON) as SignedRecoveryGovernanceRosterTerminalAnchor;
+    anchor.rootKeyId = 'rotated-root-1';
+    rotated.RECOVERY_GOVERNANCE_ROSTER_TERMINAL_ANCHOR_JSON = JSON.stringify(anchor);
+    const config = parseRecoveryGovernanceRuntimeConfig(rotated as NodeJS.ProcessEnv);
+    expect(config.enabled).toBe(true);
+  });
+
   it('requires TLS certificate verification and rejects malformed external trust heads', () => {
     const noTls = validEnv();
     noTls.NODE_ENV = 'production';
     noTls.RECOVERY_GOVERNANCE_ANCHOR_DATABASE_URL = 'postgresql://anchor:anchor-password@anchor-db:5432/anchor';
     expect(() => parseRecoveryGovernanceRuntimeConfig(noTls as NodeJS.ProcessEnv)).toThrow('must set sslmode=verify-full');
+    const badRootHead = validEnv();
+    badRootHead.RECOVERY_GOVERNANCE_ROOT_TRANSITION_EXPECTED_HEAD_HASH = 'not-a-hash';
+    expect(() => parseRecoveryGovernanceRuntimeConfig(badRootHead as NodeJS.ProcessEnv)).toThrow('root-transition external high-water anchor is invalid');
     const badHead = validEnv();
     badHead.RECOVERY_ANCHOR_TRUST_EXPECTED_HEAD_HASH = 'not-a-hash';
     expect(() => parseRecoveryGovernanceRuntimeConfig(badHead as NodeJS.ProcessEnv)).toThrow('external head or approval quorum configuration is invalid');
