@@ -3,6 +3,8 @@ import type { RecoveryAuthorityContract } from './deletion-governance-recovery-a
 import { verifyRecoveryGovernanceRosterTerminalAnchor, type SignedRecoveryGovernanceRosterTerminalAnchor } from './deletion-governance-recovery-governance-roster-history-postgres.js';
 
 const HASH = /^[a-f0-9]{64}$/;
+const KEY_ID = /^[a-zA-Z0-9._:-]{1,128}$/;
+const ZERO = '0'.repeat(64);
 const DISABLED = { enabled: false as const };
 
 export interface RecoveryGovernanceRuntimeConfig {
@@ -12,6 +14,9 @@ export interface RecoveryGovernanceRuntimeConfig {
   pinnedRootPublicKeyPem: string;
   historyDatabaseUrl: string;
   anchorDatabaseUrl: string;
+  rootTransitionDatabaseUrl: string;
+  expectedRootTransitionGeneration: number;
+  expectedRootTransitionHash: string;
   expectedTerminalAnchor: SignedRecoveryGovernanceRosterTerminalAnchor;
   expectedTrustGeneration: number;
   expectedTrustHeadHash: string;
@@ -66,18 +71,32 @@ export function parseRecoveryGovernanceRuntimeConfig(env: NodeJS.ProcessEnv): Pa
     'RECOVERY_GOVERNANCE_ROSTER_HISTORY_DATABASE_URL', env.NODE_ENV === 'production');
   const anchorUrl = postgresUrl(required(env, 'RECOVERY_GOVERNANCE_ANCHOR_DATABASE_URL'),
     'RECOVERY_GOVERNANCE_ANCHOR_DATABASE_URL', env.NODE_ENV === 'production');
-  if (historyUrl.hostname.toLowerCase() === anchorUrl.hostname.toLowerCase()
-    && (historyUrl.port || '5432') === (anchorUrl.port || '5432'))
-    throw new Error('Recovery roster history and independent anchor must use distinct PostgreSQL endpoints.');
+  const rootTransitionUrl = postgresUrl(required(env, 'RECOVERY_GOVERNANCE_ROOT_TRANSITION_DATABASE_URL'),
+    'RECOVERY_GOVERNANCE_ROOT_TRANSITION_DATABASE_URL', env.NODE_ENV === 'production');
+  const endpoints = [historyUrl, anchorUrl, rootTransitionUrl].map((url) =>
+    `${url.hostname.toLowerCase()}:${url.port || '5432'}`);
+  if (new Set(endpoints).size !== endpoints.length)
+    throw new Error('Recovery roster history, anchor and root-transition stores must use distinct PostgreSQL endpoints.');
+  const expectedRootTransitionGeneration = Number(required(env, 'RECOVERY_GOVERNANCE_ROOT_TRANSITION_EXPECTED_GENERATION'));
+  const expectedRootTransitionHash = required(env, 'RECOVERY_GOVERNANCE_ROOT_TRANSITION_EXPECTED_HEAD_HASH');
+  if (!Number.isSafeInteger(expectedRootTransitionGeneration) || expectedRootTransitionGeneration < 0
+    || !HASH.test(expectedRootTransitionHash)
+    || (expectedRootTransitionGeneration === 0 && expectedRootTransitionHash !== ZERO)
+    || (expectedRootTransitionGeneration > 0 && expectedRootTransitionHash === ZERO))
+    throw new Error('Recovery root-transition external high-water anchor is invalid.');
   const expectedTerminalAnchor = parseJson<SignedRecoveryGovernanceRosterTerminalAnchor>(
     required(env, 'RECOVERY_GOVERNANCE_ROSTER_TERMINAL_ANCHOR_JSON'), 'RECOVERY_GOVERNANCE_ROSTER_TERMINAL_ANCHOR_JSON');
-  if (expectedTerminalAnchor?.authorityId !== authority.authorityId
-    || expectedTerminalAnchor.rootKeyId !== pinnedRootKeyId || expectedTerminalAnchor.version !== 1)
-    throw new Error('RECOVERY_GOVERNANCE_ROSTER_TERMINAL_ANCHOR_JSON does not match the configured authority and root.');
-  const anchorDecision = verifyRecoveryGovernanceRosterTerminalAnchor({ anchor: expectedTerminalAnchor, authority,
-    pinnedRootKeyId, pinnedRootPublicKeyPem, now: new Date().toISOString() });
-  if (anchorDecision.status !== 'VERIFIED')
-    throw new Error(`RECOVERY_GOVERNANCE_ROSTER_TERMINAL_ANCHOR_JSON signature or structure is invalid: ${anchorDecision.errors.join(',')}`);
+  if (expectedTerminalAnchor?.authorityId !== authority.authorityId || expectedTerminalAnchor.version !== 1
+    || !KEY_ID.test(expectedTerminalAnchor.rootKeyId))
+    throw new Error('RECOVERY_GOVERNANCE_ROSTER_TERMINAL_ANCHOR_JSON does not match the configured authority or root-key identifier format.');
+  if (expectedRootTransitionGeneration === 0) {
+    const anchorDecision = verifyRecoveryGovernanceRosterTerminalAnchor({ anchor: expectedTerminalAnchor, authority,
+      pinnedRootKeyId, pinnedRootPublicKeyPem, now: new Date().toISOString() });
+    if (anchorDecision.status !== 'VERIFIED')
+      throw new Error(`RECOVERY_GOVERNANCE_ROSTER_TERMINAL_ANCHOR_JSON signature or structure is invalid: ${anchorDecision.errors.join(',')}`);
+    if (expectedTerminalAnchor.rootKeyId !== pinnedRootKeyId)
+      throw new Error('RECOVERY_GOVERNANCE_ROSTER_TERMINAL_ANCHOR_JSON root does not match the genesis root pin.');
+  }
   const expectedTrustGeneration = Number(required(env, 'RECOVERY_ANCHOR_TRUST_EXPECTED_GENERATION'));
   const expectedTrustHeadHash = required(env, 'RECOVERY_ANCHOR_TRUST_EXPECTED_HEAD_HASH');
   const minimumApprovals = Number(required(env, 'RECOVERY_ANCHOR_TRUST_MINIMUM_APPROVALS'));
@@ -85,6 +104,7 @@ export function parseRecoveryGovernanceRuntimeConfig(env: NodeJS.ProcessEnv): Pa
     || !Number.isSafeInteger(minimumApprovals) || minimumApprovals < 2 || minimumApprovals > 16)
     throw new Error('Recovery anchor trust external head or approval quorum configuration is invalid.');
   return { enabled: true, authority, pinnedRootKeyId, pinnedRootPublicKeyPem, historyDatabaseUrl: historyUrl.toString(),
-    anchorDatabaseUrl: anchorUrl.toString(), expectedTerminalAnchor, expectedTrustGeneration,
+    anchorDatabaseUrl: anchorUrl.toString(), rootTransitionDatabaseUrl: rootTransitionUrl.toString(),
+    expectedRootTransitionGeneration, expectedRootTransitionHash, expectedTerminalAnchor, expectedTrustGeneration,
     expectedTrustHeadHash, minimumApprovals };
 }
