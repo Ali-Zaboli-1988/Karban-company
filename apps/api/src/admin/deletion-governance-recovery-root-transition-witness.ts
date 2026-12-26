@@ -89,7 +89,13 @@ export function signableRecoveryRootTransitionWitnessStatement(statement: Recove
 }
 
 function canonicalAttestations(attestations: RecoveryRootTransitionWitnessAttestation[]): RecoveryRootTransitionWitnessAttestation[] {
-  return [...attestations].sort((a, b) => a.witnessId.localeCompare(b.witnessId));
+  return [...attestations]
+    .map((attestation) => ({
+      witnessId: attestation.witnessId,
+      keyId: attestation.keyId,
+      signatureBase64: attestation.signatureBase64,
+    }))
+    .sort((a, b) => a.witnessId.localeCompare(b.witnessId));
 }
 
 export function hashRecoveryRootTransitionWitnessCheckpoint(
