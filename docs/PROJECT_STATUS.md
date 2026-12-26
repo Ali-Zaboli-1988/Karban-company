@@ -48,15 +48,8 @@
 
 - Added deterministic, domain-separated canonical JSON and a SHA-256 approval hash bound to approval ID, deletion request ID, subject, request version/digest, hold code, status and threshold.
 - Added Ed25519 signature verification requiring at least two approvals from distinct users, authorities and permitted roles. Each signature bind
-[... 12948 bytes omitted ...]
-ITNESS_LIFECYCLE_TEST_DATABASE_URL` and `KARBAN_WITNESS_LIFECYCLE_TEST_DATABASE_NAME`; no live DB was available, so they remain gated.
-- No migration execution, role grants, runtime wiring, or deployment. Governance inputs and signer trust roots remain caller-supplied; durable trusted-registry retrieval, KMS/HSM custody, backup/restore and failover validation remain outside this stage.
-- Verification: focused ledger adapter suite 7 passed; full API suite 72 files passed and 4 skipped (521 passed, 13 skipped); lint zero warnings/errors across 216 files; Nest API build and diff check passed. PostgreSQL integration suite has 2 gated skips because no dedicated `_test` database endpoint/credentials were configured.
-## Stage 222 — Witness Ledger Recovery & Historical Registry Reconstruction
-
-- Added `reconstructRecoveryWitnessRegistryFromLedger`: read-only full-chain validation from a caller-supplied trusted genesis Registry snapshot and domain-separated genesis digest. Validates row/payload agreement, authority, contiguous generations, zero-parent genesis, predecessor links, unique IDs/generations/hashes and recomputed event hashes.
-- Replays the entire bounded history through Stage 220's Ed25519 governance verifier to reconstruct the Registry only after quorum, signer trust, transition, timestamp, allowlist and key-uniqueness checks pass.
-- Compares terminal generation/event ID/hash with an independently supplied head anchor; reports missing/behind/ahead/fork/hash/identity and malformed-history conditions distinctly.
+[... 1401 bytes omitted ...]
+terminal generation/event ID/hash with an independently supplied head anchor; reports missing/behind/ahead/fork/hash/identity and malformed-history conditions distinctly.
 - Added `readAndReconstructRecoveryWitnessLedger`: bounded 257-row PostgreSQL snapshot read in a `REPEATABLE READ READ ONLY` transaction, with database head projection checked against the independent anchor.
 - Emits deterministic domain-separated audit event ID and record hash. Automatic mutation, replay, deletion and release remain disabled.
 - The genesis snapshot/hash, governance trust roots and independent anchor remain caller-supplied. Reconstruction is bounded to 256 events, is not runtime-wired, and no live DB, migration, role grant or deployment is performed.
@@ -154,3 +147,11 @@ ITNESS_LIFECYCLE_TEST_DATABASE_URL` and `KARBAN_WITNESS_LIFECYCLE_TEST_DATABASE_
 - Added deterministic envelope/nested-anchor hashes and seven focused tests. The verifier is read-only and does not advance either database head or authorize mutation, deletion or release.
 - Verification: focused suite 7 passed; full API suite 85 files passed / 5 skipped (632 passed / 16 skipped); API lint zero warnings/errors across 243 files; Nest API build and diff check passed.
 - This is a verification primitive only. The expected generation/parent hash still comes from an independently protected source; no durable high-water state, external anchor service, scheduled/runtime refresh, KMS/HSM, publisher/offline-root key rotation protocol, migration, production DB operation, role grant or deployment was implemented. Runtime remains disabled by default.
+
+## Stage 234 — Cross-Signed Recovery Governance Root-Key Rotation
+
+- Added a pure Ed25519 root transition certificate binding authority, contiguous generation, predecessor hash, old/new root key IDs and SPKI fingerprints, new public key, issuance/cut-over/expiry times and both signatures.
+- Requires the currently pinned old root to cross-sign the complete transition and the new root to prove possession with a separate domain-separated signature. Verifier enforces exact next generation/parent hash, authority and key pins, fingerprints, Ed25519 key type, signature validity and bounded transition lifetime.
+- Successful decisions return the new root pin and old-root retirement metadata (`validUntil` at cut-over), preserving the information needed to verify pre-cut-over historical artifacts without authorizing the retired key for new operations.
+- Focused Stage 234 suite: 7 passed; API lint: zero warnings/errors across 245 files.
+- This is a pure verifier, not a durable rotation service. Expected generation/parent hash must come from an independently protected high-water source; historical transition chain persistence and time-based artifact verification remain external. No emergency compromise procedure, runtime rotation endpoint, migration, production DB operation, role grant, KMS/HSM integration or deployment. Runtime remains disabled by default.
