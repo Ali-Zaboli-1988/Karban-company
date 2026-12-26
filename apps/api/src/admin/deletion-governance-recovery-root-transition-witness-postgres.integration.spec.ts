@@ -22,7 +22,10 @@ const NOW = '2026-12-26T12:00:00.000Z';
 let pool: Pool | undefined;
 let primaryPool: Pool | undefined;
 
-function fixture() {
+function fixture(
+  rootTransitionGeneration = 0,
+  rootTransitionHash = RECOVERY_ROOT_TRANSITION_WITNESS_GENESIS_HASH,
+) {
   const authorityId = `stage239-${randomBytes(8).toString('hex')}`;
   const nonce = randomBytes(32).toString('hex');
   const witnessKeys = [
@@ -46,10 +49,10 @@ function fixture() {
     authorityId,
     witnessGeneration: 1,
     previousWitnessHash: RECOVERY_ROOT_TRANSITION_WITNESS_GENESIS_HASH,
-    rootTransitionGeneration: 0,
-    rootTransitionHash: RECOVERY_ROOT_TRANSITION_WITNESS_GENESIS_HASH,
+    rootTransitionGeneration,
+    rootTransitionHash,
     challengeNonce: nonce,
-    issuedAt: '2026-12-26T11:59:00.000Z',
+    issuedAt: '2026-12-26T12:00:00.000Z',
     expiresAt: '2026-12-26T12:04:00.000Z',
   };
   const attestations = witnessKeys.map((pair, index) =>
@@ -77,27 +80,44 @@ function appendInput(input: ReturnType<typeof fixture>) {
     authorityId: input.authorityId,
     expectedWitnessGeneration: 0,
     expectedPreviousWitnessHash: RECOVERY_ROOT_TRANSITION_WITNESS_GENESIS_HASH,
-    expectedRootTransitionGeneration: 0,
-    expectedRootTransitionHash: RECOVERY_ROOT_TRANSITION_WITNESS_GENESIS_HASH,
+    expectedRootTransitionGeneration: input.checkpoint.rootTransitionGeneration,
+    expectedRootTransitionHash: input.checkpoint.rootTransitionHash,
     checkpoint: input.checkpoint,
     trustedWitnesses: input.trustedWitnesses,
     minimumApprovals: 2,
-    expectedChallengeNonce: input.nonce,
     now: NOW,
   };
 }
 
+async function issueChallenge(
+  store: RecoveryRootTransitionWitnessPostgresStore,
+  input: ReturnType<typeof fixture>,
+  expiresAt = '2026-12-26T12:04:00.000Z',
+) {
+  return store.issueChallenge({
+    authorityId: input.authorityId,
+    expectedWitnessGeneration: 0,
+    expectedPreviousWitnessHash: RECOVERY_ROOT_TRANSITION_WITNESS_GENESIS_HASH,
+    expectedRootTransitionGeneration: input.checkpoint.rootTransitionGeneration,
+    expectedRootTransitionHash: input.checkpoint.rootTransitionHash,
+    challengeNonce: input.nonce,
+    issuedAt: '2026-12-26T12:00:00.000Z',
+    expiresAt,
+    now: NOW,
+  });
+}
+
 describe.skipIf(!enabled)(
-  'independent recovery root-transition witness PostgreSQL store — Stage 239',
+  'independent recovery root-transition witness PostgreSQL store — Stage 241',
   () => {
     beforeAll(async () => {
       if (!databaseUrl || !databaseName || !primaryDatabaseUrl)
         throw new Error(
-          'Stage 239 witness and primary database URLs plus the witness database name are required.',
+          'Stage 241 witness and primary database URLs plus the witness database name are required.',
         );
       if (!/^[a-z0-9_]+_test$/i.test(databaseName))
         throw new Error(
-          'Refusing Stage 239 integration test: database name must end with _test.',
+          'Refusing Stage 241 integration test: database name must end with _test.',
         );
       pool = new Pool({
         connectionString: databaseUrl,
@@ -127,14 +147,14 @@ describe.skipIf(!enabled)(
           `${primary.server_address}:${primary.server_port}`
       )
         throw new Error(
-          'Refusing Stage 239 integration test: witness and application databases must be distinct primary endpoints.',
+          'Refusing Stage 241 integration test: witness and application databases must be distinct primary endpoints.',
         );
       const exists = await pool.query<{ exists: boolean }>(
         `SELECT to_regclass('public.recovery_root_transition_witness_checkpoints') IS NOT NULL AS exists`,
       );
       if (exists.rows[0]?.exists)
         throw new Error(
-          'Refusing Stage 239 integration test: migration 0006 already exists; use a fresh isolated database.',
+          'Refusing Stage 241 integration test: migration 0006 already exists; use a fresh isolated database.',
         );
       const migration = readFileSync(
         new URL(
@@ -144,6 +164,14 @@ describe.skipIf(!enabled)(
         'utf8',
       );
       await pool.query(migration);
+      const challengeMigration = readFileSync(
+        new URL(
+          '../../../../database/recovery-anchor-store/migrations/0007_single_use_root_transition_witness_challenges.sql',
+          import.meta.url,
+        ),
+        'utf8',
+      );
+      await pool.query(challengeMigration);
     }, 30_000);
     afterAll(async () => {
       await Promise.all([pool?.end(), primaryPool?.end()]);
@@ -151,13 +179,9 @@ describe.skipIf(!enabled)(
 
     it('persists a quorum-approved checkpoint and survives pool recreation', async () => {
       const input = fixture();
-      expect(
-        (
-          await new RecoveryRootTransitionWitnessPostgresStore(pool!).append(
-            appendInput(input),
-          )
-        ).status,
-      ).toBe('ADVANCED');
+      const store = new RecoveryRootTransitionWitnessPostgresStore(pool!);
+      await issueChallenge(store, input);
+      expect((await store.append(appendInput(input))).status).toBe('ADVANCED');
       await pool!.end();
       pool = new Pool({
         connectionString: databaseUrl!,
@@ -174,11 +198,28 @@ describe.skipIf(!enabled)(
         rootTransitionGeneration: 0,
         rootTransitionHash: RECOVERY_ROOT_TRANSITION_WITNESS_GENESIS_HASH,
       });
+      const duplicateConsume = await pool!.query<{ consumed: boolean }>(
+        `SELECT consume_recovery_root_transition_witness_challenge(
+          $1, 1, $2, 0, $3, $4, $5, $6::timestamptz, $7::timestamptz, $8::timestamptz
+        ) AS consumed`,
+        [
+          input.authorityId,
+          RECOVERY_ROOT_TRANSITION_WITNESS_GENESIS_HASH,
+          RECOVERY_ROOT_TRANSITION_WITNESS_GENESIS_HASH,
+          input.nonce,
+          input.checkpoint.checkpointHash,
+          input.checkpoint.issuedAt,
+          input.checkpoint.expiresAt,
+          NOW,
+        ],
+      );
+      expect(duplicateConsume.rows[0]?.consumed).toBe(false);
     });
 
     it('supports exact idempotent replay but rejects stale expected-generation CAS', async () => {
       const input = fixture();
       const store = new RecoveryRootTransitionWitnessPostgresStore(pool!);
+      await issueChallenge(store, input);
       expect((await store.append(appendInput(input))).status).toBe('ADVANCED');
       expect((await store.append(appendInput(input))).status).toBe(
         'IDEMPOTENT_REPLAY',
@@ -197,9 +238,64 @@ describe.skipIf(!enabled)(
       await expect(staleAppend).rejects.toThrow();
     });
 
+    it('requires an issued, unexpired, anchor-bound challenge and consumes it exactly once', async () => {
+      const input = fixture();
+      const store = new RecoveryRootTransitionWitnessPostgresStore(pool!);
+      await expect(store.append(appendInput(input))).rejects.toThrow();
+      await issueChallenge(store, input, '2026-12-26T12:01:00.000Z');
+      await expect(
+        store.append({
+          ...appendInput(input),
+          now: '2026-12-26T12:02:00.000Z',
+        }),
+      ).rejects.toThrow(/challenge/);
+      const row = await pool!.query<{ consumed_at: Date | null }>(
+        'SELECT consumed_at FROM recovery_root_transition_witness_challenges WHERE authority_id = $1 AND challenge_nonce = $2',
+        [input.authorityId, input.nonce],
+      );
+      expect(row.rows[0]?.consumed_at).toBeNull();
+    });
+
+    it('requires the signed checkpoint validity window to match the persisted challenge exactly', async () => {
+      const input = fixture();
+      const store = new RecoveryRootTransitionWitnessPostgresStore(pool!);
+      await issueChallenge(store, input, '2026-12-26T12:03:00.000Z');
+      await expect(store.append(appendInput(input))).rejects.toThrow(
+        /challenge/,
+      );
+    });
+
+    it('allows a new witness checkpoint to pin a later verified root-transition head without rolling back', async () => {
+      const nextRootHash = 'd'.repeat(64);
+      const input = fixture(1, nextRootHash);
+      const store = new RecoveryRootTransitionWitnessPostgresStore(pool!);
+      await issueChallenge(store, input);
+      expect((await store.append(appendInput(input))).status).toBe('ADVANCED');
+      await expect(store.loadHead(input.authorityId)).resolves.toMatchObject({
+        generation: 1,
+        rootTransitionGeneration: 1,
+        rootTransitionHash: nextRootHash,
+      });
+      await expect(
+        store.issueChallenge({
+          authorityId: input.authorityId,
+          expectedWitnessGeneration: 1,
+          expectedPreviousWitnessHash: input.checkpoint.checkpointHash,
+          expectedRootTransitionGeneration: 0,
+          expectedRootTransitionHash:
+            RECOVERY_ROOT_TRANSITION_WITNESS_GENESIS_HASH,
+          challengeNonce: randomBytes(32).toString('hex'),
+          issuedAt: NOW,
+          expiresAt: '2026-12-26T12:04:00.000Z',
+          now: NOW,
+        }),
+      ).rejects.toThrow(/challenge_external_anchor_mismatch/);
+    });
+
     it('rejects tampered quorum data and enforces append-only checkpoint rows', async () => {
       const input = fixture();
       const store = new RecoveryRootTransitionWitnessPostgresStore(pool!);
+      await issueChallenge(store, input);
       const forged = {
         ...input,
         checkpoint: {
@@ -223,6 +319,21 @@ describe.skipIf(!enabled)(
           [input.authorityId],
         ),
       ).rejects.toThrow(/append-only/);
+      await expect(
+        pool!.query(
+          'DELETE FROM recovery_root_transition_witness_challenges WHERE authority_id = $1',
+          [input.authorityId],
+        ),
+      ).rejects.toThrow(/cannot be deleted/);
+      await expect(
+        pool!.query(
+          "UPDATE recovery_root_transition_witness_challenges SET expires_at = expires_at + interval '1 minute' WHERE authority_id = $1",
+          [input.authorityId],
+        ),
+      ).rejects.toThrow(/immutable consume transition/);
+      await expect(
+        pool!.query('TRUNCATE recovery_root_transition_witness_challenges'),
+      ).rejects.toThrow(/cannot be truncated/);
     });
   },
 );
