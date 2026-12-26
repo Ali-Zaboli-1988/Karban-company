@@ -152,3 +152,11 @@ ient transaction, transaction-local `synchronous_commit=remote_apply`, authorita
 - Added Stage 225 integration entry point that derives anchor verification keys from the quorum-verified trust registry rather than accepting ad-hoc keys. Historical verification keys are separated from active keys permitted for new anchor issuance.
 - No live DB, migration, role grant, KMS/HSM, runtime wiring or deployment. The writer is not runtime-wired. Trust governance signer roots and external high-water anchor remain caller-provisioned; DB reader/writer tests use mocks.
 - Verification: trust-registry suite 18 passed; Stage 225 integration suite 12 passed; full API suite 78 files passed, 4 skipped (593 passed, 13 skipped); lint zero warnings/errors across 228 files; Nest API build and diff check passed.
+
+## Stage 227 — Offline-Root-Signed Governance Signer Trust Bundle
+
+- Added a pure fail-closed verifier for an authority-scoped Ed25519 governance signer bundle signed by a separately pinned offline root. The canonical signature binds the authority, epoch, previous bundle hash, issuance/expiry, root key ID, signer identities, public keys, statuses and validity intervals.
+- Requires an externally protected expected epoch and parent hash, limits bundle lifetime to 24 hours, enforces bounded clock skew, at least two active signers, authority allowlisting, unique identities/public keys and Ed25519 keys. Active signers are returned separately from retired/revoked historical keys.
+- Focused Stage 227 tests: 7 passed.
+- This is a verification primitive only. It does not yet replace Stage 226 caller-supplied governance signer configuration or persist/synchronize bundles. A follow-up compatibility stage must bind per-event signer-roster epochs or signed historical trust proofs before retired keys can verify old approvals without being authorized for new ones.
+- Offline root custody, independently protected epoch/hash, KMS/HSM, durable bundle store, runtime wiring, live database, migration, role grants and deployment remain unimplemented.
