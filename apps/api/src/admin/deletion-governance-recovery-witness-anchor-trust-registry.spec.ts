@@ -14,6 +14,8 @@ const authority: RecoveryAuthorityContract = { authorityId: 'anchor-trust-stage-
 const pairs = [generateKeyPairSync('ed25519'), generateKeyPairSync('ed25519'), generateKeyPairSync('ed25519')];
 const governanceSigners: RecoveryAnchorTrustGovernanceSigner[] = pairs.map((pair, index) => ({ keyId: `gov-${String.fromCharCode(97 + index)}`,
   publicKeyPem: pair.publicKey.export({ type: 'spki', format: 'pem' }).toString(), active: true }));
+const rosterHistoryProvider = { loadVerifiedRosterHistory: async () => ({ status: 'VERIFIED' as const, errors: [],
+  resolveSignersForEvent: () => undefined }) };
 const anchorA = generateKeyPairSync('ed25519'); const anchorB = generateKeyPairSync('ed25519');
 const pem = (pair: ReturnType<typeof generateKeyPairSync>) => pair.publicKey.export({ type: 'spki', format: 'pem' }).toString();
 function event(action: RecoveryAnchorTrustEvent['action'], keyId: string, generation: number, previousEventHash: string,
@@ -91,20 +93,20 @@ describe('independent anchor trust registry — Stage 226', () => {
     expect(evaluate([], '0'.repeat(64)).status).toBe('VERIFIED');
   });
   it('rejects a governance quorum with duplicate signing keys', () => {
-    const c = chain([registerA]); c.events[0].approvals = [c.events[0].approvals[0],
-      { ...c.events[0].approvals[0], signerKeyId: 'gov-c' }];
-    const duplicateGovernance = [...governanceSigners.slice(0, 2), { ...governanceSigners[2], publicKeyPem: governanceSigners[0].publicKeyPem }];
-    const result = evaluateRecoveryAnchorTrustRegistry({ authority, events: c.events, governanceSigners: duplicateGovernance,
-      minimumApprovals: 2, expectedGeneration: 1, expectedHeadHash: hashRecoveryAnchorTrustEvent(c.events[0]), now: '2026-12-26T00:00:00.000Z' });
-    expect(result.status).toBe('REJECTED');
-  });
-  it('validates historical signatures against the key active interval, not current key status', () => {
-    const c = chain([registerA, ['REVOKE', 'anchor-a', '2026-12-22T00:00:00.000Z', null, null, null]]);
-    c.events[1].previousKeyFingerprint = awaitFingerprint(pem(anchorA)); resignChain(c.events);
-    const result = evaluate(c.events, hashRecoveryAnchorTrustEvent(c.events[1]));
-    expect(result.status).toBe('VERIFIED');
-    expect(isRecoveryAnchorKeyValidAt(result.registry!, 'anchor-a', '2026-12-21T12:00:00.000Z')).toBe(true);
-    expect(isRecoveryAnchorKeyValidAt(result.registry!, 'anchor-a', '2026-12-23T00:00:00.000Z')).toBe(false);
+    const c = cha׽<o+^����םe access when the mandatory durable roster provider rejects', async () => {
+    const c = chain([registerA]); const connect = vi.fn();
+    const unavailableProvider = { loadVerifiedRosterHistory: async () => ({ status: 'REJECTED' as const,
+      errors: ['external_roster_anchor_missing'], resolveSignersForEvent: () => undefined }) };
+    const pool = { connect } as unknown as Pool;
+    const reader = new RecoveryAnchorTrustPostgresReader({ pool, authority, governanceSigners,
+      rosterHistoryProvider: unavailableProvider, minimumApprovals: 2, expectedGeneration: 0,
+      expectedHeadHash: '0'.repeat(64), now: '2026-12-26T00:00:00.000Z' });
+    await expect(reader.loadAndVerify()).rejects.toThrow('roster_history_unavailable');
+    const writer = new RecoveryAnchorTrustPostgresWriter({ pool, governanceSigners,
+      rosterHistoryProvider: unavailableProvider, minimumApprovals: 2, now: '2026-12-26T00:00:00.000Z' });
+    await expect(writer.append({ authority, events: c.events, expectedGeneration: 0,
+      expectedHeadHash: '0'.repeat(64) })).rejects.toThrow('roster_history_unavailable');
+    expect(connect).not.toHaveBeenCalled();
   });
 
   it('persists a fully verified batch through the append-only CAS function with synchronous durability', async () => {
@@ -120,7 +122,7 @@ describe('independent anchor trust registry — Stage 226', () => {
       return { rows: [] };
     }), release };
     const writer = new RecoveryAnchorTrustPostgresWriter({ pool: { connect: async () => client } as unknown as Pool,
-      governanceSigners, minimumApprovals: 2, now: '2026-12-26T00:00:00.000Z' });
+      governanceSigners, rosterHistoryProvider, minimumApprovals: 2, now: '2026-12-26T00:00:00.000Z' });
     await expect(writer.append({ authority, events: c.events, expectedGeneration: 0, expectedHeadHash: '0'.repeat(64) })).resolves.toBe('ADVANCED');
     expect(queries).toContain("SET LOCAL synchronous_commit = 'remote_apply'");
     expect(queries.some((sql) => sql.includes('append_recovery_anchor_trust_event'))).toBe(true);
@@ -142,7 +144,7 @@ describe('independent anchor trust registry — Stage 226', () => {
       return { rows: [] };
     }), release };
     const writer = new RecoveryAnchorTrustPostgresWriter({ pool: { connect: async () => client } as unknown as Pool,
-      governanceSigners, minimumApprovals: 2, now: '2026-12-26T00:00:00.000Z' });
+      governanceSigners, rosterHistoryProvider, minimumApprovals: 2, now: '2026-12-26T00:00:00.000Z' });
     await expect(writer.append({ authority, events: c.events, expectedGeneration: 1, expectedHeadHash: firstHash })).resolves.toBe('ADVANCED');
     expect(queries.filter((sql) => sql.includes('append_recovery_anchor_trust_event'))).toHaveLength(1);
     expect(release).toHaveBeenCalledWith(false);
@@ -159,7 +161,7 @@ describe('independent anchor trust registry — Stage 226', () => {
       return { rows: [] };
     }), release };
     const writer = new RecoveryAnchorTrustPostgresWriter({ pool: { connect: async () => client } as unknown as Pool,
-      governanceSigners, minimumApprovals: 2, now: '2026-12-26T00:00:00.000Z' });
+      governanceSigners, rosterHistoryProvider, minimumApprovals: 2, now: '2026-12-26T00:00:00.000Z' });
     await expect(writer.append({ authority, events: c.events, expectedGeneration: 0, expectedHeadHash: '0'.repeat(64) }))
       .resolves.toBe('IDEMPOTENT_REPLAY');
     expect(release).toHaveBeenCalledWith(false);
@@ -176,7 +178,7 @@ describe('independent anchor trust registry — Stage 226', () => {
       return { rows: [] };
     }), release };
     const writer = new RecoveryAnchorTrustPostgresWriter({ pool: { connect: async () => client } as unknown as Pool,
-      governanceSigners, minimumApprovals: 2, now: '2026-12-26T00:00:00.000Z' });
+      governanceSigners, rosterHistoryProvider, minimumApprovals: 2, now: '2026-12-26T00:00:00.000Z' });
     await expect(writer.reconcileAmbiguousCommit({ authority, events: c.events, expectedGeneration: 0,
       expectedHeadHash: '0'.repeat(64) })).resolves.toBe('APPLIED');
     expect(release).toHaveBeenCalledWith(false);
@@ -193,7 +195,7 @@ describe('independent anchor trust registry — Stage 226', () => {
       }), release };
     } };
     const writer = new RecoveryAnchorTrustPostgresWriter({ pool: pool as unknown as Pool,
-      governanceSigners, minimumApprovals: 2, now: '2026-12-26T00:00:00.000Z' });
+      governanceSigners, rosterHistoryProvider, minimumApprovals: 2, now: '2026-12-26T00:00:00.000Z' });
     await expect(writer.reconcileAmbiguousCommit({ authority, events: c.events, expectedGeneration: 0,
       expectedHeadHash: '0'.repeat(64) })).resolves.toBe('NOT_APPLIED');
     expect(connection).toBe(2); expect(releases[0]).toHaveBeenCalledWith(false); expect(releases[1]).toHaveBeenCalledWith(false);
@@ -209,7 +211,7 @@ describe('independent anchor trust registry — Stage 226', () => {
       return { rows: [] };
     }), release };
     const writer = new RecoveryAnchorTrustPostgresWriter({ pool: { connect: async () => client } as unknown as Pool,
-      governanceSigners, minimumApprovals: 2, now: '2026-12-26T00:00:00.000Z' });
+      governanceSigners, rosterHistoryProvider, minimumApprovals: 2, now: '2026-12-26T00:00:00.000Z' });
     await expect(writer.append({ authority, events: c.events, expectedGeneration: 0, expectedHeadHash: '0'.repeat(64) }))
       .rejects.toThrow('synchronous_standby_unavailable');
     expect(queries).toContain('ROLLBACK'); expect(release).toHaveBeenCalledWith(false);
@@ -228,7 +230,7 @@ describe('independent anchor trust registry — Stage 226', () => {
       return { rows: [] };
     }), release };
     const writer = new RecoveryAnchorTrustPostgresWriter({ pool: { connect: async () => client } as unknown as Pool,
-      governanceSigners, minimumApprovals: 2, now: '2026-12-26T00:00:00.000Z' });
+      governanceSigners, rosterHistoryProvider, minimumApprovals: 2, now: '2026-12-26T00:00:00.000Z' });
     await expect(writer.append({ authority, events: c.events, expectedGeneration: 0, expectedHeadHash: '0'.repeat(64) }))
       .rejects.toBeInstanceOf(RecoveryAnchorTrustCommitOutcomeUnknownError);
     expect(queries).not.toContain('ROLLBACK'); expect(release).toHaveBeenCalledWith(true);
@@ -247,7 +249,7 @@ describe('independent anchor trust registry — Stage 226', () => {
       return { rows: [] };
     }), release };
     const reader = new RecoveryAnchorTrustPostgresReader({ pool: { connect: async () => client } as unknown as Pool,
-      authority, governanceSigners, minimumApprovals: 2, expectedGeneration: 1,
+      authority, governanceSigners, rosterHistoryProvider, minimumApprovals: 2, expectedGeneration: 1,
       expectedHeadHash: hashRecoveryAnchorTrustEvent(row), now: '2026-12-26T00:00:00.000Z' });
     const result = await reader.loadAndVerify();
     expect(result.status).toBe('VERIFIED'); expect(result.activeSigners[0].keyId).toBe('anchor-a');
@@ -269,7 +271,7 @@ describe('independent anchor trust registry — Stage 226', () => {
       return { rows: [] };
     }), release };
     const reader = new RecoveryAnchorTrustPostgresReader({ pool: { connect: async () => client } as unknown as Pool,
-      authority, governanceSigners, minimumApprovals: 2, expectedGeneration: 0,
+      authority, governanceSigners, rosterHistoryProvider, minimumApprovals: 2, expectedGeneration: 0,
       expectedHeadHash: '0'.repeat(64), now: '2026-12-26T00:00:00.000Z' });
     await expect(reader.loadAndVerify()).rejects.toThrow('external_head_mismatch');
     expect(queries).toContain('ROLLBACK'); expect(release).toHaveBeenCalledWith(false);

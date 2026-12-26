@@ -92,83 +92,7 @@ export function evaluateRecoveryAnchorTrustRegistry(input: RecoveryAnchorTrustRe
   let generation = 0; let headHash = ZERO; let previousTime = Number.NEGATIVE_INFINITY;
   for (const event of input.events) {
     try {
-      if (!event || ![1, 2].includes(event.version) || (event.version === 2 && (!Number.isSafeInteger(event.governanceBundleEpoch)
-        || (event.governanceBundleEpoch ?? 0) < 1 || !HASH.test(event.governanceBundleHash ?? ''))) || !UUID.test(event.eventId) || !/^[a-zA-Z0-9._:-]{1,128}$/.test(event.keyId)
-        || (event.nextKeyId !== null && !/^[a-zA-Z0-9._:-]{1,128}$/.test(event.nextKeyId))
-        || event.authorityId !== input.authority.authorityId
-        || !Number.isSafeInteger(event.generation) || event.generation !== generation + 1
-        || event.previousEventHash !== headHash || !Number.isFinite(Date.parse(event.occurredAt))
-        || Date.parse(event.occurredAt) < previousTime || Date.parse(event.occurredAt) > Date.parse(input.now)
-        || !/^[a-z0-9._-]{1,160}$/.test(event.reasonCode) || !Array.isArray(event.approvals)
-        || event.approvals.length < input.minimumApprovals || event.approvals.length > MAX_APPROVALS
-        || seenIds.has(event.eventId)) { errors.push('trust_event_structure_or_chain_invalid'); break; }
-      const unsigned = { ...event, approvals: [] } as RecoveryAnchorTrustEvent;
-      const signed = new Set<string>(); const usedKeys = new Set<string>();
-      const eventSignerRoster = input.governanceSignersForEvent?.(event) ?? (event.version === 1 ? input.governanceSigners : undefined);
-      if (!eventSignerRoster || eventSignerRoster.length < input.minimumApprovals || eventSignerRoster.length > MAX_APPROVALS) {
-        errors.push('trust_event_roster_epoch_unavailable'); break;
-      }
-      for (const approval of event.approvals) {
-        const trusted = eventSignerRoster.find((item) => item.keyId === approval.signerKeyId && item.active);
-        if (!trusted || signed.has(approval.signerKeyId)) { errors.push('trust_event_approval_identity_invalid'); break; }
-        const fingerprint = recoveryWitnessPublicKeyFingerprint(trusted.publicKeyPem);
-        if (usedKeys.has(fingerprint)) { errors.push('trust_event_approval_key_reused'); break; }
-        const signature = Buffer.from(approval.signatureBase64, 'base64');
-        if (signature.length !== 64 || !verify(null, Buffer.from(signableRecoveryAnchorTrustEvent(unsigned)),
-          createPublicKey(trusted.publicKeyPem), signature)) { errors.push('trust_event_approval_signature_invalid'); break; }
-        signed.add(approval.signerKeyId); usedKeys.add(fingerprint);
-      }
-      if (errors.length) break;
-      const eventHash = hashRecoveryAnchorTrustEvent(event);
-      if (!HASH.test(eventHash) || seenHashes.has(eventHash)) { errors.push('trust_event_hash_invalid_or_duplicate'); break; }
-      const current = keys.get(event.keyId);
-      if (event.action === 'REGISTER') {
-        if (current || !event.nextKeyId || event.nextKeyId !== event.keyId || !event.nextPublicKeyPem
-          || event.previousKeyFingerprint !== null || keys.size >= MAX_KEYS) { errors.push('anchor_key_registration_invalid'); break; }
-        const fingerprint = recoveryWitnessPublicKeyFingerprint(event.nextPublicKeyPem);
-        if ([...keys.values()].some((key) => key.fingerprint === fingerprint)) { errors.push('anchor_key_public_key_reused'); break; }
-        keys.set(event.keyId, { keyId: event.keyId, publicKeyPem: event.nextPublicKeyPem, fingerprint,
-          registeredAt: event.occurredAt, status: 'ACTIVE', revokedAt: null, validityIntervals: [{ from: event.occurredAt, until: null }] });
-      } else if (!current || current.status === 'REVOKED') { errors.push('anchor_key_transition_target_invalid'); break; }
-      else if (event.action === 'SUSPEND') {
-        if (current.status !== 'ACTIVE' || event.nextKeyId !== null || event.nextPublicKeyPem !== null
-          || event.previousKeyFingerprint !== current.fingerprint) { errors.push('anchor_key_suspend_invalid'); break; }
-        current.status = 'SUSPENDED'; const interval = current.validityIntervals[current.validityIntervals.length - 1];
-        if (interval.until !== null) { errors.push('anchor_key_interval_invalid'); break; } interval.until = event.occurredAt;
-      } else if (event.action === 'REINSTATE') {
-        if (current.status !== 'SUSPENDED' || event.nextKeyId !== null || event.nextPublicKeyPem !== null
-          || event.previousKeyFingerprint !== current.fingerprint) { errors.push('anchor_key_reinstate_invalid'); break; }
-        current.status = 'ACTIVE'; current.validityIntervals.push({ from: event.occurredAt, until: null });
-      } else if (event.action === 'ROTATE') {
-        if (current.status !== 'ACTIVE' || !event.nextKeyId || !event.nextPublicKeyPem || event.nextKeyId === event.keyId
-          || event.previousKeyFingerprint !== current.fingerprint || keys.has(event.nextKeyId) || keys.size >= MAX_KEYS) {
-          errors.push('anchor_key_rotation_invalid'); break;
-        }
-        const fingerprint = recoveryWitnessPublicKeyFingerprint(event.nextPublicKeyPem);
-        if ([...keys.values()].some((key) => key.fingerprint === fingerprint)) { errors.push('anchor_key_public_key_reused'); break; }
-        const interval = current.validityIntervals[current.validityIntervals.length - 1];
-        if (interval.until !== null) { errors.push('anchor_key_interval_invalid'); break; } interval.until = event.occurredAt;
-        current.status = 'REVOKED'; current.revokedAt = event.occurredAt;
-        keys.set(event.nextKeyId, { keyId: event.nextKeyId, publicKeyPem: event.nextPublicKeyPem, fingerprint,
-          registeredAt: event.occurredAt, status: 'ACTIVE', revokedAt: null, validityIntervals: [{ from: event.occurredAt, until: null }] });
-      } else if (event.action === 'REVOKE') {
-        if (event.nextKeyId !== null || event.nextPublicKeyPem !== null || event.previousKeyFingerprint !== current.fingerprint) {
-          errors.push('anchor_key_revocation_invalid'); break;
-        }
-        current.status = 'REVOKED'; current.revokedAt = event.occurredAt;
-        const interval = current.validityIntervals[current.validityIntervals.length - 1];
-        if (interval.until === null) interval.until = event.occurredAt;
-      } else { errors.push('anchor_key_action_invalid'); break; }
-      generation = event.generation; headHash = eventHash; previousTime = Date.parse(event.occurredAt);
-      seenIds.add(event.eventId); seenHashes.add(eventHash);
-    } catch { errors.push('trust_event_cryptographic_validation_failed'); break; }
-  }
-  if (generation !== input.expectedGeneration || headHash !== input.expectedHeadHash) errors.push('trust_registry_head_anchor_mismatch');
-  if (errors.length) return rejected(errors);
-  const registry: RecoveryAnchorTrustRegistrySnapshot = { authorityId: input.authority.authorityId, generation, headHash,
-    evaluatedAt: new Date(input.now).toISOString(), keys: [...keys.values()].sort((a, b) => a.keyId.localeCompare(b.keyId)) };
-  const historicalSigners = registry.keys.map((key) => ({ keyId: key.keyId, publicKeyPem: key.publicKeyPem }));
-  const activeSigners = registry.keys.filter((key) => key.status === 'ACTIVE').map((key) => ({ keyId: key.keyId, publicKeyPem: key.publicKeyPem, active: true as const }));
+      if (!event || ![1, 2].includes(event.version) || (event.version === 2 && (!Number.isSafeInteger(event.govern÷_<o+^²‰¢¶×').map((key) => ({ keyId: key.keyId, publicKeyPem: key.publicKeyPem, active: true as const }));
   const audit = { authorityId: registry.authorityId, generation, headHash, keys: registry.keys.map(({ keyId, fingerprint, status, revokedAt }) => ({ keyId, fingerprint, status, revokedAt })) };
   const auditEventId = createHash('sha256').update(HASH_DOMAIN).update(JSON.stringify(audit)).digest('hex');
   return { status: 'VERIFIED', registry, historicalSigners, activeSigners, acceptedEventIds: input.events.map((event) => event.eventId), errors: [],
@@ -183,9 +107,17 @@ export function isRecoveryAnchorKeyValidAt(registry: RecoveryAnchorTrustRegistry
     && (interval.until === null || at < Date.parse(interval.until))));
 }
 
+export interface RecoveryAnchorTrustRosterHistoryProvider {
+  loadVerifiedRosterHistory(): Promise<{
+    status: 'VERIFIED' | 'REJECTED';
+    errors: string[];
+    resolveSignersForEvent: (event: RecoveryAnchorTrustEvent) => readonly RecoveryAnchorTrustGovernanceSigner[] | undefined;
+  }>;
+}
+
 export interface RecoveryAnchorTrustPostgresReaderOptions {
   pool: Pool; authority: RecoveryAuthorityContract; governanceSigners: readonly RecoveryAnchorTrustGovernanceSigner[];
-  governanceSignersForEvent?: (event: RecoveryAnchorTrustEvent) => readonly RecoveryAnchorTrustGovernanceSigner[] | undefined;
+  rosterHistoryProvider: RecoveryAnchorTrustRosterHistoryProvider;
   minimumApprovals: number; expectedGeneration: number; expectedHeadHash: string; now: string;
 }
 interface TrustEventRow extends QueryResultRow {
@@ -197,6 +129,8 @@ interface TrustEventRow extends QueryResultRow {
 export class RecoveryAnchorTrustPostgresReader {
   constructor(private readonly options: RecoveryAnchorTrustPostgresReaderOptions) {}
   async loadAndVerify(): Promise<RecoveryAnchorTrustRegistryDecision> {
+    const rosterTrust = await this.options.rosterHistoryProvider.loadVerifiedRosterHistory();
+    if (rosterTrust.status !== 'VERIFIED') throw new Error(`anchor_trust_roster_history_unavailable:${rosterTrust.errors.join(',')}`);
     const client: PoolClient = await this.options.pool.connect(); let destroy = false;
     try {
       const primary = await client.query<{ in_recovery: boolean }>('SELECT pg_is_in_recovery() AS in_recovery');
@@ -235,7 +169,7 @@ export class RecoveryAnchorTrustPostgresReader {
         || (events.length === 0 && head)) throw new Error('anchor_trust_registry_external_head_mismatch');
       await client.query('COMMIT');
       return evaluateRecoveryAnchorTrustRegistry({ authority: this.options.authority, events,
-        governanceSigners: this.options.governanceSigners, governanceSignersForEvent: this.options.governanceSignersForEvent,
+        governanceSigners: this.options.governanceSigners, governanceSignersForEvent: rosterTrust.resolveSignersForEvent,
         minimumApprovals: this.options.minimumApprovals,
         expectedGeneration: this.options.expectedGeneration, expectedHeadHash: this.options.expectedHeadHash, now: this.options.now });
     } catch (error) {
@@ -253,7 +187,7 @@ export class RecoveryAnchorTrustCommitOutcomeUnknownError extends Error {
 }
 export interface RecoveryAnchorTrustPostgresWriterOptions {
   pool: Pool; governanceSigners: readonly RecoveryAnchorTrustGovernanceSigner[];
-  governanceSignersForEvent?: (event: RecoveryAnchorTrustEvent) => readonly RecoveryAnchorTrustGovernanceSigner[] | undefined;
+  rosterHistoryProvider: RecoveryAnchorTrustRosterHistoryProvider;
   minimumApprovals: number; now: string;
 }
 export interface RecoveryAnchorTrustAppendInput {
@@ -264,6 +198,8 @@ export interface RecoveryAnchorTrustAppendInput {
 export class RecoveryAnchorTrustPostgresWriter {
   constructor(private readonly options: RecoveryAnchorTrustPostgresWriterOptions) {}
   async append(input: RecoveryAnchorTrustAppendInput): Promise<'ADVANCED' | 'IDEMPOTENT_REPLAY'> {
+    const rosterTrust = await this.options.rosterHistoryProvider.loadVerifiedRosterHistory();
+    if (rosterTrust.status !== 'VERIFIED') throw new Error(`anchor_trust_roster_history_unavailable:${rosterTrust.errors.join(',')}`);
     if (!input.events.length || input.events.length > MAX_EVENTS || input.events.length <= input.expectedGeneration
       || input.expectedGeneration < 0 || !HASH.test(input.expectedHeadHash))
       throw new Error('anchor_trust_append_history_or_head_invalid');
@@ -273,7 +209,7 @@ export class RecoveryAnchorTrustPostgresWriter {
       : hashRecoveryAnchorTrustEvent(input.events[input.expectedGeneration - 1]);
     if (prefixHash !== input.expectedHeadHash) throw new Error('anchor_trust_append_external_prefix_anchor_mismatch');
     const verification = evaluateRecoveryAnchorTrustRegistry({ authority: input.authority, events: input.events,
-      governanceSigners: this.options.governanceSigners, governanceSignersForEvent: this.options.governanceSignersForEvent,
+      governanceSigners: this.options.governanceSigners, governanceSignersForEvent: rosterTrust.resolveSignersForEvent,
       minimumApprovals: this.options.minimumApprovals,
       expectedGeneration: finalGeneration, expectedHeadHash: finalHash, now: this.options.now });
     if (verification.status !== 'VERIFIED') throw new Error(`anchor_trust_batch_rejected:${verification.errors.join(',')}`);
@@ -342,7 +278,7 @@ export class RecoveryAnchorTrustPostgresWriter {
     const finalHash = hashRecoveryAnchorTrustEvent(input.events[input.events.length - 1]);
     const readerFor = (expectedGeneration: number, expectedHeadHash: string) => new RecoveryAnchorTrustPostgresReader({
       pool: this.options.pool, authority: input.authority, governanceSigners: this.options.governanceSigners,
-      governanceSignersForEvent: this.options.governanceSignersForEvent, minimumApprovals: this.options.minimumApprovals, expectedGeneration, expectedHeadHash, now: this.options.now });
+      rosterHistoryProvider: this.options.rosterHistoryProvider, minimumApprovals: this.options.minimumApprovals, expectedGeneration, expectedHeadHash, now: this.options.now });
     try {
       const final = await readerFor(finalGeneration, finalHash).loadAndVerify();
       if (final.status === 'VERIFIED' && final.acceptedEventIds.length === input.events.length
