@@ -180,3 +180,137 @@ export function verifyRecoveryGovernanceRootKeyTransition(
     releaseAllowed: false,
   };
 }
+
+export interface VerifyRecoveryGovernanceRootKeyTransitionHistoryInput {
+  authorityId: string;
+  initialRootKeyId: string;
+  initialRootPublicKeyPem: string;
+  initialGeneration: number;
+  initialTransitionHash: string;
+  transitions: SignedRecoveryGovernanceRootKeyTransition[];
+  expectedTerminalGeneration: number;
+  expectedTerminalTransitionHash: string;
+  now: string;
+}
+
+export interface RecoveryGovernanceRootKeyValidityInterval {
+  keyId: string;
+  publicKeyPem: string;
+  fingerprint: string;
+  validFrom: string | null;
+  validUntil: string | null;
+}
+
+export interface RecoveryGovernanceRootKeyTransitionHistoryDecision {
+  status: 'VERIFIED' | 'REJECTED';
+  terminalGeneration: number;
+  terminalTransitionHash: string;
+  terminalRoot: { keyId: string; publicKeyPem: string; fingerprint: string } | null;
+  historicalRootIntervals: RecoveryGovernanceRootKeyValidityInterval[];
+  verifiedTransitions: number;
+  errors: string[];
+  automaticMutationAllowed: false;
+  replayAllowed: false;
+  deletionAllowed: false;
+  releaseAllowed: false;
+}
+
+const MAX_ROOT_TRANSITIONS = 256;
+
+/**
+ * Verifies a complete, bounded root-rotation chain against a separately protected terminal
+ * generation/hash. Each certificate is checked at its own cut-over instant so expired
+ * certificates remain usable as historical chain evidence, while future cut-overs are rejected.
+ * The returned intervals identify which root may verify artifacts at a given issuance time.
+ */
+export function verifyRecoveryGovernanceRootKeyTransitionHistory(
+  input: VerifyRecoveryGovernanceRootKeyTransitionHistoryInput,
+): RecoveryGovernanceRootKeyTransitionHistoryDecision {
+  const errors: string[] = [];
+  const intervals: RecoveryGovernanceRootKeyValidityInterval[] = [];
+  const now = Date.parse(input?.now ?? '');
+  let keyId = input?.initialRootKeyId ?? '';
+  let publicKeyPem = input?.initialRootPublicKeyPem ?? '';
+  let generation = input?.initialGeneration;
+  let transitionHash = input?.initialTransitionHash ?? '';
+  let verifiedTransitions = 0;
+
+  if (!Number.isFinite(now)) errors.push('root_transition_history_evaluation_time_invalid');
+  if (!KEY_ID.test(keyId) || !publicKeyPem) errors.push('root_transition_history_initial_root_invalid');
+  if (!input?.authorityId || !Number.isSafeInteger(generation) || generation < 0 || !HASH.test(transitionHash)
+    || (generation === 0 && transitionHash !== ZERO) || (generation > 0 && transitionHash === ZERO))
+    errors.push('root_transition_history_initial_anchor_invalid');
+  if (!Array.isArray(input?.transitions) || input.transitions.length > MAX_ROOT_TRANSITIONS)
+    errors.push('root_transition_history_size_invalid');
+  if (!Number.isSafeInteger(input?.expectedTerminalGeneration)
+    || input.expectedTerminalGeneration < generation
+    || !HASH.test(input?.expectedTerminalTransitionHash ?? ''))
+    errors.push('root_transition_history_terminal_anchor_invalid');
+
+  if (errors.length === 0) {
+    try {
+      intervals.push({ keyId, publicKeyPem, fingerprint: recoveryGovernanceRootKeyFingerprint(publicKeyPem),
+        validFrom: null, validUntil: null });
+    } catch { errors.push('root_transition_history_initial_key_invalid'); }
+  }
+
+  if (errors.length === 0) {
+    for (const transition of input.transitions) {
+      if (generation >= input.expectedTerminalGeneration) {
+        errors.push('root_transition_history_exceeds_terminal_generation');
+        break;
+      }
+      const cutover = Date.parse(transition?.notBefore ?? '');
+      if (!Number.isFinite(cutover) || cutover > now) {
+        errors.push('root_transition_history_future_or_invalid_cutover');
+        break;
+      }
+      const decision = verifyRecoveryGovernanceRootKeyTransition({
+        transition,
+        authorityId: input.authorityId,
+        pinnedCurrentRootKeyId: keyId,
+        pinnedCurrentRootPublicKeyPem: publicKeyPem,
+        expectedGeneration: generation,
+        expectedPreviousTransitionHash: transitionHash,
+        now: transition.notBefore,
+      });
+      if (decision.status !== 'VERIFIED' || !decision.currentRoot || !decision.retiredRoot) {
+        errors.push(...decision.errors.map((error) => `history_${generation + 1}_${error}`));
+        break;
+      }
+      const previous = intervals[intervals.length - 1];
+      if (!previous || previous.keyId !== decision.retiredRoot.keyId
+        || previous.fingerprint !== decision.retiredRoot.fingerprint) {
+        errors.push('root_transition_history_retired_root_mismatch');
+        break;
+      }
+      previous.validUntil = decision.retiredRoot.validUntil;
+      intervals.push({ ...decision.currentRoot, validFrom: transition.notBefore, validUntil: null });
+      keyId = decision.currentRoot.keyId;
+      publicKeyPem = decision.currentRoot.publicKeyPem;
+      generation = decision.generation;
+      transitionHash = decision.transitionHash;
+      verifiedTransitions += 1;
+    }
+  }
+
+  if (generation !== input?.expectedTerminalGeneration
+    || transitionHash !== input?.expectedTerminalTransitionHash)
+    errors.push('root_transition_history_terminal_anchor_mismatch');
+
+  const finalErrors = [...new Set(errors)].sort();
+  const accepted = finalErrors.length === 0;
+  return {
+    status: accepted ? 'VERIFIED' : 'REJECTED',
+    terminalGeneration: Number.isSafeInteger(generation) ? generation : 0,
+    terminalTransitionHash: HASH.test(transitionHash) ? transitionHash : ZERO,
+    terminalRoot: accepted ? { keyId, publicKeyPem, fingerprint: recoveryGovernanceRootKeyFingerprint(publicKeyPem) } : null,
+    historicalRootIntervals: accepted ? intervals : [],
+    verifiedTransitions,
+    errors: finalErrors,
+    automaticMutationAllowed: false,
+    replayAllowed: false,
+    deletionAllowed: false,
+    releaseAllowed: false,
+  };
+}
