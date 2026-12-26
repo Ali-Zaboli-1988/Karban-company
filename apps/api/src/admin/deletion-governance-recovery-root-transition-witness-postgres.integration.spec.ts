@@ -11,6 +11,7 @@ import {
   type TrustedRecoveryRootTransitionWitness,
 } from './deletion-governance-recovery-root-transition-witness.js';
 import { RecoveryRootTransitionWitnessPostgresStore } from './deletion-governance-recovery-root-transition-witness-postgres.js';
+import { RecoveryRootTransitionWitnessChallengeArchivePostgresStore } from './deletion-governance-recovery-root-transition-witness-challenge-archive-postgres.js';
 
 const databaseUrl = process.env.KARBAN_RECOVERY_ROOT_WITNESS_TEST_DATABASE_URL;
 const databaseName =
@@ -108,16 +109,16 @@ async function issueChallenge(
 }
 
 describe.skipIf(!enabled)(
-  'independent recovery root-transition witness PostgreSQL store — Stage 241',
+  'independent recovery root-transition witness PostgreSQL store — Stages 241–242',
   () => {
     beforeAll(async () => {
       if (!databaseUrl || !databaseName || !primaryDatabaseUrl)
         throw new Error(
-          'Stage 241 witness and primary database URLs plus the witness database name are required.',
+          'Stage 242 witness and primary database URLs plus the witness database name are required.',
         );
       if (!/^[a-z0-9_]+_test$/i.test(databaseName))
         throw new Error(
-          'Refusing Stage 241 integration test: database name must end with _test.',
+          'Refusing Stage 242 integration test: database name must end with _test.',
         );
       pool = new Pool({
         connectionString: databaseUrl,
@@ -147,14 +148,14 @@ describe.skipIf(!enabled)(
           `${primary.server_address}:${primary.server_port}`
       )
         throw new Error(
-          'Refusing Stage 241 integration test: witness and application databases must be distinct primary endpoints.',
+          'Refusing Stage 242 integration test: witness and application databases must be distinct primary endpoints.',
         );
       const exists = await pool.query<{ exists: boolean }>(
         `SELECT to_regclass('public.recovery_root_transition_witness_checkpoints') IS NOT NULL AS exists`,
       );
       if (exists.rows[0]?.exists)
         throw new Error(
-          'Refusing Stage 241 integration test: migration 0006 already exists; use a fresh isolated database.',
+          'Refusing Stage 242 integration test: migration 0006 already exists; use a fresh isolated database.',
         );
       const migration = readFileSync(
         new URL(
@@ -172,6 +173,14 @@ describe.skipIf(!enabled)(
         'utf8',
       );
       await pool.query(challengeMigration);
+      const archiveMigration = readFileSync(
+        new URL(
+          '../../../../database/recovery-anchor-store/migrations/0008_recovery_root_transition_witness_challenge_archives.sql',
+          import.meta.url,
+        ),
+        'utf8',
+      );
+      await pool.query(archiveMigration);
     }, 30_000);
     afterAll(async () => {
       await Promise.all([pool?.end(), primaryPool?.end()]);
@@ -290,6 +299,163 @@ describe.skipIf(!enabled)(
           now: NOW,
         }),
       ).rejects.toThrow(/challenge_external_anchor_mismatch/);
+    });
+
+    it('archives expired challenges as a verifiable immutable batch without deleting source rows', async () => {
+      const input = fixture();
+      const witnessStore = new RecoveryRootTransitionWitnessPostgresStore(
+        pool!,
+      );
+      const archiveStore =
+        new RecoveryRootTransitionWitnessChallengeArchivePostgresStore(pool!);
+      await issueChallenge(witnessStore, input);
+      const archived = await archiveStore.archiveExpiredChallenges({
+        authorityId: input.authorityId,
+        expectedArchiveGeneration: 0,
+        expectedPreviousArchiveHash: '0'.repeat(64),
+        cutoffAt: '2026-12-26T12:05:00.000Z',
+        createdAt: '2026-12-26T12:10:00.000Z',
+        now: '2026-12-26T12:10:00.000Z',
+      });
+      expect(archived.status).toBe('ARCHIVED');
+      expect(archived.bundle?.entryCount).toBe(1);
+      await expect(
+        archiveStore.loadHistory(
+          input.authorityId,
+          1,
+          archived.bundle!.archiveHash,
+          '2026-12-26T12:10:00.000Z',
+        ),
+      ).resolves.toMatchObject({
+        generation: 1,
+        archiveHash: archived.bundle?.archiveHash,
+        bundles: [{ entryCount: 1 }],
+      });
+      const source = await pool!.query<{ count: string }>(
+        'SELECT count(*)::text AS count FROM recovery_root_transition_witness_challenges WHERE authority_id = $1',
+        [input.authorityId],
+      );
+      expect(source.rows[0]?.count).toBe('1');
+    });
+
+    it('archives multiple pages in a contiguous hash chain and returns NOOP when exhausted', async () => {
+      const input = fixture();
+      const second = { ...input, nonce: randomBytes(32).toString('hex') };
+      const witnessStore = new RecoveryRootTransitionWitnessPostgresStore(
+        pool!,
+      );
+      const archiveStore =
+        new RecoveryRootTransitionWitnessChallengeArchivePostgresStore(pool!);
+      await issueChallenge(witnessStore, input);
+      await issueChallenge(witnessStore, second);
+      const first = await archiveStore.archiveExpiredChallenges({
+        authorityId: input.authorityId,
+        expectedArchiveGeneration: 0,
+        expectedPreviousArchiveHash: '0'.repeat(64),
+        cutoffAt: '2026-12-26T12:05:00.000Z',
+        createdAt: '2026-12-26T12:10:00.000Z',
+        now: '2026-12-26T12:10:00.000Z',
+        limit: 1,
+      });
+      expect(first.status).toBe('ARCHIVED');
+      const secondBatch = await archiveStore.archiveExpiredChallenges({
+        authorityId: input.authorityId,
+        expectedArchiveGeneration: 1,
+        expectedPreviousArchiveHash: first.bundle!.archiveHash,
+        cutoffAt: '2026-12-26T12:05:00.000Z',
+        createdAt: '2026-12-26T12:10:01.000Z',
+        now: '2026-12-26T12:10:01.000Z',
+        limit: 1,
+      });
+      expect(secondBatch.status).toBe('ARCHIVED');
+      await expect(
+        archiveStore.loadHistory(
+          input.authorityId,
+          2,
+          secondBatch.bundle!.archiveHash,
+          '2026-12-26T12:10:02.000Z',
+        ),
+      ).resolves.toMatchObject({
+        generation: 2,
+        bundles: [{ entryCount: 1 }, { entryCount: 1 }],
+      });
+      await expect(
+        archiveStore.archiveExpiredChallenges({
+          authorityId: input.authorityId,
+          expectedArchiveGeneration: 2,
+          expectedPreviousArchiveHash: secondBatch.bundle!.archiveHash,
+          cutoffAt: '2026-12-26T12:05:00.000Z',
+          createdAt: '2026-12-26T12:10:03.000Z',
+          now: '2026-12-26T12:10:03.000Z',
+          limit: 1,
+        }),
+      ).resolves.toMatchObject({ status: 'NOOP', bundle: null });
+    });
+
+    it('does not archive challenges newer than the requested expiry cutoff', async () => {
+      const input = fixture();
+      const witnessStore = new RecoveryRootTransitionWitnessPostgresStore(
+        pool!,
+      );
+      const archiveStore =
+        new RecoveryRootTransitionWitnessChallengeArchivePostgresStore(pool!);
+      await issueChallenge(witnessStore, input);
+      await expect(
+        archiveStore.archiveExpiredChallenges({
+          authorityId: input.authorityId,
+          expectedArchiveGeneration: 0,
+          expectedPreviousArchiveHash: '0'.repeat(64),
+          cutoffAt: '2026-12-26T12:00:00.000Z',
+          createdAt: '2026-12-26T12:10:00.000Z',
+          now: '2026-12-26T12:10:00.000Z',
+        }),
+      ).resolves.toMatchObject({ status: 'NOOP', bundle: null });
+    });
+
+    it('rejects stale archive high-water and enforces archive batch/item immutability', async () => {
+      const input = fixture();
+      const witnessStore = new RecoveryRootTransitionWitnessPostgresStore(
+        pool!,
+      );
+      const archiveStore =
+        new RecoveryRootTransitionWitnessChallengeArchivePostgresStore(pool!);
+      await issueChallenge(witnessStore, input);
+      const archived = await archiveStore.archiveExpiredChallenges({
+        authorityId: input.authorityId,
+        expectedArchiveGeneration: 0,
+        expectedPreviousArchiveHash: '0'.repeat(64),
+        cutoffAt: '2026-12-26T12:05:00.000Z',
+        createdAt: '2026-12-26T12:10:00.000Z',
+        now: '2026-12-26T12:10:00.000Z',
+      });
+      await expect(
+        archiveStore.archiveExpiredChallenges({
+          authorityId: input.authorityId,
+          expectedArchiveGeneration: 0,
+          expectedPreviousArchiveHash: '0'.repeat(64),
+          cutoffAt: '2026-12-26T12:05:00.000Z',
+          createdAt: '2026-12-26T12:10:01.000Z',
+          now: '2026-12-26T12:10:01.000Z',
+        }),
+      ).rejects.toThrow(/archive_external_high_water_mismatch/);
+      await expect(
+        pool!.query(
+          'UPDATE recovery_root_transition_witness_challenge_archive_batches SET archive_hash = $3 WHERE authority_id = $1 AND generation = $2',
+          [input.authorityId, 1, 'f'.repeat(64)],
+        ),
+      ).rejects.toThrow(/append-only/);
+      await expect(
+        pool!.query(
+          'DELETE FROM recovery_root_transition_witness_challenge_archive_items WHERE authority_id = $1',
+          [input.authorityId],
+        ),
+      ).rejects.toThrow(/append-only/);
+      await expect(
+        pool!.query(
+          'TRUNCATE recovery_root_transition_witness_challenge_archive_batches',
+        ),
+      ).rejects.toThrow(/append-only/);
+      expect(archived.status).toBe('ARCHIVED');
     });
 
     it('rejects tampered quorum data and enforces append-only checkpoint rows', async () => {
