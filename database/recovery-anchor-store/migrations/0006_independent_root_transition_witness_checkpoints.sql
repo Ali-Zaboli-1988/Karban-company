@@ -105,4 +105,3 @@ $$;
 REVOKE ALL ON recovery_root_transition_witness_checkpoints, recovery_root_transition_witness_heads FROM PUBLIC;
 REVOKE ALL ON FUNCTION append_recovery_root_transition_witness_checkpoint(varchar, bigint, varchar, varchar, bigint, varchar, varchar, jsonb) FROM PUBLIC;
 COMMIT;
-[exit status 0]
