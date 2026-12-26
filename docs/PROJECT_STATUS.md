@@ -48,16 +48,8 @@
 
 - Added deterministic, domain-separated canonical JSON and a SHA-256 approval hash bound to approval ID, deletion request ID, subject, request version/digest, hold code, status and threshold.
 - Added Ed25519 signature verification requiring at least two approvals from distinct users, authorities and permitted roles. Each signature bind
-[... 1401 bytes omitted ...]
-terminal generation/event ID/hash with an independently supplied head anchor; reports missing/behind/ahead/fork/hash/identity and malformed-history conditions distinctly.
-- Added `readAndReconstructRecoveryWitnessLedger`: bounded 257-row PostgreSQL snapshot read in a `REPEATABLE READ READ ONLY` transaction, with database head projection checked against the independent anchor.
-- Emits deterministic domain-separated audit event ID and record hash. Automatic mutation, replay, deletion and release remain disabled.
-- The genesis snapshot/hash, governance trust roots and independent anchor remain caller-supplied. Reconstruction is bounded to 256 events, is not runtime-wired, and no live DB, migration, role grant or deployment is performed.
-- Verification: focused reconstruction suite 14 passed; full API suite 73 files passed and 4 skipped (535 passed, 13 skipped); lint zero warnings/errors across 218 files; Nest API build and diff check passed. PostgreSQL read loader was not run against a live database because no endpoint was configured.
-## Stage 223 — Witness Ledger Segmented Checkpoints & Long-History Verification
-
-- Added Ed25519-signed checkpoints for bounded 1–256-event segments, binding authority, segment/generation boundaries, event count and IDs, parent event hash, canonical segment hash, start/end Registry snapshot hashes, previous checkpoint hash, timestamp and signer key.
-- Added a read-only long-history verifier that replays each segment through Stage 220 governance verification, validates row/payload and event hash integrity, contiguous generations, segment/checkpoint hash chains, Registry boundaries, signer trust/signatures, checkpoint timestamp monotonicity and unique checkpoint IDs.
+[... 1472 bytes omitted ...]
+ier that replays each segment through Stage 220 governance verification, validates row/payload and event hash integrity, contiguous generations, segment/checkpoint hash chains, Registry boundaries, signer trust/signatures, checkpoint timestamp monotonicity and unique checkpoint IDs.
 - Long histories are supported as sequential segments; 256 remains the maximum per segment, not per complete history.
 - Requires a caller-supplied independent terminal anchor binding authority, segment count, generation, final event hash, final checkpoint hash and checkpoint ID; this detects omitted trailing segments and rollback as well as internal forks/gaps.
 - Checkpoint signer is required to be trusted, authority-authorized and distinct from the event approval keys for its segment. Audit event ID/hash are deterministic. Automatic mutation, replay, deletion and release remain disabled.
@@ -155,3 +147,10 @@ terminal generation/event ID/hash with an independently supplied head anchor; re
 - Successful decisions return the new root pin and old-root retirement metadata (`validUntil` at cut-over), preserving the information needed to verify pre-cut-over historical artifacts without authorizing the retired key for new operations.
 - Focused Stage 234 suite: 7 passed; API lint: zero warnings/errors across 245 files.
 - This is a pure verifier, not a durable rotation service. Expected generation/parent hash must come from an independently protected high-water source; historical transition chain persistence and time-based artifact verification remain external. No emergency compromise procedure, runtime rotation endpoint, migration, production DB operation, role grant, KMS/HSM integration or deployment. Runtime remains disabled by default.
+## Stage 235 — Historical Recovery Governance Root-Key Transition Chain
+
+- Added a bounded (maximum 256 transitions), read-only historical chain verifier starting from a pinned initial Ed25519 root and ending at an independently supplied terminal generation/hash.
+- Verifies contiguous generations, exact predecessor hashes, Stage 234 old-root cross-signatures, new-root proof-of-possession, authority/key pins and fingerprints. Each certificate is checked at its own cut-over instant so expired certificates remain historical evidence while future cut-overs are rejected.
+- Returns non-overlapping root validity intervals for historical artifact verification; rejected histories return no trusted root intervals. Automatic mutation, replay, deletion and release remain disabled.
+- This remains a pure verifier: complete-chain persistence, independent initial/terminal high-water custody and selecting the correct interval for each artifact remain caller responsibilities. No migration, live DB operation, role grant, runtime endpoint, scheduler, KMS/HSM, key custody or deployment. Runtime remains disabled by default.
+- Verification: Stage 234 + Stage 235 focused tests 13 passed; full API suite 87 files passed / 5 skipped (645 passed / 16 skipped); API lint zero warnings/errors across 246 files; Web lint and API/Web production builds passed; diff check passed. PostgreSQL-dependent suites skipped locally; no live database operation.
