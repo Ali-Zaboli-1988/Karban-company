@@ -182,3 +182,12 @@ unt/content tampering, invalid signer/signature/timestamps and mismatched indepe
 - Focused Stage 228 tests: 5 passed.
 - This is a pure bridge, not a replacement of Stage 226 PostgreSQL reader/writer or runtime wiring. Next compatibility work must bind a signed roster epoch/hash to each persisted event and verify historical roster chains against an independent monotonic anchor.
 - No migration, production role grant, live DB operation, KMS/HSM integration or deployment was performed.
+
+## Stage 229 — Event-Bound Governance Roster Epochs and Historical Verification
+
+- Anchor Trust event v2 binds `governanceBundleEpoch` and `governanceBundleHash` into canonical approval signatures and event hashes; v1 canonical bytes remain unchanged.
+- Added contiguous offline-root-signed roster-history verification with an externally anchored terminal epoch/hash, and per-event historical signer resolution. A v2 event is checked only against the exact roster it names, and signer validity is evaluated at event time. Strict history evaluation rejects v1 events without event-bound trust evidence.
+- Extended the registry evaluator plus PostgreSQL reader/writer/reconciliation contracts to accept a verified event-specific signer resolver. V2 events fail closed without it.
+- Added Anchor Store migration `0003_event_bound_governance_roster.sql` with dedicated roster epoch/hash columns, payload consistency constraint and insert trigger. Reader validates the persisted columns against the immutable event payload.
+- Focused Stage 229 suite: 5 passed; Stage 226 registry regression: 18 passed; Stage 228 bridge: 5 passed.
+- The migration is not applied; no live database, role grants, KMS/HSM, automatic runtime roster loading or deployment has occurred. The terminal roster anchor remains externally provisioned. Existing v1 records remain intact but are not silently upgraded.
