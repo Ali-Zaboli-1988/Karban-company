@@ -48,78 +48,8 @@
 
 - Added deterministic, domain-separated canonical JSON and a SHA-256 approval hash bound to approval ID, deletion request ID, subject, request version/digest, hold code, status and threshold.
 - Added Ed25519 signature verification requiring at least two approvals from distinct users, authorities and permitted roles. Each signature bind
-[... 1315 bytes omitted ...]
-unt/content tampering, invalid signer/signature/timestamps and mismatched independent observations fail closed. Mutation, replay, deletion and release remain disabled.
-- Focused Stage 212 suite: 10 passed. Full API suite: 63 files passed and 1 skipped; 448 tests passed and 6 skipped. API lint: zero warnings/errors across 195 files. Nest API build and `git diff --check` passed.
-- No durable registry history, external high-water mark, archive, KMS/HSM, consensus, runtime wiring, live DB, migration or deployment exists. Caller-supplied observations do not prove operational independence or immutability.
-
-## Stage 213 — Independent Recovery High-Water Authority
-
-- Added a pure high-water transition evaluator integrated with the Ed25519 checkpoint verifier and independent observation. Requires exact authority, contiguous next generation, exact parent hash and expected-head compare-and-swap.
-- Rejects stale CAS, generation skip/rollback, forks, duplicate checkpoint IDs/generations/hashes, malformed history and current-head mismatch. Exact idempotent retry is accepted only when the exact checkpoint remains the current head.
-- Added migration `0030_recovery_high_water_authority.sql` with an immutable event ledger, authority-scoped head projection, uniqueness constraints, append-only trigger and advisory-lock/CAS append function. No application role is granted access; PUBLIC execution is revoked.
-- Focused Stage 213 suite: 8 passed. Full API suite: 64 files passed and 1 skipped; 456 tests passed and 6 skipped. API lint: zero warnings/errors across 197 files. Nest API build and `git diff --check` passed.
-- Migration was not applied or executed; this Box session had no PostgreSQL endpoint or `psql` client. No runtime adapter, role grant, live DB operation, failover validation or deployment was performed. The SQL function relies on the caller to verify checkpoint signatures and witness observations before append.
-
-## Stage 214 — PostgreSQL High-Water Adapter
-
-- Added `RecoveryHighWaterPostgresAdapter` with a single-client transaction, transaction-local `synchronous_commit=remote_apply`, authoritative-primary and synchronous-standby/WAL-archive readiness checks, per-authority transaction advisory lock, Stage 213 signature/observation verification, and database append-function CAS.
-- Added a dedicated ambiguous-COMMIT error carrying authority/checkpoint/generation/hash. The connection is destroyed, no blind retry or rollback is issued, and a read-only primary reconciliation method returns `APPLIED`, `NOT_APPLIED`, or `CONFLICT`.
-- Added adapter unit tests and gated PostgreSQL integration tests for concurrent idempotent writers and persistence across connection-pool recreation.
-- Full API suite: 65 files passed and 2 skipped; 463 tests passed and 8 skipped. Adapter unit tests: 7 passed. PostgreSQL integration tests: 2 skipped because no dedicated test database endpoint/credentials were configured. API lint: zero warnings/errors across 200 files. Nest API build and `git diff --check` passed.
-- Adapter is not wired into a runtime endpoint/worker. No PostgreSQL endpoint or `psql` client was available; no migration or live DB operation was executed. Readiness checks do not replace independent failover and backup/restore drills.
-
-## Stage 215 — Independent Recovery Reconciliation Engine
-
-- Added an authority-scoped pure classifier comparing PostgreSQL High-Water and independent Witness heads. Distinguishes synchronized, witness behind/ahead, same-generation fork, missing anchor, missing witness/high-water, authority mismatch and malformed state.
-- Added canonical domain-separated audit event IDs and record hashes. A required injected audit-store append is awaited before any decision is returned; append failures propagate. No automatic repair or mutation is allowed.
-- Focused Stage 215 suite: 8 passed. Full API suite: 66 files passed and 2 skipped; 471 tests passed and 8 skipped. API lint: zero warnings/errors across 202 files. Nest API build and `git diff --check` passed.
-- Audit storage remains an injected contract tested with an in-memory fake; no durable audit adapter, schema, independent witness endpoint, runtime wiring, live DB operation or deployment was implemented.
-
-## Stage 216 — Verified Recovery Checkpoint Chain
-
-- Added a bounded read-only verifier for a caller-supplied genesis-to-High-Water chain (maximum 100,000 checkpoints). Enforces contiguous generations, exact parent-hash linkage, unique checkpoint IDs/content hashes, authority scope, valid timestamps, active trusted Ed25519 signatures, independent per-checkpoint observations and exact terminal generation/ID/hash match with the High-Water anchor.
-- Distinguishes VERIFIED, missing anchor/empty/oversized chain, authority mismatch, generation gap, parent mismatch, duplicate checkpoint, signature invalid, checkpoint invalid, chain behind/ahead and anchor hash mismatch. Mutation, replay, deletion and release remain disabled.
-- Focused Stage 216 suite: 11 passed. Full API suite: 67 files passed and 2 skipped; 482 tests passed and 8 skipped. API lint: zero warnings/errors across 204 files. Nest API build and `git diff --check` passed.
-- All chain data, signer keys, observations and anchor remain caller-supplied. No durable archive, historical signer-revocation proof, independent witness service, KMS/HSM, runtime wiring, live DB operation, migration or deployment was implemented.
-
-## Stage 217 — Recovery Archive Integrity & Provenance
-
-- Added a versioned, authority-scoped archive manifest with canonical domain-separated SHA-256 and Ed25519 signature. It binds archive identity, payload digest/size, checkpoint count and generation range, chain-head hash, producer, provenance history and signer key ID.
-- Added bounded provenance-history verification (maximum 64 entries), contiguous generations, unique archive IDs, authority consistency, exact parent-provenance hash links and minimum generation policy. Payload bytes must exactly equal the canonical serialization of the supplied checkpoint chain; Stage 216 independently verifies signatures, observations, continuity and High-Water anchor agreement.
-- Rejects malformed or unexpected archives, payload tampering/size mismatch, oversized payloads, provenance corruption, untrusted signer/signature failures and checkpoint-chain mismatch. Automatic mutation, replay, deletion and release remain disabled.
-- Focused Stage 217 suite: 6 passed. Full API suite: 68 files passed and 2 skipped; 488 tests passed and 8 skipped. API lint: zero warnings/errors across 206 files. Nest API build and `git diff --check` passed.
-- This remains a caller-supplied verification primitive, not durable archive storage. Hash linkage does not prove external custody, immutable retention, trusted timestamps or completeness before the supplied provenance history. No storage adapter, KMS/HSM, signer registry, runtime wiring, live DB operation, migration or deployment was implemented.
-
-## Stage 218 — Independent Archive Witness & Retention Verification
-
-- Added signed Ed25519 archive-witness receipts binding authority, witness/key identity, archive ID/generation, exact Stage 217 manifest hash and payload hash, witness-log generation, predecessor receipt hash, observation time and retention horizon. The verifier invokes Stage 217 archive integrity verification itself rather than trusting a caller-provided `VERIFIED` decision.
-- Requires an active matching witness registry, unique eligible witnesses and signing keys, valid signatures, configured quorum, contiguous witness generations, exact parent receipt hash from a caller-supplied expected head, fresh/non-regressing observations and a retention horizon meeting policy without exceeding registry expiry.
-- Returns receipt-chain head, witness generation, accepted witness IDs and minimum retained-until time. Mutation/replay/deletion/release remain disabled.
-- Focused Stage 218 suite: 6 passed. Full API suite: 69 files passed and 2 skipped; 494 tests passed and 8 skipped. API lint: zero warnings/errors across 208 files. Nest API build and `git diff --check` passed.
-- This remains a pure verifier and signed receipt contract. Expected receipt head/generation and witness registry are caller-supplied; no durable receipt store, live witness service, actual WORM retention enforcement, KMS/HSM, revocation propagation, runtime wiring, migration or deployment was implemented. Signatures do not prove organizational independence, anti-collusion or that storage honors retention.
-
-## Stage 219 — Recovery Archive Witness Persistence & Append-Only Ledger
-
-- Added migration `0031_recovery_archive_witness_receipts.sql`: authority-scoped receipt ledger and head projection, unique constraints, head foreign keys, UPDATE/DELETE/TRUNCATE guards, PUBLIC privilege revocation, and per-authority advisory-lock append function with contiguous generation, predecessor hash, CAS and exact-current-head idempotency.
-- Added PostgreSQL adapter that invokes Stage 218 verification itself, verifies primary/WAL/archive/synchronous-standby readiness and transaction-local `synchronous_commit=remote_apply`, then atomically appends a complete verified receipt batch. Exact full-batch replay is accepted only when all persisted receipt IDs/generations/hashes and current head match. Partial/conflicting batches fail closed.
-- Ambiguous COMMIT acknowledgement loss destroys the connection and returns a typed outcome-unknown error. Read-only primary reconciliation checks the same authority, archive, full generation range and final head; it never retries writes.
-- Tightened Stage 218 witness-key binding: the signing public key used to verify a receipt must fingerprint-match the active registry entry's public key.
-- Focused adapter suite: 8 passed; focused verifier suite: 7 passed. Full API suite: 70 files passed and 3 skipped; 503 tests passed and 11 skipped. API lint: zero warnings/errors across 211 files. Nest API build and `git diff --check` passed.
-- Three PostgreSQL integration tests remain gated/skipped without a dedicated `_test` database. Migration 0031 was NOT applied; no live database append, role grants, deployment or runtime wiring occurred. Append-only DB triggers do not establish external WORM or protection from privileged DB administrators.
-## Stage 220 — Recovery Witness Lifecycle & Key Governance
-
-- Added a pure fail-closed evaluator for quorum-approved `REGISTER`, `SUSPEND`, `REINSTATE`, `ROTATE_KEY`, and terminal `REVOKE` events. Each event is authority-scoped, UUID-identified, generation-contiguous, parent-hash linked, time-ordered and domain-separated hashed.
-- Requires at least two active Ed25519 governance approvals from distinct allowlisted signer identities and public keys. Event hashes bind the sorted approval set. Key rotation binds the previous key fingerprint, requires a distinct new key ID/key and rejects duplicate key IDs or public-key fingerprints across the resulting registry.
-- Enforces allowlisted registration, active-to-suspended and suspended-to-active transitions, terminal revocation, expiry-aware reinstatement, event ID uniqueness, no future timestamps and no registry-time regression. Returns a proposed registry projection; it does not mutate or persist caller state.
-- Focused Stage 220 suite: 11 passed. Full API suite: 71 files passed and 3 skipped; 514 tests passed and 11 skipped. API lint: zero warnings/errors across 213 files. Nest API build and `git diff --check` passed.
-- This is a pure verification/projection primitive. Event history and trusted signer keys are caller-supplied; no durable lifecycle ledger, signer registry, KMS/HSM, external key distribution/revocation, runtime wiring, migration or deployment was added. Organizational independence and key custody remain external controls. Automatic mutation, replay, deletion and release remain disabled.
-## Stage 221 — Durable Recovery Witness Lifecycle Ledger
-
-- Added migration `0032_recovery_witness_lifecycle_ledger.sql`: authority-scoped append-only event ledger, mutable head projection, unique event/generation/hash constraints, head-to-event foreign keys, UPDATE/DELETE/TRUNCATE protection, and PUBLIC privilege revocation. No application-role grants.
-- Added `RecoveryWitnessLifecyclePostgresLedger`: verifies signed lifecycle batches before DB acquisition; uses one transaction, per-authority advisory lock, CAS generation/hash, atomic event/head append, exact whole-batch idempotent replay, and fail-closed partial/fork/stale handling. Requires primary, WAL/archive configuration, `remote_apply`, and a proven synchronous streaming standby.
-- Ambiguous COMMIT destroys the connection; read-only authoritative-primary reconciliation classifies `APPLIED`, `NOT_APPLIED`, or `CONFLICT`. No automatic write retry.
-- Focused Stage 221 tests and dedicated `_test`-database integration tests added. Integration tests require `KARBAN_WITNESS_LIFECYCLE_TEST_DATABASE_URL` and `KARBAN_WITNESS_LIFECYCLE_TEST_DATABASE_NAME`; no live DB was available, so they remain gated.
+[... 12948 bytes omitted ...]
+ITNESS_LIFECYCLE_TEST_DATABASE_URL` and `KARBAN_WITNESS_LIFECYCLE_TEST_DATABASE_NAME`; no live DB was available, so they remain gated.
 - No migration execution, role grants, runtime wiring, or deployment. Governance inputs and signer trust roots remain caller-supplied; durable trusted-registry retrieval, KMS/HSM custody, backup/restore and failover validation remain outside this stage.
 - Verification: focused ledger adapter suite 7 passed; full API suite 72 files passed and 4 skipped (521 passed, 13 skipped); lint zero warnings/errors across 216 files; Nest API build and diff check passed. PostgreSQL integration suite has 2 gated skips because no dedicated `_test` database endpoint/credentials were configured.
 ## Stage 222 — Witness Ledger Recovery & Historical Registry Reconstruction
@@ -216,3 +146,12 @@ unt/content tampering, invalid signer/signature/timestamps and mismatched indepe
 - Added internal runtime methods for reading/validating anchor trust, appending signed v2 trust events and persisting signed roster history. Read/append operations accept refreshed externally protected terminal-anchor and trust-head inputs; bootstrap environment anchors are not claimed to advance automatically.
 - Verification: focused runtime config/module tests 8 passed; full API suite 84 files passed / 5 skipped (625 passed / 16 skipped); Nest API build passed; API lint zero warnings/errors across 241 files; Web lint and diff check passed.
 - Runtime remains OFF by default and was not enabled in Box or CI. No production credentials/private keys, database migration, app-role grant, live production DB operation or deployment. No HTTP endpoint or background worker added. Production root custody, independent organizational/cloud failure domains, live synchronous replication and backup/failover validation remain outstanding.
+
+## Stage 233 — External Recovery Trust Anchor Refresh & Anti-Rollback Verification
+
+- Added a domain-separated, Ed25519 publisher-signed external trust-anchor envelope binding authority, contiguous refresh generation, predecessor envelope hash, offline-root-signed roster terminal anchor, anchor-trust registry generation/head hash, and a bounded issue/expiry window.
+- Verifies the outer envelope against a separately pinned publisher key and independently verifies the nested roster terminal anchor against the pinned offline root. Requires the exact next generation and externally supplied predecessor hash, strict authority/key pinning, Ed25519, bounded clock skew and a maximum 24-hour validity window.
+- Added deterministic envelope/nested-anchor hashes and seven focused tests. The verifier is read-only and does not advance either database head or authorize mutation, deletion or release.
+- Verification: focused suite 7 passed; full API suite 85 files passed / 5 skipped (632 passed / 16 skipped); API lint zero warnings/errors across 243 files; Nest API build and diff check passed.
+- This is a verification primitive only. The expected generation/parent hash still comes from an independently protected source; no durable high-water state, external anchor service, scheduled/runtime refresh, KMS/HSM, publisher/offline-root key rotation protocol, migration, production DB operation, role grant or deployment was implemented. Runtime remains disabled by default.
+[exit status 0]
