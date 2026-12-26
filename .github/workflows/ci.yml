@@ -193,7 +193,57 @@ jobs:
               await lockClient.query('SELECT pg_advisory_unlock($1, $2)', [namespace, lockId]).catch(() => undefined);
             }
             await childrenDone.catch(() => undefined);
-            lockClient.releaseçž8o+^²‰¢¶×RIPT'
+            lockClient.release();
+            await pool.end();
+          }
+          NODE
+      - name: Verify encrypted PostgreSQL backup and restore
+        env:
+          DATABASE_URL: postgresql://karban:KarbanCI_Password_2026_OnlyForTests@127.0.0.1:5432/karban_ci
+        run: |
+          set -eu
+          umask 077
+          backup_dir="$RUNNER_TEMP/karban-backup-ci"
+          mkdir -m 700 -p "$backup_dir"
+          trap 'unset KARBAN_CI_BACKUP_KEY; rm -f "$backup_dir/karban-ci.dump" "$backup_dir/karban-ci.dump.enc" "$backup_dir/karban-ci-restored.dump"; rmdir "$backup_dir"' EXIT
+          backup_key="$(openssl rand -hex 32)"
+          export KARBAN_CI_BACKUP_KEY="$backup_key"
+          docker run --rm --network host -e DATABASE_URL="$DATABASE_URL" postgres:17-alpine psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE TABLE public.ci_backup_restore_probe (id integer PRIMARY KEY, payload text NOT NULL)"
+          docker run --rm --network host -e DATABASE_URL="$DATABASE_URL" postgres:17-alpine psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "INSERT INTO public.ci_backup_restore_probe (id, payload) VALUES (1, 'backup-restore-ok')"
+          docker run --rm --network host -e DATABASE_URL="$DATABASE_URL" postgres:17-alpine pg_dump --format=custom --no-owner --no-acl "$DATABASE_URL" > "$backup_dir/karban-ci.dump"
+          node <<'NODE'
+          const { createCipheriv, randomBytes } = require('node:crypto');
+          const { readFileSync, writeFileSync } = require('node:fs');
+          const key = Buffer.from(process.env.KARBAN_CI_BACKUP_KEY, 'hex');
+          if (key.length !== 32) throw new Error('CI backup key must be 256 bits.');
+          const nonce = randomBytes(12);
+          const cipher = createCipheriv('aes-256-gcm', key, nonce);
+          const encrypted = Buffer.concat([cipher.update(readFileSync(process.env.RUNNER_TEMP + '/karban-backup-ci/karban-ci.dump')), cipher.final()]);
+          writeFileSync(process.env.RUNNER_TEMP + '/karban-backup-ci/karban-ci.dump.enc', Buffer.concat([nonce, cipher.getAuthTag(), encrypted]), { mode: 0o600 });
+          NODE
+          rm "$backup_dir/karban-ci.dump"
+          node <<'NODE'
+          const { createDecipheriv } = require('node:crypto');
+          const { readFileSync, writeFileSync } = require('node:fs');
+          const key = Buffer.from(process.env.KARBAN_CI_BACKUP_KEY, 'hex');
+          const payload = readFileSync(process.env.RUNNER_TEMP + '/karban-backup-ci/karban-ci.dump.enc');
+          if (key.length !== 32 || payload.length < 29) throw new Error('Encrypted backup is invalid.');
+          const tampered = Buffer.from(payload);
+          tampered[tampered.length - 1] ^= 1;
+          const tamperCheck = createDecipheriv('aes-256-gcm', key, tampered.subarray(0, 12));
+          tamperCheck.setAuthTag(tampered.subarray(12, 28));
+          let tamperingRejected = false;
+          try { tamperCheck.update(tampered.subarray(28)); tamperCheck.final(); } catch { tamperingRejected = true; }
+          if (!tamperingRejected) throw new Error('AES-256-GCM accepted modified backup data.');
+          const decipher = createDecipheriv('aes-256-gcm', key, payload.subarray(0, 12));
+          decipher.setAuthTag(payload.subarray(12, 28));
+          const restored = Buffer.concat([decipher.update(payload.subarray(28)), decipher.final()]);
+          writeFileSync(process.env.RUNNER_TEMP + '/karban-backup-ci/karban-ci-restored.dump', restored, { mode: 0o600 });
+          NODE
+          target_url="postgresql://karban:KarbanCI_Password_2026_OnlyForTests@127.0.0.1:5432/karban_restore_ci"
+          docker run --rm --network host -e SOURCE_DATABASE_URL="$DATABASE_URL" postgres:17-alpine psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE karban_restore_ci"
+          docker run --rm -i --network host -e DATABASE_URL="$target_url" postgres:17-alpine sh -ec 'cat > /tmp/karban-ci-restored.dump && pg_restore --no-owner --no-acl --exit-on-error --dbname="$DATABASE_URL" /tmp/karban-ci-restored.dump' < "$backup_dir/karban-ci-restored.dump"
+          docker run --rm --network host -e SOURCE_DATABASE_URL="$DATABASE_URL" -e DATABASE_URL="$target_url" postgres:17-alpine sh -s <<'SCRIPT'
           set -eu
           restored_probe=$(psql "$DATABASE_URL" -XAt -v ON_ERROR_STOP=1 -c "SELECT payload FROM public.ci_backup_restore_probe WHERE id = 1")
           test "$restored_probe" = "backup-restore-ok"
