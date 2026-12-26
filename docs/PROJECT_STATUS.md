@@ -48,19 +48,8 @@
 
 - Added deterministic, domain-separated canonical JSON and a SHA-256 approval hash bound to approval ID, deletion request ID, subject, request version/digest, hold code, status and threshold.
 - Added Ed25519 signature verification requiring at least two approvals from distinct users, authorities and permitted roles. Each signature bind
-[... 1472 bytes omitted ...]
-ier that replays each segment through Stage 220 governance verification, validates row/payload and event hash integrity, contiguous generations, segment/checkpoint hash chains, Registry boundaries, signer trust/signatures, checkpoint timestamp monotonicity and unique checkpoint IDs.
-- Long histories are supported as sequential segments; 256 remains the maximum per segment, not per complete history.
-- Requires a caller-supplied independent terminal anchor binding authority, segment count, generation, final event hash, final checkpoint hash and checkpoint ID; this detects omitted trailing segments and rollback as well as internal forks/gaps.
-- Checkpoint signer is required to be trusted, authority-authorized and distinct from the event approval keys for its segment. Audit event ID/hash are deterministic. Automatic mutation, replay, deletion and release remain disabled.
-- Genesis snapshot/digest, signer trust roots and terminal anchor are caller-supplied. No durable checkpoint archive, external witness, KMS/HSM, database/runtime wiring, migration, deployment or automatic repair is implemented.
-- Verification: focused segmented-checkpoint suite 15 passed; full API suite 74 files passed and 4 skipped (550 passed, 13 skipped); lint zero warnings/errors across 220 files; Nest API build and diff check passed.
-## Stage 224 — Durable Segmented Checkpoint Archive & Independent Anchor Persistence
-
-- Added migration 0033 for append-only checkpoint archive records and a CAS-protected head projection, with immutable-row triggers, uniqueness constraints and payload/column consistency checks.
-- Added a separately administered anchor-store migration at `database/recovery-anchor-store/migrations/0001_independent_segmented_recovery_anchors.sql`; it is intentionally excluded from the ordinary app migration runner.
-- Added Ed25519-signed terminal anchors binding segment count, generation, event/checkpoint head hashes, checkpoint ID, predecessor anchor hash, issue time and signer key.
-- Added a PostgreSQL adapter that validates checkpoint/event/snapshot integrity, requires distinct server address/port endpoints, and independently checks primary, WAL archive, synchronous standby and `remote_apply` durability on both stores.
+[... 2174 bytes omitted ...]
+ly checks primary, WAL archive, synchronous standby and `remote_apply` durability on both stores.
 - Persistence order is archive first, independent anchor second; separate typed ambiguous-COMMIT errors and read-only reconciliation methods prevent blind retry. Cross-database atomicity is not claimed.
 - No live DB, migration, role grant, runtime wiring, KMS/HSM, external WORM storage, backup/restore or failover test, or deployment was performed. Separate endpoints do not by themselves prove separate ownership or failure domains.
 - Verification: focused anchor/archive adapter suites 13 passed; full API suite 76 files passed and 4 skipped (563 passed, 13 skipped); lint zero warnings/errors across 224 files; Nest API build and diff check passed. PostgreSQL CLI/test endpoint unavailable, so migrations and live integration were not run.
@@ -154,3 +143,11 @@ ier that replays each segment through Stage 220 governance verification, validat
 - Returns non-overlapping root validity intervals for historical artifact verification; rejected histories return no trusted root intervals. Automatic mutation, replay, deletion and release remain disabled.
 - This remains a pure verifier: complete-chain persistence, independent initial/terminal high-water custody and selecting the correct interval for each artifact remain caller responsibilities. No migration, live DB operation, role grant, runtime endpoint, scheduler, KMS/HSM, key custody or deployment. Runtime remains disabled by default.
 - Verification: Stage 234 + Stage 235 focused tests 13 passed; full API suite 87 files passed / 5 skipped (645 passed / 16 skipped); API lint zero warnings/errors across 246 files; Web lint and API/Web production builds passed; diff check passed. PostgreSQL-dependent suites skipped locally; no live database operation.
+## Stage 236 — Durable Recovery Governance Root-Key Transition Store
+
+- Added a standalone Anchor Store migration `0005_recovery_root_key_transition_history.sql` for an append-only Ed25519 root-transition ledger and CAS-protected terminal head. The SQL function enforces authority/generation/parent binding, exact-next-generation writes, advisory-lock serialization and exact replay; history UPDATE/DELETE/TRUNCATE are blocked. Public privileges are revoked; the security-definer append function uses a fixed search path and requires a deliberately scoped EXECUTE grant for any future writer role.
+- Added `RecoveryRootKeyTransitionPostgresStore`: verifies the full genesis-based signed chain before appending, checks persisted prefix and head under a transaction lock, reads history in a repeatable-read read-only snapshot, re-verifies every stored payload/hash and the independently supplied terminal anchor, and provides read-only reconciliation for ambiguous COMMIT.
+- CI now provisions a dedicated ephemeral PostgreSQL 17 service for migration and integration tests covering multi-step append, pool restart, exact replay, stale CAS/fork/tamper rejection, terminal-anchor mismatch and append-only enforcement.
+- The store is not runtime-wired. Initial root pin and terminal generation/hash remain independently supplied; a database snapshot rollback requires an external witness/high-water source to detect it. Only full genesis-based history is supported; compaction is not implemented.
+- Local verification: Stage 234/235 focused regression 13 passed; full API suite 87 files passed / 6 skipped (645 passed / 20 skipped); API lint zero warnings/errors across 248 files; Web lint, API/Web builds and diff check passed. The four Stage 236 PostgreSQL integration tests are configured in CI but were skipped locally because Box has no PostgreSQL/Docker service; CI execution is pending.
+- Migration 0005 is not applied to production or runtime databases. No role grant, live production DB operation, endpoint, scheduler, KMS/HSM, root custody, deployment or automatic root advancement was performed. CI database is ephemeral and test-only.
