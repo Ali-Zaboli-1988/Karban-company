@@ -92,7 +92,83 @@ export function evaluateRecoveryAnchorTrustRegistry(input: RecoveryAnchorTrustRe
   let generation = 0; let headHash = ZERO; let previousTime = Number.NEGATIVE_INFINITY;
   for (const event of input.events) {
     try {
-      if (!event || ![1, 2].includes(event.version) || (event.version === 2 && (!Number.isSafeInteger(event.govern÷_<o+^²‰¢¶×').map((key) => ({ keyId: key.keyId, publicKeyPem: key.publicKeyPem, active: true as const }));
+      if (!event || ![1, 2].includes(event.version) || (event.version === 2 && (!Number.isSafeInteger(event.governanceBundleEpoch)
+        || (event.governanceBundleEpoch ?? 0) < 1 || !HASH.test(event.governanceBundleHash ?? ''))) || !UUID.test(event.eventId) || !/^[a-zA-Z0-9._:-]{1,128}$/.test(event.keyId)
+        || (event.nextKeyId !== null && !/^[a-zA-Z0-9._:-]{1,128}$/.test(event.nextKeyId))
+        || event.authorityId !== input.authority.authorityId
+        || !Number.isSafeInteger(event.generation) || event.generation !== generation + 1
+        || event.previousEventHash !== headHash || !Number.isFinite(Date.parse(event.occurredAt))
+        || Date.parse(event.occurredAt) < previousTime || Date.parse(event.occurredAt) > Date.parse(input.now)
+        || !/^[a-z0-9._-]{1,160}$/.test(event.reasonCode) || !Array.isArray(event.approvals)
+        || event.approvals.length < input.minimumApprovals || event.approvals.length > MAX_APPROVALS
+        || seenIds.has(event.eventId)) { errors.push('trust_event_structure_or_chain_invalid'); break; }
+      const unsigned = { ...event, approvals: [] } as RecoveryAnchorTrustEvent;
+      const signed = new Set<string>(); const usedKeys = new Set<string>();
+      const eventSignerRoster = input.governanceSignersForEvent?.(event) ?? (event.version === 1 ? input.governanceSigners : undefined);
+      if (!eventSignerRoster || eventSignerRoster.length < input.minimumApprovals || eventSignerRoster.length > MAX_APPROVALS) {
+        errors.push('trust_event_roster_epoch_unavailable'); break;
+      }
+      for (const approval of event.approvals) {
+        const trusted = eventSignerRoster.find((item) => item.keyId === approval.signerKeyId && item.active);
+        if (!trusted || signed.has(approval.signerKeyId)) { errors.push('trust_event_approval_identity_invalid'); break; }
+        const fingerprint = recoveryWitnessPublicKeyFingerprint(trusted.publicKeyPem);
+        if (usedKeys.has(fingerprint)) { errors.push('trust_event_approval_key_reused'); break; }
+        const signature = Buffer.from(approval.signatureBase64, 'base64');
+        if (signature.length !== 64 || !verify(null, Buffer.from(signableRecoveryAnchorTrustEvent(unsigned)),
+          createPublicKey(trusted.publicKeyPem), signature)) { errors.push('trust_event_approval_signature_invalid'); break; }
+        signed.add(approval.signerKeyId); usedKeys.add(fingerprint);
+      }
+      if (errors.length) break;
+      const eventHash = hashRecoveryAnchorTrustEvent(event);
+      if (!HASH.test(eventHash) || seenHashes.has(eventHash)) { errors.push('trust_event_hash_invalid_or_duplicate'); break; }
+      const current = keys.get(event.keyId);
+      if (event.action === 'REGISTER') {
+        if (current || !event.nextKeyId || event.nextKeyId !== event.keyId || !event.nextPublicKeyPem
+          || event.previousKeyFingerprint !== null || keys.size >= MAX_KEYS) { errors.push('anchor_key_registration_invalid'); break; }
+        const fingerprint = recoveryWitnessPublicKeyFingerprint(event.nextPublicKeyPem);
+        if ([...keys.values()].some((key) => key.fingerprint === fingerprint)) { errors.push('anchor_key_public_key_reused'); break; }
+        keys.set(event.keyId, { keyId: event.keyId, publicKeyPem: event.nextPublicKeyPem, fingerprint,
+          registeredAt: event.occurredAt, status: 'ACTIVE', revokedAt: null, validityIntervals: [{ from: event.occurredAt, until: null }] });
+      } else if (!current || current.status === 'REVOKED') { errors.push('anchor_key_transition_target_invalid'); break; }
+      else if (event.action === 'SUSPEND') {
+        if (current.status !== 'ACTIVE' || event.nextKeyId !== null || event.nextPublicKeyPem !== null
+          || event.previousKeyFingerprint !== current.fingerprint) { errors.push('anchor_key_suspend_invalid'); break; }
+        current.status = 'SUSPENDED'; const interval = current.validityIntervals[current.validityIntervals.length - 1];
+        if (interval.until !== null) { errors.push('anchor_key_interval_invalid'); break; } interval.until = event.occurredAt;
+      } else if (event.action === 'REINSTATE') {
+        if (current.status !== 'SUSPENDED' || event.nextKeyId !== null || event.nextPublicKeyPem !== null
+          || event.previousKeyFingerprint !== current.fingerprint) { errors.push('anchor_key_reinstate_invalid'); break; }
+        current.status = 'ACTIVE'; current.validityIntervals.push({ from: event.occurredAt, until: null });
+      } else if (event.action === 'ROTATE') {
+        if (current.status !== 'ACTIVE' || !event.nextKeyId || !event.nextPublicKeyPem || event.nextKeyId === event.keyId
+          || event.previousKeyFingerprint !== current.fingerprint || keys.has(event.nextKeyId) || keys.size >= MAX_KEYS) {
+          errors.push('anchor_key_rotation_invalid'); break;
+        }
+        const fingerprint = recoveryWitnessPublicKeyFingerprint(event.nextPublicKeyPem);
+        if ([...keys.values()].some((key) => key.fingerprint === fingerprint)) { errors.push('anchor_key_public_key_reused'); break; }
+        const interval = current.validityIntervals[current.validityIntervals.length - 1];
+        if (interval.until !== null) { errors.push('anchor_key_interval_invalid'); break; } interval.until = event.occurredAt;
+        current.status = 'REVOKED'; current.revokedAt = event.occurredAt;
+        keys.set(event.nextKeyId, { keyId: event.nextKeyId, publicKeyPem: event.nextPublicKeyPem, fingerprint,
+          registeredAt: event.occurredAt, status: 'ACTIVE', revokedAt: null, validityIntervals: [{ from: event.occurredAt, until: null }] });
+      } else if (event.action === 'REVOKE') {
+        if (event.nextKeyId !== null || event.nextPublicKeyPem !== null || event.previousKeyFingerprint !== current.fingerprint) {
+          errors.push('anchor_key_revocation_invalid'); break;
+        }
+        current.status = 'REVOKED'; current.revokedAt = event.occurredAt;
+        const interval = current.validityIntervals[current.validityIntervals.length - 1];
+        if (interval.until === null) interval.until = event.occurredAt;
+      } else { errors.push('anchor_key_action_invalid'); break; }
+      generation = event.generation; headHash = eventHash; previousTime = Date.parse(event.occurredAt);
+      seenIds.add(event.eventId); seenHashes.add(eventHash);
+    } catch { errors.push('trust_event_cryptographic_validation_failed'); break; }
+  }
+  if (generation !== input.expectedGeneration || headHash !== input.expectedHeadHash) errors.push('trust_registry_head_anchor_mismatch');
+  if (errors.length) return rejected(errors);
+  const registry: RecoveryAnchorTrustRegistrySnapshot = { authorityId: input.authority.authorityId, generation, headHash,
+    evaluatedAt: new Date(input.now).toISOString(), keys: [...keys.values()].sort((a, b) => a.keyId.localeCompare(b.keyId)) };
+  const historicalSigners = registry.keys.map((key) => ({ keyId: key.keyId, publicKeyPem: key.publicKeyPem }));
+  const activeSigners = registry.keys.filter((key) => key.status === 'ACTIVE').map((key) => ({ keyId: key.keyId, publicKeyPem: key.publicKeyPem, active: true as const }));
   const audit = { authorityId: registry.authorityId, generation, headHash, keys: registry.keys.map(({ keyId, fingerprint, status, revokedAt }) => ({ keyId, fingerprint, status, revokedAt })) };
   const auditEventId = createHash('sha256').update(HASH_DOMAIN).update(JSON.stringify(audit)).digest('hex');
   return { status: 'VERIFIED', registry, historicalSigners, activeSigners, acceptedEventIds: input.events.map((event) => event.eventId), errors: [],

@@ -110,7 +110,44 @@ export class RecoveryGovernanceRosterHistoryPostgresReader implements RecoveryAn
     try {
       anchorClient = await this.options.independentAnchorPool.connect();
       await readOnlySnapshot(historyClient); await readOnlySnapshot(anchorClient);
-      const [historyEndpoint, ancﬂﬁ¥o+^≤â¢∂◊ù        if (decision.status !== 'VERIFIED' || row.authority_id !== this.options.authority.authorityId
+      const [historyEndpoint, anchorEndpoint] = await Promise.all([endpoint(historyClient), endpoint(anchorClient)]);
+      if (historyEndpoint === anchorEndpoint) throw new Error('roster_history_and_terminal_anchor_endpoints_must_differ');
+      const [bundleResult, bundleHeadResult, anchorResult, anchorHeadResult] = await Promise.all([
+        historyClient.query<BundleRow>(`SELECT authority_id, epoch::text, bundle_hash, previous_bundle_hash, bundle_payload
+          FROM recovery_governance_roster_bundles WHERE authority_id = $1 ORDER BY epoch ASC LIMIT $2`,
+          [this.options.authority.authorityId, MAX_BUNDLES + 1]),
+        historyClient.query<{ epoch: string; bundle_hash: string }>(`SELECT epoch::text, bundle_hash
+          FROM recovery_governance_roster_heads WHERE authority_id = $1`, [this.options.authority.authorityId]),
+        anchorClient.query<AnchorRow>(`SELECT authority_id, epoch::text, bundle_hash, previous_anchor_hash, anchor_hash, anchor_payload
+          FROM recovery_governance_roster_terminal_anchors WHERE authority_id = $1 ORDER BY epoch ASC LIMIT $2`,
+          [this.options.authority.authorityId, MAX_BUNDLES + 1]),
+        anchorClient.query<{ epoch: string; anchor_hash: string }>(`SELECT epoch::text, anchor_hash
+          FROM recovery_governance_roster_terminal_anchor_heads WHERE authority_id = $1`, [this.options.authority.authorityId]),
+      ]);
+      if (bundleResult.rows.length < 1 || bundleResult.rows.length > MAX_BUNDLES
+        || anchorResult.rows.length < 1 || anchorResult.rows.length > MAX_BUNDLES)
+        throw new Error('roster_history_or_anchor_history_size_invalid');
+      let previousBundleHash = ZERO;
+      const rosterHistory = bundleResult.rows.map((row, index) => {
+        const bundle = row.bundle_payload;
+        const actualHash = hashRecoveryGovernanceSignerBundle(bundle);
+        if (row.authority_id !== this.options.authority.authorityId || Number(row.epoch) !== index + 1
+          || bundle.epoch !== index + 1 || bundle.authorityId !== row.authority_id
+          || row.previous_bundle_hash !== previousBundleHash || bundle.previousBundleHash !== previousBundleHash
+          || actualHash !== row.bundle_hash) throw new Error('persisted_roster_bundle_row_payload_or_chain_mismatch');
+        previousBundleHash = actualHash;
+        return { bundle };
+      });
+      const bundleHead = bundleHeadResult.rows[0];
+      if (!bundleHead || Number(bundleHead.epoch) !== rosterHistory.length || bundleHead.bundle_hash !== previousBundleHash)
+        throw new Error('persisted_roster_bundle_head_mismatch');
+      let previousAnchorHash = ZERO;
+      let previousAnchorEpoch = 0;
+      for (const row of anchorResult.rows) {
+        const decision = verifyRecoveryGovernanceRosterTerminalAnchor({ anchor: row.anchor_payload,
+          authority: this.options.authority, pinnedRootKeyId: this.options.pinnedRootKeyId,
+          pinnedRootPublicKeyPem: this.options.pinnedRootPublicKeyPem, now: this.options.now });
+        if (decision.status !== 'VERIFIED' || row.authority_id !== this.options.authority.authorityId
           || Number(row.epoch) !== previousAnchorEpoch + 1 || row.anchor_payload.epoch !== Number(row.epoch)
           || row.bundle_hash !== row.anchor_payload.bundleHash || row.previous_anchor_hash !== previousAnchorHash
           || row.anchor_payload.previousAnchorHash !== previousAnchorHash || row.anchor_hash !== decision.anchorHash

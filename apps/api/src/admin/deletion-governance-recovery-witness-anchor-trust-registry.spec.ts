@@ -93,7 +93,23 @@ describe('independent anchor trust registry â€” Stage 226', () => {
     expect(evaluate([], '0'.repeat(64)).status).toBe('VERIFIED');
   });
   it('rejects a governance quorum with duplicate signing keys', () => {
-    const c = cha×½<o+^²‰¢¶×e access when the mandatory durable roster provider rejects', async () => {
+    const c = chain([registerA]); c.events[0].approvals = [c.events[0].approvals[0],
+      { ...c.events[0].approvals[0], signerKeyId: 'gov-c' }];
+    const duplicateGovernance = [...governanceSigners.slice(0, 2), { ...governanceSigners[2], publicKeyPem: governanceSigners[0].publicKeyPem }];
+    const result = evaluateRecoveryAnchorTrustRegistry({ authority, events: c.events, governanceSigners: duplicateGovernance,
+      minimumApprovals: 2, expectedGeneration: 1, expectedHeadHash: hashRecoveryAnchorTrustEvent(c.events[0]), now: '2026-12-26T00:00:00.000Z' });
+    expect(result.status).toBe('REJECTED');
+  });
+  it('validates historical signatures against the key active interval, not current key status', () => {
+    const c = chain([registerA, ['REVOKE', 'anchor-a', '2026-12-22T00:00:00.000Z', null, null, null]]);
+    c.events[1].previousKeyFingerprint = awaitFingerprint(pem(anchorA)); resignChain(c.events);
+    const result = evaluate(c.events, hashRecoveryAnchorTrustEvent(c.events[1]));
+    expect(result.status).toBe('VERIFIED');
+    expect(isRecoveryAnchorKeyValidAt(result.registry!, 'anchor-a', '2026-12-21T12:00:00.000Z')).toBe(true);
+    expect(isRecoveryAnchorKeyValidAt(result.registry!, 'anchor-a', '2026-12-23T00:00:00.000Z')).toBe(false);
+  });
+
+  it('fails before database access when the mandatory durable roster provider rejects', async () => {
     const c = chain([registerA]); const connect = vi.fn();
     const unavailableProvider = { loadVerifiedRosterHistory: async () => ({ status: 'REJECTED' as const,
       errors: ['external_roster_anchor_missing'], resolveSignersForEvent: () => undefined }) };
