@@ -189,7 +189,7 @@ export function verifyRecoveryRootTransitionWitnessChallengeArchive(
       expiresAt - issuedAt > MAX_CHALLENGE_TTL_MS ||
       expiresAt > cutoff ||
       !Number.isFinite(recordedAt) ||
-      recordedAt < issuedAt ||
+      recordedAt > createdAt ||
       (consumedAt !== null &&
         (!Number.isFinite(consumedAt) ||
           consumedAt < issuedAt ||

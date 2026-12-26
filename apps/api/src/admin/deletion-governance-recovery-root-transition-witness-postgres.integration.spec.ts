@@ -499,7 +499,7 @@ describe.skipIf(!enabled)(
       ).rejects.toThrow(/immutable consume transition/);
       await expect(
         pool!.query('TRUNCATE recovery_root_transition_witness_challenges'),
-      ).rejects.toThrow(/cannot be truncated/);
+      ).rejects.toThrow(/cannot truncate/);
     });
   },
 );
